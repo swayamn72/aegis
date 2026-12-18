@@ -4,9 +4,9 @@ use hyper::{
     header::{COOKIE, RETRY_AFTER, SET_COOKIE},
 };
 use serde_json::{Value, json};
-use sqlx::{PgPool, postgres::PgPoolOptions};
+use sqlx::{Connection, PgConnection, PgPool, migrate::Migrator, postgres::PgPoolOptions};
 use std::{
-    io,
+    env, io,
     net::IpAddr,
     sync::OnceLock,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -14,6 +14,7 @@ use std::{
 use tokio::sync::Semaphore;
 
 static DB: OnceLock<PgPool> = OnceLock::new();
+static MIGRATOR: Migrator = sqlx::migrate!();
 static HASHERS: Semaphore = Semaphore::const_new(2);
 const DB_ERROR: (u16, &str) = (503, "Service temporarily unavailable.");
 type Outcome = Result<Value, (u16, &'static str)>;
@@ -46,19 +47,80 @@ pub fn pool() -> Option<&'static PgPool> {
     DB.get()
 }
 
-pub async fn init() -> Result<(), Box<dyn std::error::Error>> {
-    let Ok(url) = std::env::var("DATABASE_URL") else {
-        eprintln!("No DATABASE_URL. Local training only.");
-        return Ok(());
-    };
-    let max = std::env::var("AEGIS_DB_POOL")
-        .ok()
+fn auto_migrate(value: Result<String, env::VarError>) -> Result<bool, &'static str> {
+    match value.as_deref() {
+        Ok("1") | Err(env::VarError::NotPresent) => Ok(true),
+        Ok("0") => Ok(false),
+        _ => Err("AEGIS_AUTO_MIGRATE must be 0 or 1."),
+    }
+}
+
+fn pool_settings(size: Option<&str>, timeout: Option<&str>) -> (u32, Duration) {
+    let max = size
         .and_then(|s| s.parse().ok())
         .unwrap_or(6u32)
         .clamp(1, 32);
+    let seconds = timeout
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(4u64)
+        .clamp(1, 60);
+    (max, Duration::from_secs(seconds))
+}
+
+pub async fn migrate() -> Result<(), Box<dyn std::error::Error>> {
+    let url =
+        env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is required for aegis migrate.")?;
+    let mut conn = PgConnection::connect(&url).await?;
+    MIGRATOR.run(&mut conn).await?;
+    conn.close().await?;
+    Ok(())
+}
+
+fn schema_current(rows: &[(i64, bool, Vec<u8>)]) -> bool {
+    MIGRATOR
+        .iter()
+        .filter(|m| m.migration_type.is_up_migration())
+        .map(|m| (m.version, true, m.checksum.as_ref()))
+        .eq(rows.iter().map(|(v, ok, sum)| (*v, *ok, sum.as_slice())))
+}
+
+async fn verify_schema(pool: &PgPool) -> Result<(), String> {
+    // One extra row detects a newer schema without loading unbounded history.
+    let rows = sqlx::query_as(
+        "SELECT version, success, checksum FROM _sqlx_migrations ORDER BY version LIMIT $1",
+    )
+    .bind(MIGRATOR.iter().len() as i64 + 1)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| {
+        format!("Cannot read _sqlx_migrations. Check 'aegis migrate' and SELECT grants. {e}")
+    })?;
+    if !schema_current(&rows) {
+        let latest = MIGRATOR.iter().next_back().map_or(0, |m| m.version);
+        return Err(format!(
+            "Schema mismatch. Expected successful migrations through version {latest} with matching checksums. Check the release and run 'aegis migrate' as owner."
+        ));
+    }
+    Ok(())
+}
+
+pub async fn init() -> Result<(), Box<dyn std::error::Error>> {
+    let auto = auto_migrate(env::var("AEGIS_AUTO_MIGRATE"))?;
+    let url = match env::var("DATABASE_URL") {
+        Ok(url) => url,
+        Err(env::VarError::NotPresent) if auto => {
+            eprintln!("No DATABASE_URL. Local training only.");
+            return Ok(());
+        }
+        Err(_) => return Err("A valid DATABASE_URL is required to verify the schema.".into()),
+    };
+    let (max, timeout) = pool_settings(
+        env::var("AEGIS_DB_POOL").ok().as_deref(),
+        env::var("AEGIS_DB_ACQUIRE_TIMEOUT_SECS").ok().as_deref(),
+    );
     let pool = PgPoolOptions::new()
         .max_connections(max)
-        .acquire_timeout(Duration::from_secs(4))
+        .acquire_timeout(timeout)
         .idle_timeout(Duration::from_secs(120))
         .after_connect(|conn, _| {
             Box::pin(async move {
@@ -70,7 +132,11 @@ pub async fn init() -> Result<(), Box<dyn std::error::Error>> {
         })
         .connect(&url)
         .await?;
-    sqlx::migrate!().run(&pool).await?;
+    if auto {
+        MIGRATOR.run(&pool).await?;
+    } else {
+        verify_schema(&pool).await?;
+    }
     DB.set(pool).map_err(|_| "Already initialized")?;
     Ok(())
 }
@@ -269,6 +335,55 @@ pub fn session_token(headers: &hyper::HeaderMap) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_migration_defaults_on_and_rejects_typos() {
+        assert_eq!(auto_migrate(Err(env::VarError::NotPresent)), Ok(true));
+        assert_eq!(auto_migrate(Ok("1".into())), Ok(true));
+        assert_eq!(auto_migrate(Ok("0".into())), Ok(false));
+        assert!(auto_migrate(Ok("off".into())).is_err());
+        assert!(auto_migrate(Ok(String::new())).is_err());
+    }
+
+    #[test]
+    fn pool_defaults_and_bounds() {
+        let defaults = (6, Duration::from_secs(4));
+        assert_eq!(pool_settings(None, None), defaults);
+        assert_eq!(pool_settings(Some("bad"), Some("-1")), defaults);
+        assert_eq!(
+            pool_settings(Some("4"), Some("8")),
+            (4, Duration::from_secs(8))
+        );
+        assert_eq!(
+            pool_settings(Some("0"), Some("0")),
+            (1, Duration::from_secs(1))
+        );
+        assert_eq!(
+            pool_settings(Some("33"), Some("61")),
+            (32, Duration::from_secs(60))
+        );
+    }
+
+    #[test]
+    fn schema_requires_exact_successful_history() {
+        let mut rows: Vec<_> = MIGRATOR
+            .iter()
+            .filter(|m| m.migration_type.is_up_migration())
+            .map(|m| (m.version, true, m.checksum.to_vec()))
+            .collect();
+        assert!(schema_current(&rows));
+        assert!(!schema_current(&[]));
+        assert!(!schema_current(&rows[..rows.len() - 1]));
+        assert!(!schema_current(&rows[1..]));
+        rows.push((i64::MAX, true, vec![]));
+        assert!(!schema_current(&rows));
+        rows.pop();
+        rows[0].1 = false;
+        assert!(!schema_current(&rows));
+        rows[0].1 = true;
+        rows[0].2.clear();
+        assert!(!schema_current(&rows));
+    }
 
     #[tokio::test]
     async fn rate_limit_returns_json_and_retry_seconds() {
