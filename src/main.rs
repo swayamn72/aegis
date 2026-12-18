@@ -5,6 +5,7 @@ mod limits;
 mod live;
 mod market;
 mod profile;
+mod reports;
 mod training;
 
 use hyper::{
@@ -27,8 +28,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     market::init().await?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(cmd) = args.first() {
-        let tag = args.get(1).map(String::as_str).unwrap_or_default();
-        let data = market::admin(cmd, tag).await.map_err(|(_, msg)| msg)?;
+        let arg = args.get(1).map(String::as_str).unwrap_or_default();
+        let data = match cmd.as_str() {
+            "reports" => reports::open(market::pool().ok_or("Database unavailable.")?).await,
+            "resolve" => {
+                reports::resolve(market::pool().ok_or("Database unavailable.")?, arg).await
+            }
+            _ => market::admin(cmd, arg).await,
+        }
+        .map_err(|(_, msg)| msg)?;
         println!("{}", serde_json::to_string_pretty(&data)?);
         return Ok(());
     }

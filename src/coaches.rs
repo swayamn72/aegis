@@ -21,7 +21,7 @@ pub async fn handle(
     now: i64,
 ) -> Res {
     if action == "browse" {
-        return browse(db, input, now).await;
+        return browse(db, input, now, actor.map(|a| a.0)).await;
     }
     let auth = || actor.ok_or((401, "Sign in to continue."));
     match action {
@@ -106,7 +106,11 @@ fn decode_cursor(value: &Value) -> Result<(i64, String), Fail> {
     Ok((updated, id.to_string()))
 }
 
-fn directory_query(input: &Value, now: i64) -> Result<(QueryBuilder<'_, Postgres>, usize), Fail> {
+fn directory_query<'a>(
+    input: &'a Value,
+    now: i64,
+    viewer: Option<&'a str>,
+) -> Result<(QueryBuilder<'a, Postgres>, usize), Fail> {
     let limit = match input.get("limit") {
         None => PAGE_SIZE,
         Some(v) => v
@@ -134,6 +138,16 @@ fn directory_query(input: &Value, now: i64) -> Result<(QueryBuilder<'_, Postgres
             "))
          ) a WHERE p.status = 'approved' AND a.slots IS NOT NULL",
         );
+    if let Some(me) = viewer {
+        q.push(" AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker = ")
+            .push_bind(me)
+            .push(
+                " AND blocked = p.account_id)
+                    AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocked = ",
+            )
+            .push_bind(me)
+            .push(" AND blocker = p.account_id)");
+    }
     // Keep equality and seek predicates usable even with generic prepared plans.
     for (key, clause) in [
         ("game", " AND p.game = "),
@@ -188,8 +202,8 @@ fn page(mut coaches: Vec<Listing>, limit: usize) -> Value {
     json!({ "coaches": coaches, "next": next })
 }
 
-async fn browse(db: &PgPool, input: &Value, now: i64) -> Res {
-    let (mut q, limit) = directory_query(input, now)?;
+async fn browse(db: &PgPool, input: &Value, now: i64, viewer: Option<&str>) -> Res {
+    let (mut q, limit) = directory_query(input, now, viewer)?;
     let rows = q.build_query_as().fetch_all(db).await.map_err(fail)?;
     Ok(page(rows, limit))
 }
@@ -417,9 +431,11 @@ async fn request(db: &PgPool, (me, _): (&str, &str), input: &Value, now: i64) ->
         return Err((409, "That time isn't open."));
     }
     let id = uuid::Uuid::new_v4().to_string();
-    sqlx::query(
+    let inserted = sqlx::query(
         "INSERT INTO coach_requests (id, coach_id, player_id, slot, kind, price, status, created)
-         VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7)",
+         SELECT $1, $2, $3, $4, $5, $6, 'pending', $7
+         WHERE NOT EXISTS (SELECT 1 FROM blocks WHERE blocker = $2 AND blocked = $3)
+           AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker = $3 AND blocked = $2)",
     )
     .bind(&id)
     .bind(coach_id)
@@ -431,6 +447,9 @@ async fn request(db: &PgPool, (me, _): (&str, &str), input: &Value, now: i64) ->
     .execute(&mut *tx)
     .await
     .map_err(fail)?;
+    if inserted.rows_affected() == 0 {
+        return Err((409, "This session isn't available."));
+    }
     // The exclusion constraint rejects any overlap for either person, in any role.
     sqlx::query("INSERT INTO reserved_slots (account_id, request_id, slot) VALUES ($1, $3, $4), ($2, $3, $4)")
         .bind(coach_id)
@@ -542,7 +561,7 @@ mod tests {
 
     #[test]
     fn directory_bounds() {
-        let size = |input: Value| directory_query(&input, NOW).map(|(_, limit)| limit);
+        let size = |input: Value| directory_query(&input, NOW, None).map(|(_, limit)| limit);
         assert_eq!(size(json!({})), Ok(24));
         assert_eq!(
             size(json!({"limit": 1, "kind": "team", "budget": 0})),
