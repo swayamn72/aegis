@@ -6,10 +6,12 @@
 .coach-tools .errors { border:1px solid #6b3a3d; background:#2a1b20; border-radius:14px; padding:12px 15px; outline:none; }
 .coach-tools .errors p { color:inherit; font-size:14px; }
 .coach-tools .errors ul { margin:6px 0 0; padding-left:20px; font-size:14px; line-height:1.5; }
-.coach-tools .notice { color:#d3d3e7; font-size:14px; }
+.coach-tools .review-warning { border-left:3px solid #f2d593; padding-left:12px; color:#f2d593; font-size:14px; }
 
 .coach-tools .status-card { display:grid; gap:8px; padding:14px 16px; border-radius:16px; background:#1f2230; border:1px solid var(--line); }
 .coach-tools .status-line { display:flex; align-items:center; justify-content:space-between; gap:10px; color:var(--ink); font-weight:620; }
+.coach-tools .open-times { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); gap:6px; list-style:none; padding:0; margin:0 0 4px; }
+.coach-tools .open-times li { border-radius:9px; background:#151925; padding:8px 10px; font-size:14px; font-variant-numeric:tabular-nums; }
 .coach-tools .chip { flex:none; font-size:12.5px; font-weight:680; padding:4px 10px; border-radius:20px; background:#2c2f40; color:var(--muted); }
 .coach-tools .chip.pending { background:#3a3322; color:#f2d593; }
 .coach-tools .chip.approved,.coach-tools .chip.accepted { background:#1e3530; color:var(--green); }
