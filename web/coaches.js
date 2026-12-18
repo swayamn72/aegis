@@ -34,16 +34,18 @@ function initials(tag) {
 function offered(coach) {
   return Object.keys(KINDS).filter(kind => price(coach[kind]));
 }
-function sorted(values) {
-  return [...new Set(values.filter(v => typeof v === 'string' && v.trim()))].sort((a, b) => a.localeCompare(b));
+function field(label, input) {
+  const wrap = node('label', label, 'dir-field');
+  wrap.append(input);
+  return wrap;
 }
 
 export function mountDirectory(root, { api, user, openAccount, openApplication, openRequests }) {
-  const filters = { game: '', kind: '', language: '', budget: '' };
   const requested = new Set();
-  let coaches = [];
+  let filters = {};
   let load = 0;
-  let lastCard = '';
+  let cursor = null;
+  let loading = false;
 
   root.classList.add('directory');
 
@@ -59,112 +61,118 @@ export function mountDirectory(root, { api, user, openAccount, openApplication, 
     return bar;
   }
 
-  async function refresh() {
-    const token = ++load;
-    const status = node('p', 'Loading coaches…', 'dir-status');
-    status.setAttribute('role', 'status');
-    root.replaceChildren(topBar(), status);
-    try {
-      const result = await api('browse');
-      if (token !== load) return;
-      coaches = Array.isArray(result?.coaches) ? result.coaches : [];
-      showList();
-    } catch (err) {
-      if (token !== load) return;
-      const box = node('div', null, 'dir-empty');
-      const msg = node('p', err?.message || 'Could not load coaches.', 'dir-error');
-      msg.setAttribute('role', 'alert');
-      box.append(msg, action('Try again', refresh, 'primary dir-cta'));
-      root.replaceChildren(topBar(), box);
+  // Suggestions come from loaded pages, but any exact value can be entered.
+  function exact(key) {
+    const list = node('datalist');
+    list.id = 'dir-' + key;
+    const input = Object.assign(node('input'), { type: 'text', maxLength: 40, placeholder: 'Any' });
+    input.setAttribute('list', list.id);
+    const seen = new Set();
+    function suggest(value) {
+      if (seen.size >= 50 || seen.has(value)) return;
+      seen.add(value);
+      list.append(new Option(value, value));
     }
+    return { input, list, suggest };
   }
 
-  function cheapest(coach) {
-    const prices = offered(coach).map(kind => price(coach[kind]));
-    return prices.length ? Math.min(...prices) : 0;
-  }
+  const game = exact('game');
+  const language = exact('language');
+  const kind = node('select');
+  kind.append(new Option('Any session', ''));
+  for (const [value, label] of Object.entries(KINDS)) kind.append(new Option(label, value));
+  const budget = Object.assign(node('input'), {
+    type: 'number', min: '0', max: '100000', step: '1', inputMode: 'numeric', placeholder: 'Any',
+  });
+  const form = node('form', null, 'dir-filters');
+  form.setAttribute('aria-label', 'Filter coaches');
+  const apply = node('button', 'Apply filters', 'dir-soft');
+  apply.type = 'submit';
+  const actions = node('div', null, 'dir-actions');
+  actions.append(apply, action('Clear filters', () => {
+    form.reset();
+    search();
+    game.input.focus();
+  }, 'dir-ghost'));
+  form.append(
+    field('Game (exact)', game.input), field('Session', kind),
+    field('Language (exact)', language.input), field('Max budget (₹)', budget),
+    game.list, language.list, actions,
+  );
+  form.addEventListener('submit', e => { e.preventDefault(); search(); });
 
-  function matches(coach) {
-    if (filters.game && coach.game !== filters.game) return false;
-    if (filters.language && coach.language !== filters.language) return false;
-    if (filters.kind && !price(coach[filters.kind])) return false;
-    const budget = Number(filters.budget);
-    if (filters.budget !== '' && budget >= 0) {
-      const cost = filters.kind ? price(coach[filters.kind]) : cheapest(coach);
-      if (!cost || cost > budget) return false;
-    }
-    return true;
-  }
-
-  function select(label, key, options) {
-    const wrap = node('label', label, 'dir-field');
-    const input = document.createElement('select');
-    input.append(new Option(`Any ${label.toLowerCase()}`, ''));
-    for (const [value, text] of options) input.append(new Option(text, value));
-    input.value = filters[key];
-    input.addEventListener('change', () => { filters[key] = input.value; renderResults(); });
-    wrap.append(input);
-    return wrap;
-  }
-
-  let results;
-  let count;
+  const count = node('p', '', 'dir-count');
+  count.setAttribute('role', 'status');
+  const results = node('ul', null, 'dir-grid');
+  const pager = node('div', null, 'dir-pager');
+  const more = action('Load more', () => { if (!loading) loadPage(); }, 'dir-ghost');
 
   function showList() {
-    root.replaceChildren(topBar());
-    if (!coaches.length) {
-      const box = node('div', null, 'dir-empty');
-      box.append(
-        node('h3', 'No coaches listed yet'),
-        node('p', 'Reviewed coaches appear here once their listing is approved. Share your skills and be one of the first.'),
-        action('Become a coach', () => openApplication(), 'primary dir-cta'),
-      );
-      root.append(box);
-      return;
-    }
-    const form = node('form', null, 'dir-filters');
-    form.setAttribute('aria-label', 'Filter coaches');
-    form.addEventListener('submit', e => e.preventDefault());
-    const budget = node('label', 'Max budget (₹)', 'dir-field');
-    const budgetInput = document.createElement('input');
-    Object.assign(budgetInput, { type: 'number', min: '0', step: '100', inputMode: 'numeric', placeholder: 'Any', value: filters.budget });
-    budgetInput.addEventListener('input', () => { filters.budget = budgetInput.value.trim(); renderResults(); });
-    budget.append(budgetInput);
-    form.append(
-      select('Game', 'game', sorted(coaches.map(c => c.game)).map(g => [g, g])),
-      select('Session', 'kind', Object.entries(KINDS)),
-      select('Language', 'language', sorted(coaches.map(c => c.language)).map(l => [l, l])),
-      budget,
-    );
-    count = node('p', '', 'dir-count');
-    count.setAttribute('aria-live', 'polite');
-    results = node('ul', null, 'dir-grid');
-    root.append(form, count, results);
-    renderResults();
+    root.replaceChildren(topBar(), form, count, results, pager);
   }
 
-  function renderResults() {
-    const list = coaches.filter(matches);
-    count.textContent = `${list.length} ${list.length === 1 ? 'coach' : 'coaches'} available`;
-    if (!list.length) {
-      const empty = node('li', null, 'dir-empty');
-      empty.append(
-        node('p', 'No coaches match these filters.'),
-        action('Clear filters', () => { Object.keys(filters).forEach(k => { filters[k] = ''; }); showList(); }, 'dir-ghost'),
-      );
-      results.replaceChildren(empty);
-      return;
-    }
-    results.replaceChildren(...list.map(card));
-    if (lastCard) {
-      results.querySelector(`[data-coach="${CSS.escape(lastCard)}"]`)?.focus();
-      lastCard = '';
+  function search() {
+    filters = {};
+    if (game.input.value.trim()) filters.game = game.input.value.trim();
+    if (language.input.value.trim()) filters.language = language.input.value.trim();
+    if (kind.value) filters.kind = kind.value;
+    if (budget.value !== '') filters.budget = Number(budget.value);
+    results.replaceChildren();
+    pager.replaceChildren();
+    cursor = null;
+    loadPage();
+  }
+
+  async function loadPage() {
+    const token = ++load;
+    loading = true;
+    more.setAttribute('aria-disabled', 'true');
+    count.textContent = 'Loading coaches…';
+    try {
+      const { coaches, next } = await api('browse', cursor ? { ...filters, cursor } : filters);
+      if (token !== load) return;
+      const cards = coaches.map(card);
+      for (const coach of coaches) {
+        game.suggest(coach.game);
+        language.suggest(coach.language);
+      }
+      results.append(...cards);
+      const total = results.childElementCount;
+      count.textContent = `${total} ${total === 1 ? 'coach' : 'coaches'} shown`;
+      if (document.activeElement === more) {
+        const target = cards[0]?.firstElementChild || results.lastElementChild?.firstElementChild || game.input;
+        target.focus();
+      }
+      cursor = next;
+      more.textContent = 'Load more';
+      if (!total) {
+        const empty = node('li', null, 'dir-empty');
+        if (Object.keys(filters).length) {
+          empty.append(node('p', 'No coaches match these filters.'));
+        } else {
+          empty.append(node('h3', 'No coaches listed yet'),
+            node('p', 'Reviewed coaches appear here once their listing is approved. Share your skills and be one of the first.'),
+            action('Become a coach', () => openApplication(), 'primary dir-cta'));
+        }
+        results.append(empty);
+      }
+      pager.replaceChildren(...(cursor ? [more] : []));
+    } catch (err) {
+      if (token !== load) return;
+      count.textContent = err?.message || 'Could not load coaches.';
+      more.textContent = 'Try again';
+      if (!pager.childElementCount) pager.append(more);
+    } finally {
+      if (token === load) {
+        loading = false;
+        more.removeAttribute('aria-disabled');
+      }
     }
   }
 
   function card(coach) {
     const item = node('li');
-    const button = action('', () => showDetail(coach), 'dir-card');
+    const button = action('', () => showDetail(coach, button), 'dir-card');
     button.dataset.coach = String(coach.id);
     const head = node('span', null, 'dir-head');
     const avatar = node('span', initials(coach.tag), 'dir-avatar');
@@ -199,13 +207,13 @@ export function mountDirectory(root, { api, user, openAccount, openApplication, 
     return set;
   }
 
-  function showDetail(coach) {
+  function showDetail(coach, button) {
     const kinds = offered(coach);
     let kind = kinds.length === 1 ? kinds[0] : (kinds.includes(filters.kind) ? filters.kind : '');
     let slot = null;
     let busy = false;
 
-    const back = action('← All coaches', () => { lastCard = String(coach.id); showList(); }, 'dir-back');
+    const back = action('← All coaches', () => { showList(); button.focus(); }, 'dir-back');
     const view = node('article', null, 'dir-detail');
     const head = node('div', null, 'dir-head');
     const avatar = node('span', initials(coach.tag), 'dir-avatar');
@@ -299,5 +307,7 @@ export function mountDirectory(root, { api, user, openAccount, openApplication, 
     title.focus();
   }
 
-  refresh();
+  showList();
+  loadPage();
+  return () => { ++load; };
 }
