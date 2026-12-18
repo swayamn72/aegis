@@ -1,0 +1,99 @@
+# Aegis launch runbook
+
+**Planning only. No public deployment has been made.** Rehearse privately with synthetic data first.
+
+## Smallest useful setup
+
+Start with one Linux VM (1–2 vCPU, 2 GB RAM), Caddy, one release binary and one PostgreSQL 18 database. Live chat tickets and notifications are process-local. Measure before adding replicas.
+
+Monthly USD estimates only. Verify region, IPv4, tax, storage, traffic, snapshots and restore charges before ordering.
+
+| Option | Estimate | Trade-off |
+| --- | --- | --- |
+| PostgreSQL on the VM | $6–15 VM + $1–5 off-site backups | Lowest cost. One failure takes out both services. Own patching, disk and recovery. |
+| Managed PostgreSQL | $5–12 VM + $15–40 database + $1–5 exports | Less database maintenance. Check private networking, connection limits, point-in-time recovery, role controls and `btree_gist` support. |
+
+## Service and TLS
+
+- Patch the host. Restrict SSH to operators with keys. Expose only TCP 80/443 to the public. Bind PostgreSQL to loopback or a private network restricted to the service and operators. Require SCRAM. For remote connections use `sslmode=verify-full` with the provider CA and matching hostname.
+- Run `aegis` under systemd as an unprivileged user with restart on failure. Set the working directory to the release containing the matching `web/`. Keep code and assets read-only. Pre-create a private writable `.aegis/` for startup. Inject secrets from a restricted service environment file outside the release. Never put them in arguments, logs, git or client builds.
+- Point DNS at the VM, replace the example hostname below and persist Caddy's certificate storage. Caddy handles automatic HTTPS, HTTP redirects and WebSocket upgrades.
+
+```caddyfile
+coach.example.com {
+    reverse_proxy 127.0.0.1:4173
+}
+```
+
+- This minimal proxy has no rate limits. Before exposure add a gateway or tested module with bounded per-IP and global limits on requests, concurrent sockets, upgrades and body sizes. Cover `POST /api/market` including registration and login (JSON actions share a route). Test 429s and allow legitimate training saves up to 512 KiB. Trust forwarding headers only from known proxies.
+- Check the redirect, certificate chain, renewal and `wss://coach.example.com/api/live` with your hostname. Expect `Secure; HttpOnly; SameSite=Strict; Path=/api` on `aegis_session` (30 days) and `aegis_local` (365 days). Keep native bearer tokens on HTTPS only.
+
+### Rust environment
+
+| Variable | Launch setting |
+| --- | --- |
+| `DATABASE_URL` | Required for public service. Use the restricted app login. Without it the service falls back to files and disables the marketplace. Make missing configuration a service startup failure. |
+| `AEGIS_PORT` | Loopback only, default 4173. Match Caddy. |
+| `AEGIS_LOCAL_HTTP` | Leave unset. `1` disables secure cookies and enables local file import. |
+| `AEGIS_DB_POOL` | Start at 4 on a shared VM. Default 6, clamped to 1–32 per process. Acquisition 4 s, idle 120 s, statements 5 s. Leave connections and RAM for PostgreSQL, maintenance, CLI, dumps and two concurrent password hashes. |
+| `ANTHROPIC_API_KEY` | Leave unset. Require consent, provider review and an approved spend limit before enabling hosted replies. |
+| `AEGIS_CLAUDE_MODEL` | Optional override, default `claude-haiku-5-5`. |
+| `AEGIS_DAILY_CALLS` | Set 0 while disabled. Default 100 attempts per UTC day across users, including failures. |
+
+`AEGIS_API_URL` is a mobile build setting only.
+
+## Roles and releases
+
+**Launch blocker.** Both the server and operator CLI call `market::init`. SQLx 0.8.6 issues `CREATE TABLE IF NOT EXISTS _sqlx_migrations` and reads migration metadata on every start. Even a migrated database can fail the schema privilege check. Separate migration execution from both runtime paths before launch. Keep DDL, migration metadata and owner credentials out of the service.
+
+1. Use a fresh dedicated database and unused role names. With psql 15+ as cluster admin run `psql -X -f scripts/db-roles.sql` against that database. Supply the nonempty `app_password` psql variable privately or inject `AEGIS_APP_PASSWORD` only for bootstrap. Prefer a precomputed SCRAM verifier. Prevent statement logging of secrets. The script restricts PUBLIC access and installs `btree_gist` once as database owner/superuser.
+2. Grant `aegis_owner` to a separate trusted release login and `aegis_operator` to the CLI login. Give each login CONNECT to this database. Never grant either role to `aegis_app`. Restrict access to other databases via host authentication rules.
+3. For each release, back up first. Use the matching SQLx CLI and release migration files with the release login. Set connection option `options=-crole%3Daegis_owner` in its private URL. Confirm `current_user` is `aegis_owner` and `current_schema()` is `public` on an equivalent connection. Run `sqlx migrate run --source migrations`. Preserve SQLx checksums. Avoid applying the files by hand.
+4. Run `psql -X -v grants_only=on -f scripts/db-roles.sql` as admin or release login after migration. Review grants and explicitly revoke obsolete rights on each schema change. Use `SET ROLE aegis_operator` via connection options for CLI review and badge actions. The app must write listing status on resubmission. Column grants alone cannot enforce the value `pending`. Test the approval boundary and review database enforcement.
+5. On staging prove both runtime logins start. Exercise registration through accepted chat, profile/training writes, collision rejection and CLI decisions. Confirm the app cannot create tables (including temporary ones), change badges, write the verification log or assume the owner role.
+
+## Backup and recovery
+
+Use PowerShell 7 (`pwsh`) and matching PostgreSQL client tools. Use private `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and a mode 0600 `PGPASSFILE` per job. For remote jobs set `PGSSLMODE=verify-full` and `PGSSLROOTCERT`. Use one host per job. Use simple lowercase database names. Keep roles, grants, service configuration and recovery keys separately secured. A database dump omits cluster roles and local files.
+
+- Nightly at 02:00 UTC run a systemd timer with umask 0077, a dedicated directory per cluster and a read-only backup login with CONNECT, schema USAGE and SELECT on all application tables, migration metadata and sequences. Include new objects on release. Keep seven successful local dumps. Copy each completed dump encrypted to independent storage with a 30-day expiry. Alert on any failed step. Target at most 24 hours of loss. Use WAL archiving or managed point-in-time recovery if that is too much.
+
+```sh
+pwsh -NoProfile -File scripts/backup-db.ps1 -Directory /var/backups/aegis -Keep 7
+```
+
+- Before launch, monthly and after schema changes, retrieve and decrypt a trusted off-site copy on an isolated cluster. Provide `btree_gist` files, the NOLOGIN `aegis_owner` role and a restore login with CREATEDB, access to `postgres` and permission to assume that role. Switch the job's PG settings to the drill host. Use a fresh target each time.
+
+```sh
+pwsh -NoProfile -File scripts/restore-db.ps1 -Archive /private/drill.dump -NewDatabase aegis_drill_01
+```
+
+- Check exit status. Creation must fail on a repeated name. A failed restore may leave a new database for inspection. The script restores in one transaction as owner, skips original ACLs and checks migrations 1–3, the extension and sample reads.
+- Restrict PUBLIC database and schema access again. Restore login roles, CONNECT, schema USAGE and the grants-only pass before application tests. Compare counts and recent records, test booking exclusion and chat access, record recovery time and securely remove the drill copy.
+- For recovery, stop writes before reconciling missing changes. Invalidate restored sessions and replay deletions. Test privately, then switch service configuration under operator control. Keep the previous database isolated for rollback.
+
+## Privacy and retention
+
+Proposed limits for owner review. Most purges need separate jobs. Publish the policy, provide verified export/deletion and test bounded batch cleanup before launch. Restrict operator access, document exceptions and keep payment data and identity documents out of chat.
+
+| Stored data | Access and proposed deletion |
+| --- | --- |
+| Accounts (`account_users`) | Tag and badge visible where displayed. Restrict Argon2id hashes and IDs. Delete within 30 days of verified closure. |
+| Sessions and login failures | SHA-256 token hashes expire after 30 days or are removed on logout. Sweep expired rows daily. Prune unlocked username counters after 15 quiet minutes. Current cleanup depends on traffic. |
+| Listings (`coach_profiles`) | Approved directory fields public, evidence private to applicant and review staff. Remove rejected or withdrawn applications after 30 days. |
+| Requests and reservations | Participants, slot, price and decision. Release declined holds immediately. Purge requests and remaining holds 90 days after slot. |
+| Messages (`session_messages`) | Accepted participants only. Last 100 displayed. Delete 90 days after slot. Live tickets are single-use for 30 seconds in memory. |
+| Device data (`player_devices`) | Browser UUID, profile, training, homework and companion history. Purge after 365 days without writes or on verified reset. Separate from account. Native Preferences stay on device. |
+| Verification log | Operator-only badge changes and timestamps. Keep 12 months or until account erasure, whichever comes first. |
+| AI usage | Account/thread counters and global totals. Purge stale days after 7 days. Review provider retention of opted-in messages and context separately. |
+
+Handle message sender and verification foreign keys before account deletion. Review cascades on shared bookings and remove separate AI usage rows. Clearing a browser cookie leaves server data behind. Track deletions through backup expiry.
+
+## Monitoring and go/no-go
+
+Cap journal and database logs by size and time (start at 100 MB each, 7 days). Leave access logging off unless redacted. Exclude credentials, cookies, headers, request bodies, SQL parameters, chat, proof and CLI output. Check HTTPS and a database-backed browse request externally. Alert on downtime, 5xx spikes, repeated 429s, certificate expiry within 14 days, pool timeouts, disk above 80%, memory pressure or off-site backup age over 26 hours. Track p95 latency, connections, slow queries and growth.
+
+- [ ] Verify DNS, firewall, TLS renewal, cookies, WebSockets and gateway limits.
+- [ ] Resolve migration startup, test least privilege and examine query plans and load on representative data.
+- [ ] Prove off-site recovery, refusal of existing targets, retention cleanup and rollback. Assign an alert responder.
+- [ ] Approve privacy, recovery, reporting, blocking, moderation and evidence review procedures. Complete two-browser and authorized device checks from HANDOFF.md. Keep paid calls and billing off.
