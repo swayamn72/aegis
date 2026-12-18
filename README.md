@@ -15,6 +15,8 @@ Open [Aegis on localhost](http://127.0.0.1:4173). The helper starts an isolated 
 
 Run `cargo test --locked`, `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`. Use Node 22 and `npm ci`, then `npm test`. For browser checks install the test browser with `npx playwright install chromium --only-shell` and run `npm run test:web` against the local server. On Windows after cargo build, `powershell.exe -NoProfile -File .\scripts\check-market.ps1` uses a disposable database in the isolated cluster.
 
+Marketplace limits use fixed windows per server process and reset on restart. Set positive integers for registration attempts per IP (`AEGIS_REGISTER_PER_HOUR=5`), login attempts including failures per IP and per username (`AEGIS_LOGIN_PER_15_MIN=10`), and combined apply, request, respond and post actions per IP and per session (`AEGIS_WRITES_PER_MIN=60`). These are the defaults. HTTP 429 includes `Retry-After` in seconds. The socket peer supplies the IP unless `AEGIS_TRUST_PROXY=1`. Enable this only behind a trusted proxy that alone can reach the server and appends the client IP as the rightmost `X-Forwarded-For` entry.
+
 ## Android and iOS
 
 Use Node.js 22 and npm. Run `npm ci` at the repository root, then `npm run sync` after changing web assets or Capacitor plugins. The native apps share the web screens and use Capacitor Preferences for local profiles. They work offline.

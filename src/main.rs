@@ -1,6 +1,7 @@
 mod accounts;
 mod claude;
 mod coaches;
+mod limits;
 mod live;
 mod market;
 mod profile;
@@ -10,10 +11,11 @@ use hyper::{
     Body, Method, Request, Response, Server, StatusCode,
     body::HttpBody,
     header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, SET_COOKIE},
+    server::conn::AddrStream,
     service::{make_service_fn, service_fn},
 };
 use profile::Profile;
-use std::{convert::Infallible, io, path::Path};
+use std::{convert::Infallible, io, net::IpAddr, path::Path};
 use tokio::fs;
 use uuid::Uuid;
 
@@ -36,7 +38,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|s| s.parse::<u16>().ok())
         .unwrap_or(4173);
     let address = ([127, 0, 0, 1], port).into();
-    let service = make_service_fn(|_| async { Ok::<_, Infallible>(service_fn(serve)) });
+    let service = make_service_fn(|conn: &AddrStream| {
+        let peer = conn.remote_addr().ip();
+        async move { Ok::<_, Infallible>(service_fn(move |req| serve(req, peer))) }
+    });
     let server = Server::try_bind(&address)?.serve(service);
     live::start();
     println!("Aegis is running at http://{address}");
@@ -58,11 +63,11 @@ fn response(status: StatusCode, mime: &str, body: impl Into<Body>) -> Response<B
         .unwrap()
 }
 
-async fn serve(req: Request<Body>) -> Result<Response<Body>, Infallible> {
+async fn serve(req: Request<Body>, peer: IpAddr) -> Result<Response<Body>, Infallible> {
     let result = if req.uri().path() == "/api/profile" {
         handle_profile(req).await
     } else if req.uri().path() == "/api/market" {
-        market::route(req).await
+        market::route(req, peer).await
     } else if req.uri().path() == "/api/live" {
         live::upgrade(req).await
     } else if matches!(req.uri().path(), "/api/training" | "/api/chat") {

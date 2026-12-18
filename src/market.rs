@@ -1,12 +1,13 @@
-use crate::{JSON, accounts, coaches, live, response, training};
+use crate::{JSON, accounts, coaches, limits, live, response, training};
 use hyper::{
     Body, Method, Request, Response, StatusCode,
-    header::{COOKIE, SET_COOKIE},
+    header::{COOKIE, RETRY_AFTER, SET_COOKIE},
 };
 use serde_json::{Value, json};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::{
     io,
+    net::IpAddr,
     sync::OnceLock,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -16,6 +17,30 @@ static DB: OnceLock<PgPool> = OnceLock::new();
 static HASHERS: Semaphore = Semaphore::const_new(2);
 const DB_ERROR: (u16, &str) = (503, "Service temporarily unavailable.");
 type Outcome = Result<Value, (u16, &'static str)>;
+
+pub enum ActionError {
+    Problem(u16, &'static str),
+    Limited(u64, &'static str),
+}
+
+impl From<(u16, &'static str)> for ActionError {
+    fn from((code, msg): (u16, &'static str)) -> Self {
+        Self::Problem(code, msg)
+    }
+}
+
+impl ActionError {
+    fn response(self) -> Response<Body> {
+        match self {
+            Self::Problem(code, msg) => problem(code, msg),
+            Self::Limited(seconds, msg) => {
+                let mut res = problem(429, msg);
+                res.headers_mut().insert(RETRY_AFTER, seconds.into());
+                res
+            }
+        }
+    }
+}
 
 pub fn pool() -> Option<&'static PgPool> {
     DB.get()
@@ -90,16 +115,26 @@ async fn user_info(db: &PgPool, name: &str) -> Outcome {
     Ok(json!({"username":name,"verified":verified}))
 }
 
-async fn action(db: &PgPool, body: Value, token: &str, now: i64) -> Outcome {
+async fn action(
+    db: &PgPool,
+    body: Value,
+    headers: &hyper::HeaderMap,
+    peer: IpAddr,
+    now: i64,
+) -> Result<Value, ActionError> {
     let op = body["action"].as_str().unwrap_or_default();
     if op == "browse" {
-        return coaches::handle(db, op, None, &body, now).await;
+        return Ok(coaches::handle(db, op, None, &body, now).await?);
     }
+    let token = session_token(headers);
+    let name = body["username"].as_str().unwrap_or_default().trim();
+    limits::check(op, peer, headers, name, token).map_err(|seconds| {
+        ActionError::Limited(seconds, "Too many requests. Please try again later.")
+    })?;
     if matches!(op, "login" | "register") {
         let _permit = HASHERS
             .try_acquire()
-            .map_err(|_| (429, "Please retry in a moment."))?;
-        let name = body["username"].as_str().unwrap_or_default().trim();
+            .map_err(|_| ActionError::Limited(1, "Please retry in a moment."))?;
         let pass = body["password"].as_str().unwrap_or_default();
         let data = if op == "register" {
             accounts::register(db, name, pass, now).await?
@@ -123,7 +158,7 @@ async fn action(db: &PgPool, body: Value, token: &str, now: i64) -> Outcome {
     };
     if op == "me" {
         return match actor {
-            Some((_, name)) => user_info(db, &name).await,
+            Some((_, name)) => Ok(user_info(db, &name).await?),
             None => Ok(Value::Null),
         };
     }
@@ -133,7 +168,7 @@ async fn action(db: &PgPool, body: Value, token: &str, now: i64) -> Outcome {
         let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM coach_requests WHERE id=$1 AND status='accepted' AND (coach_id=$2 OR player_id=$2))")
             .bind(room).bind(&id).fetch_one(db).await.map_err(|_|DB_ERROR)?;
         if !allowed {
-            return Err((403, "Only participants in an accepted session can chat."));
+            return Err((403, "Only participants in an accepted session can chat.").into());
         }
         if op == "ticket" {
             return Ok(json!({"ticket":live::ticket(room)}));
@@ -141,13 +176,16 @@ async fn action(db: &PgPool, body: Value, token: &str, now: i64) -> Outcome {
         if op == "post" {
             let text = body["text"].as_str().unwrap_or_default().trim();
             if text.is_empty() || text.chars().count() > 1000 || text.contains('\0') {
-                return Err((400, "Send 1 to 1000 characters."));
+                return Err((400, "Send 1 to 1000 characters.").into());
             }
             let res=sqlx::query("INSERT INTO session_messages(room,sender,body,sent_at)
               SELECT $1,$2,$3,$4 WHERE (SELECT count(*) FROM session_messages WHERE sender=$2 AND sent_at > $5)<40")
                 .bind(room).bind(&id).bind(text).bind(now).bind(now-60).execute(db).await.map_err(|_|DB_ERROR)?;
             if res.rows_affected() == 0 {
-                return Err((429, "Please slow down and retry in a minute."));
+                return Err(ActionError::Limited(
+                    60,
+                    "Please slow down and retry in a minute.",
+                ));
             }
             live::notify(room);
             return Ok(json!({"sent":true}));
@@ -158,7 +196,7 @@ async fn action(db: &PgPool, body: Value, token: &str, now: i64) -> Outcome {
         rows.reverse();
         return Ok(json!({"messages":rows}));
     }
-    coaches::handle(db, op, Some((&id, &name)), &body, now).await
+    Ok(coaches::handle(db, op, Some((&id, &name)), &body, now).await?)
 }
 
 fn problem(status: u16, text: &str) -> Response<Body> {
@@ -169,7 +207,7 @@ fn problem(status: u16, text: &str) -> Response<Body> {
     )
 }
 
-pub async fn route(mut req: Request<Body>) -> io::Result<Response<Body>> {
+pub async fn route(mut req: Request<Body>, peer: IpAddr) -> io::Result<Response<Body>> {
     if req.method() != Method::POST {
         return Ok(problem(405, "Use POST."));
     }
@@ -182,14 +220,13 @@ pub async fn route(mut req: Request<Body>) -> io::Result<Response<Body>> {
     };
     let headers = req.headers();
     let native = headers.get("x-aegis-client").is_some_and(|v| v == "native");
-    let token = session_token(headers);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
         .as_secs() as i64;
-    let mut data = match action(db, body, token, now).await {
+    let mut data = match action(db, body, headers, peer, now).await {
         Ok(v) => v,
-        Err((code, msg)) => return Ok(problem(code, msg)),
+        Err(err) => return Ok(err.response()),
     };
     let mut cookie = None;
     if !native && let Some(token) = data.as_object_mut().and_then(|o| o.remove("token")) {
@@ -227,4 +264,22 @@ pub fn session_token(headers: &hyper::HeaderMap) -> &str {
             })
     }
     .unwrap_or("")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn rate_limit_returns_json_and_retry_seconds() {
+        let res = ActionError::Limited(17, "Try later.").response();
+        assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(res.headers()[RETRY_AFTER], "17");
+        assert_eq!(res.headers()[hyper::header::CONTENT_TYPE], JSON);
+        let body = hyper::body::to_bytes(res.into_body()).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"error":"Try later."})
+        );
+    }
 }
