@@ -1,0 +1,4 @@
+/target/
+/.aegis/
+/dist/
+/node_modules/

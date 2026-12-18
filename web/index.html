@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#10121b">
+    <title>Aegis · Player profile</title>
+    <link rel="icon" href="./aegi.png">
+    <link rel="preload" as="font" type="font/woff2" href="./dm-sans.woff2" crossorigin>
+    <link rel="preload" as="font" type="font/ttf" href="./controls.ttf" crossorigin>
+    <link rel="stylesheet" href="./style.css">
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="bar">
+          <div class="brand"><img src="./logo.png" alt="Aegis"></div>
+          <span id="step"></span>
+        </div>
+        <progress id="progress" value="1" max="4" aria-label="Profile setup" hidden></progress>
+      </header>
+
+      <aside class="guide" aria-label="Your Aegis guide">
+        <div class="character"><img id="aegi" src="./aegi.png" alt=""></div>
+        <div class="speech" aria-live="polite" aria-atomic="true">
+          <strong id="greeting">Hey, I’m Aegi!</strong>
+          <span id="hint">Let’s get you set up.</span>
+        </div>
+      </aside>
+
+      <section class="panel" aria-label="Player profile">
+        <form id="setup" novalidate hidden>
+          <h1 id="title" tabindex="-1"></h1>
+          <div id="choices" role="radiogroup" aria-labelledby="title"></div>
+          <div id="identity" hidden>
+            <label for="handle">Player tag</label>
+            <div class="entry">
+              <span aria-hidden="true">@</span>
+              <input id="handle" type="text" required autocapitalize="none" spellcheck="false"
+                     maxlength="20" enterkeyhint="done" autocorrect="off"
+                     autocomplete="nickname" aria-describedby="rules error" placeholder="Your tag">
+            </div>
+            <p id="rules">3–20 letters, numbers or underscores.</p>
+            <p id="error" role="alert"></p>
+            <fieldset>
+              <legend>Choose your Aegi</legend>
+              <div id="mascots"></div>
+            </fieldset>
+          </div>
+          <div class="actions">
+            <button id="back" type="button" aria-label="Go back" hidden>
+              <span class="icon" aria-hidden="true">arrow_back</span>
+            </button>
+            <button type="submit" class="primary" id="submit">
+              <span id="next">Continue</span><span class="icon" aria-hidden="true">arrow_forward</span>
+            </button>
+          </div>
+          <button id="cancel" type="button" hidden>Cancel changes</button>
+        </form>
+
+        <div id="complete" hidden>
+          <h1 id="display" tabindex="-1"></h1>
+          <dl id="summary"></dl>
+          <p>Saved on this device.</p>
+          <button type="button" id="edit" class="primary">Edit profile</button>
+        </div>
+        <div id="loading" role="status">
+          <p>Opening Aegis…</p>
+          <button id="retry" type="button" class="primary" hidden>Try again</button>
+        </div>
+        <noscript>Enable JavaScript to set up your profile.</noscript>
+      </section>
+    </main>
+    <template id="option">
+      <label class="choice">
+        <input type="radio" name="answer" required>
+        <span class="icon" aria-hidden="true"></span>
+        <span class="copy"><strong></strong><span></span></span>
+        <span class="radio" aria-hidden="true"></span>
+      </label>
+    </template>
+    <template id="companion">
+      <label class="companion">
+        <input type="radio" name="mascot">
+        <img alt="">
+        <span></span>
+      </label>
+    </template>
+  </body>
+</html>

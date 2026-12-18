@@ -1,0 +1,24 @@
+{
+  "name": "aegis-onboarding",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "cargo run",
+    "build:mobile": "node mobile/build.js",
+    "sync": "npm run build:mobile && cap sync",
+    "postsync": "node mobile/normalize-paths.js",
+    "android": "npm run sync && cap open android",
+    "ios": "npm run sync && cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.3.10",
+    "@capacitor/app": "8.1.2",
+    "@capacitor/core": "8.3.10",
+    "@capacitor/ios": "8.3.10",
+    "@capacitor/preferences": "8.0.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.3.10",
+    "esbuild": "0.28.2"
+  }
+}
