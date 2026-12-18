@@ -1,4 +1,4 @@
-use crate::{JSON, accounts, coaches, limits, live, response, training};
+use crate::{JSON, accounts, coaches, limits, live, reports, response, training};
 use hyper::{
     Body, Method, Request, Response, StatusCode,
     header::{COOKIE, RETRY_AFTER, SET_COOKIE},
@@ -153,7 +153,10 @@ pub async fn admin(cmd: &str, tag: &str) -> Outcome {
         return coaches::review(db, tag, cmd == "approve").await;
     }
     if !matches!(cmd, "verify" | "unverify") {
-        return Err((400, "Use pending, approve, reject, verify or unverify."));
+        return Err((
+            400,
+            "Use pending, approve, reject, verify, unverify, reports or resolve.",
+        ));
     }
     let verified = cmd == "verify";
     let res = sqlx::query(
@@ -189,12 +192,14 @@ async fn action(
     now: i64,
 ) -> Result<Value, ActionError> {
     let op = body["action"].as_str().unwrap_or_default();
-    if op == "browse" {
-        return Ok(coaches::handle(db, op, None, &body, now).await?);
-    }
     let token = session_token(headers);
     let name = body["username"].as_str().unwrap_or_default().trim();
-    limits::check(op, peer, headers, name, token).map_err(|seconds| {
+    // Share the existing per-IP and per-session write budget.
+    let bucket = match op {
+        "report" | "block" | "unblock" => "post",
+        _ => op,
+    };
+    limits::check(bucket, peer, headers, name, token).map_err(|seconds| {
         ActionError::Limited(seconds, "Too many requests. Please try again later.")
     })?;
     if matches!(op, "login" | "register") {
@@ -222,6 +227,12 @@ async fn action(
             .await
             .map_err(|_| DB_ERROR)?
     };
+    if op == "browse" {
+        let viewer = actor
+            .as_ref()
+            .map(|(id, name)| (id.as_str(), name.as_str()));
+        return Ok(coaches::handle(db, op, viewer, &body, now).await?);
+    }
     if op == "me" {
         return match actor {
             Some((_, name)) => Ok(user_info(db, &name).await?),
@@ -229,25 +240,36 @@ async fn action(
         };
     }
     let (id, name) = actor.ok_or((401, "Sign in to continue."))?;
+    if matches!(op, "report" | "block" | "unblock" | "blocks") {
+        return Ok(reports::handle(db, op, &id, &body, now).await?);
+    }
     if matches!(op, "messages" | "post" | "ticket") {
         let room = body["id"].as_str().unwrap_or_default();
-        let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM coach_requests WHERE id=$1 AND status='accepted' AND (coach_id=$2 OR player_id=$2))")
-            .bind(room).bind(&id).fetch_one(db).await.map_err(|_|DB_ERROR)?;
-        if !allowed {
-            return Err((403, "Only participants in an accepted session can chat.").into());
-        }
-        if op == "ticket" {
-            return Ok(json!({"ticket":live::ticket(room)}));
-        }
         if op == "post" {
             let text = body["text"].as_str().unwrap_or_default().trim();
             if text.is_empty() || text.chars().count() > 1000 || text.contains('\0') {
                 return Err((400, "Send 1 to 1000 characters.").into());
             }
-            let res=sqlx::query("INSERT INTO session_messages(room,sender,body,sent_at)
-              SELECT $1,$2,$3,$4 WHERE (SELECT count(*) FROM session_messages WHERE sender=$2 AND sent_at > $5)<40")
-                .bind(room).bind(&id).bind(text).bind(now).bind(now-60).execute(db).await.map_err(|_|DB_ERROR)?;
-            if res.rows_affected() == 0 {
+            // Authorize and write in one statement. Distinguish denial from throttling.
+            let (allowed, sent): (bool, bool) = sqlx::query_as(
+                "WITH allowed AS (
+                    SELECT id FROM coach_requests r WHERE id=$1 AND status='accepted'
+                    AND (coach_id=$2 OR player_id=$2)
+                    AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=r.coach_id AND blocked=r.player_id)
+                    AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=r.player_id AND blocked=r.coach_id)
+                 ), sent AS (
+                    INSERT INTO session_messages(room,sender,body,sent_at)
+                    SELECT id,$2,$3,$4 FROM allowed
+                    WHERE (SELECT count(*) FROM session_messages WHERE sender=$2 AND sent_at > $5)<40
+                    RETURNING 1
+                 ) SELECT EXISTS(SELECT 1 FROM allowed), EXISTS(SELECT 1 FROM sent)",
+            )
+            .bind(room).bind(&id).bind(text).bind(now).bind(now-60)
+            .fetch_one(db).await.map_err(|_| DB_ERROR)?;
+            if !allowed {
+                return Err((403, "Messaging isn't available for this session.").into());
+            }
+            if !sent {
                 return Err(ActionError::Limited(
                     60,
                     "Please slow down and retry in a minute.",
@@ -256,11 +278,21 @@ async fn action(
             live::notify(room);
             return Ok(json!({"sent":true}));
         }
+        let blocked: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM blocks WHERE blocker=$2
+                    AND blocked=CASE WHEN r.coach_id=$2 THEN r.player_id ELSE r.coach_id END)
+             FROM coach_requests r WHERE id=$1 AND status='accepted' AND (coach_id=$2 OR player_id=$2)",
+        )
+        .bind(room).bind(&id).fetch_optional(db).await.map_err(|_| DB_ERROR)?
+        .ok_or((403, "Only participants in an accepted session can chat."))?;
+        if op == "ticket" {
+            return Ok(json!({"ticket":live::ticket(room)}));
+        }
         let mut rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('author',u.username,'at',m.sent_at,'text',m.body)
             FROM session_messages m JOIN account_users u ON u.id=m.sender WHERE m.room=$1 ORDER BY m.seq DESC LIMIT 100")
             .bind(room).fetch_all(db).await.map_err(|_|DB_ERROR)?;
         rows.reverse();
-        return Ok(json!({"messages":rows}));
+        return Ok(json!({"messages":rows,"blocked":blocked}));
     }
     Ok(coaches::handle(db, op, Some((&id, &name)), &body, now).await?)
 }

@@ -29,6 +29,20 @@
 .session-chat .send { background:#b9afff; color:#17142f; border-radius:12px; padding:0 18px; min-height:48px; font-size:15px; }
 .session-chat .send:disabled { opacity:.55; }
 .session-chat .hidden { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.safety { min-width:0; font-size:14px; }
+.safety summary { color:var(--accent); width:fit-content; cursor:pointer; padding:10px 0; font-weight:600; }
+.directory .safety summary { list-style:none; text-decoration:underline; text-underline-offset:3px; }
+.safety form,.safety label { display:grid; gap:8px; min-width:0; }
+.safety label { color:var(--muted); font-weight:600; }
+.safety :is(select,textarea) { min-width:0; width:100%; min-height:44px; border:1px solid #42455c;
+  border-radius:12px; background:#11141f; color:var(--ink); padding:10px; font:inherit; font-size:16px; resize:vertical; }
+.safety :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.safety p { margin:0; white-space:pre-wrap; }
+.safety .safety-action { justify-self:start; background:#b9afff; color:#17142f; border-radius:12px; padding:0 16px; }
+.safety .safety-block { color:#ffc0b9; margin-top:10px; }
+.safety-review { display:flex; flex-wrap:wrap; gap:16px; }
+.safety-review p { width:100%; }
+.safety .safety-result:not(:empty) { margin-top:10px; color:var(--ink); }
 @media (hover:hover) {
   .session-chat .back:hover { color:white; }
   .session-chat .send:hover:not(:disabled) { background:#c9c1ff; }

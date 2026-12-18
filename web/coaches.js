@@ -2,6 +2,8 @@
 // Only reviewed listings come from api('browse'). Every listing field is shown with textContent.
 // Prices are whole INR per 60-minute session (0 = not offered); slots are future UTC epoch seconds.
 
+import { reportMenu } from './session-chat.js';
+
 const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
 const when = new Intl.DateTimeFormat(undefined, {
   weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
@@ -228,6 +230,9 @@ export function mountDirectory(root, { api, user, openAccount, openApplication, 
     if (coach.achievement) view.append(node('span', coach.achievement, 'dir-badge'));
     if (coach.specialty) view.append(node('h3', coach.specialty, 'dir-spec'));
     if (coach.bio) view.append(node('p', coach.bio, 'dir-bio'));
+    if (user && user.username.toLowerCase() !== coach.tag.toLowerCase()) {
+      view.append(reportMenu(api, coach.tag, { targetId: coach.id }).menu);
+    }
 
     const form = node('form', null, 'dir-request');
     form.noValidate = true;

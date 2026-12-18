@@ -15,8 +15,101 @@ function when(seconds,options) {
   return new Date(seconds*1000).toLocaleString([],options);
 }
 
+export function reportMenu(api,other,target,onBlock) {
+  const menu=make('details','safety');
+  const summary=make('summary','',onBlock?'Report or block':'Report');
+  const form=make('form');
+  const reason=make('select');
+  reason.required=true;
+  for (const [value,label] of [
+    ['','Choose a reason'],['harassment','Harassment'],['scam_or_payment','Scam or payment issue'],
+    ['inappropriate','Inappropriate conduct'],['no_show','No-show'],['other','Other'],
+  ]) reason.append(new Option(label,value));
+  const why=make('label','','Reason for reporting '+other);
+  why.append(reason);
+  const note=make('textarea');
+  note.rows=3;
+  note.maxLength=500;
+  const label=make('label','','Note (optional, up to 500 characters)');
+  label.append(note);
+  const report=make('button','safety-action','Review report');
+  report.type='submit';
+  form.append(why,label,make('p','','Leave out personal and financial details.'),report);
+
+  const block=make('button','safety-block','Block '+other);
+  const review=make('div','safety-review');
+  const prompt=make('p');
+  const confirm=make('button','safety-action');
+  const cancel=make('button','','Cancel');
+  prompt.id='safety-question';
+  confirm.setAttribute('aria-describedby',prompt.id);
+  block.type=confirm.type=cancel.type='button';
+  review.hidden=true;
+  review.append(prompt,confirm,cancel);
+  const result=make('p','safety-result');
+  result.setAttribute('role','status');
+  result.tabIndex=-1;
+  menu.append(summary,form);
+  if (onBlock) menu.append(block);
+  menu.append(review,result);
+
+  let blocked=false;
+  function setBlocked(value) {
+    if (blocked===value) return;
+    blocked=value;
+    block.textContent=(blocked?'Unblock ':'Block ')+other;
+    onBlock(blocked);
+  }
+
+  function ask(action,message,button) {
+    form.hidden=block.hidden=true;
+    review.hidden=false;
+    result.textContent='';
+    prompt.textContent=message;
+    confirm.textContent=button;
+    confirm.focus();
+    function restore() {
+      review.hidden=true;
+      form.hidden=block.hidden=false;
+      confirm.disabled=cancel.disabled=false;
+    }
+    cancel.onclick=()=>{
+      restore();
+      (action==='report'?report:block).focus();
+    };
+    confirm.onclick=async ()=>{
+      if (confirm.disabled) return;
+      confirm.disabled=cancel.disabled=true;
+      try {
+        if (action==='report') {
+          const {duplicate}=await api(action,{...target,reason:reason.value,note:note.value.trim()});
+          result.textContent=duplicate?'You already have an open report for this.':'Report sent for review.';
+          form.reset();
+        } else {
+          const {blocked}=await api(action,target);
+          setBlocked(blocked);
+          result.textContent=other+(blocked?' blocked.':' unblocked.');
+        }
+      } catch (err) {
+        result.textContent=err?.message || 'Please try again.';
+      }
+      restore();
+      if (menu.open) result.focus();
+    };
+  }
+  form.onsubmit=event=>{
+    event.preventDefault();
+    const reasonText=reason.selectedOptions[0].text;
+    ask('report','Report '+other+' for '+reasonText+'?'+(note.value.trim()?'\n'+note.value.trim():''),'Send report');
+  };
+  block.onclick=()=>blocked
+    ? ask('unblock','Remove your block on '+other+'?','Unblock')
+    : ask('block','Block '+other+'? Neither of you can send messages or make new requests. Existing sessions stay on your schedule.','Block');
+  return {menu,setBlocked};
+}
+
 export function mountSessionChat(root,{api,user,request,openRequests,socketURL}) {
-  const other=user.username===request.coach ? request.player : request.coach;
+  const other=request.incoming ? request.player : request.coach;
   const wrap=make('section','session-chat');
   wrap.setAttribute('aria-label','Session chat with '+other);
 
@@ -47,12 +140,23 @@ export function mountSessionChat(root,{api,user,request,openRequests,socketURL})
   const send=make('button','send','Send');
   send.type='submit';
   const hint=make('p','hint','Enter to send · Shift+Enter for a new line');
+  const notice=make('p','detail');
+  notice.hidden=true;
+  notice.textContent='You blocked '+other+'. Unblock them under Report or block to send messages.';
+  let latest=0, shown=[], sending=false, live=false, blockRevision=0;
+  const safety=reportMenu(api,other,{requestId:request.id},blocked=>{
+    blockRevision++;
+    input.disabled=blocked;
+    send.disabled=sending || blocked;
+    form.hidden=hint.hidden=blocked;
+    notice.hidden=!blocked;
+    error.textContent='';
+  });
   form.append(label,input,send);
-  wrap.append(back,title,detail,status,log,error,form,hint);
+  wrap.append(back,title,detail,safety.menu,status,log,error,form,hint,notice);
   root.replaceChildren(wrap);
 
   let closed=false, socket=null, retryTimer=0, pollTimer=0, attempt=0;
-  let latest=0, shown=[], sending=false, live=false;
 
   function setStatus(state,text) {
     status.dataset.state=state;
@@ -85,9 +189,11 @@ export function mountSessionChat(root,{api,user,request,openRequests,socketURL})
 
   async function load(stick=false) {
     const call=++latest;
+    const revision=blockRevision;
     try {
-      const {messages}=await api('messages',{id:request.id});
+      const {messages,blocked}=await api('messages',{id:request.id});
       if (closed || call!==latest) return;
+      if (revision===blockRevision) safety.setBlocked(!!blocked);
       render(Array.isArray(messages) ? messages : [],stick);
       if (status.dataset.state==='failed') {
         if (live) setStatus('live','Live');
@@ -162,7 +268,7 @@ export function mountSessionChat(root,{api,user,request,openRequests,socketURL})
   form.onsubmit=async event=>{
     event.preventDefault();
     const text=input.value.trim();
-    if (sending || !text) return;
+    if (sending || input.disabled || !text) return;
     if (text.length>maxLength) {error.textContent='Messages can be up to '+maxLength+' characters.';return;}
     sending=true;
     send.disabled=true;
@@ -176,8 +282,8 @@ export function mountSessionChat(root,{api,user,request,openRequests,socketURL})
       if (!closed) error.textContent=problem?.message || 'Message not sent. Please try again.';
     } finally {
       sending=false;
-      send.disabled=false;
-      if (!closed) input.focus();
+      send.disabled=input.disabled;
+      if (!closed && !input.disabled) input.focus();
     }
   };
 
