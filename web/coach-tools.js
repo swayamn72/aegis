@@ -1,5 +1,6 @@
 // Coach application form and session requests list for signed-in users.
 // Server data is untrusted: everything is rendered with textContent, never HTML.
+import { coachDrafts } from './storage.js';
 
 const LIMITS = { game: 40, language: 40, specialty: 60, bio: 400, achievement: 160, evidence: 300 };
 const TEXT_FIELDS = Object.keys(LIMITS);
@@ -9,14 +10,14 @@ const HOUR = 3600;
 const WINDOW = 90 * 86400;
 const LOCAL_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/;
 const STATUS = {
-  pending: 'Pending review',
+  pending: 'Pending',
   approved: 'Approved',
   rejected: 'Not approved',
 };
 const STATUS_NOTE = {
-  pending: 'Aegis is reviewing your application. You will appear in the coach directory once it is approved.',
-  approved: 'You are listed in the coach directory. Any changes you send will be reviewed again before they show.',
-  rejected: 'Your application was not approved. You can update it and send it for review again.',
+  pending: 'Aegis is reviewing your application. Check back here for a decision. Your listing stays hidden during review.',
+  approved: 'Sending changes, even just new times, returns your application to pending and hides your listing until Aegis approves it again.',
+  rejected: 'Check your details and proof, update your times and send your application for review again.',
 };
 const VERIFIED_NOTE = 'Coach approval is separate from Aegis Verified. Verified is only granted by Aegis and cannot be requested here.';
 
@@ -98,16 +99,42 @@ function emptyDraft() {
   return { game: '', language: '', specialty: '', bio: '', achievement: '', evidence: '', solo: '', team: '', slots: [''] };
 }
 
-function draftFrom(application) {
-  if (!application) return { draft: emptyDraft(), dropped: 0 };
+// Preferences writes may still be in flight when the screen closes or a submission succeeds.
+let draftWrite = Promise.resolve();
+
+function readDraft(value) {
+  if (!value || value.length > 8192) return null;
+  const data = JSON.parse(value);
   const draft = emptyDraft();
+  for (const field of [...TEXT_FIELDS, 'solo', 'team']) {
+    const text = data?.[field];
+    const max = LIMITS[field] ? LIMITS[field] * 2 : 6;
+    if (typeof text !== 'string' || text.length > max) return null;
+    draft[field] = text;
+  }
+  const slots = data.slots;
+  if (!Array.isArray(slots) || !slots.length || slots.length > MAX_SLOTS ||
+      slots.some(s => typeof s !== 'string' || (s && !LOCAL_PATTERN.test(s)))) return null;
+  draft.slots = slots;
+  return draft;
+}
+
+function openTimes(application, requests) {
+  const current = now();
+  const slots = Array.isArray(application?.slots) ? application.slots : [];
+  const held = requests.filter(r => r.status === 'pending' || r.status === 'accepted');
+  return slots.filter(slot => Number.isInteger(slot) && slot > current &&
+    !held.some(r => Math.abs(r.slot - slot) < HOUR)).sort((a, b) => a - b);
+}
+
+function draftFrom(application, open) {
+  const draft = emptyDraft();
+  if (!application) return draft;
   for (const field of TEXT_FIELDS) draft[field] = typeof application[field] === 'string' ? application[field] : '';
   draft.solo = Number.isInteger(application.solo) ? String(application.solo) : '';
   draft.team = Number.isInteger(application.team) ? String(application.team) : '';
-  const slots = Array.isArray(application.slots) ? application.slots.filter(Number.isInteger) : [];
-  const future = slots.filter((slot) => slot > now()).sort((a, b) => a - b);
-  draft.slots = future.length ? future.map(toLocalInput) : [''];
-  return { draft, dropped: slots.length - future.length };
+  if (open.length) draft.slots = open.map(toLocalInput);
+  return draft;
 }
 
 function parsePrice(text, label) {
@@ -162,7 +189,7 @@ function check(draft) {
   return errors.length ? { errors } : { input };
 }
 
-function statusBlock(application, user) {
+function statusBlock(application, user, open, editAvailability) {
   const block = el('div', { class: 'status-card' });
   if (application) {
     const status = String(application.status);
@@ -170,8 +197,17 @@ function statusBlock(application, user) {
       el('p', { class: 'status-line' },
         el('span', { text: 'Application' }),
         el('strong', { class: `chip ${STATUS[status] ? status : ''}`, text: STATUS[status] ?? status })),
-      el('p', { text: STATUS_NOTE[status] ?? 'Your application has been received.' }),
     );
+    if (status === 'approved') {
+      if (open.length) {
+        block.append(el('h3', { text: 'Current open times (local)' }),
+          el('ul', { class: 'open-times' }, ...open.map(slot => el('li', { text: formatSlot(slot) }))));
+      } else {
+        block.append(el('p', { text: 'No open times. Add availability to appear in the directory again.' }));
+      }
+      if (editAvailability) block.append(button('Edit availability', editAvailability));
+    }
+    block.append(el('p', { text: STATUS_NOTE[status] ?? 'Your application has been received.' }));
   } else {
     block.append(el('p', { text: 'Tell players what you coach. Aegis reviews every application before it appears in the coach directory.' }));
   }
@@ -188,38 +224,91 @@ function errorList(errors) {
 }
 
 export function mountApplication(root, { api, user, openDirectory, openRequests }) {
+  const key = 'aegis.coach.' + user.username.toLowerCase();
+  const draftNote = el('p', { class: 'small', role: 'status' });
   let application = null;
+  let requests = [];
+  let open = [];
   let draft = emptyDraft();
   let errors = [];
-  let notice = '';
+  let timer;
+  let queued;
   let busy = false;
+  let closed = false;
 
   const directoryButton = () => button('Browse coaches', () => openDirectory(), 'text-link');
   const requestsButton = () => button('Requests', () => openRequests(), 'text-link');
 
-  async function load(afterSubmit = null) {
+  function writeDraft(value) {
+    // Keep only the latest snapshot while an earlier native write finishes.
+    const waiting = queued !== undefined;
+    queued = value;
+    if (waiting) return draftWrite;
+    draftWrite = draftWrite.then(async () => {
+      const snapshot = queued;
+      queued = undefined;
+      try {
+        if (snapshot === null) await coachDrafts.remove(key);
+        else await coachDrafts.set(key, snapshot);
+        draftNote.textContent = snapshot === null ? '' : 'Draft saved on this device.';
+      } catch {
+        draftNote.textContent = snapshot === null ? 'Could not clear the draft on this device.' : 'Could not save this draft. Keep this screen open.';
+      }
+    });
+    return draftWrite;
+  }
+
+  function flush() {
+    if (!timer) return;
+    clearTimeout(timer);
+    timer = null;
+    writeDraft(JSON.stringify(draft));
+  }
+
+  function changed() {
+    clearTimeout(timer);
+    timer = setTimeout(flush, 300);
+  }
+
+  function background() {
+    if (document.hidden) flush();
+  }
+
+  function resetForm() {
+    draft = draftFrom(application, open);
+    draftNote.textContent = 'Edits, including your proof, are saved on this device until you send them for review.';
+    if (application?.slots?.length > open.length) {
+      draftNote.textContent += ' Past and reserved times were left out.';
+    }
+  }
+
+  async function load() {
     shell(root, heading('Coach application'), el('p', { role: 'status', text: 'Loading your application…' }));
     try {
       const mine = await api('mine');
+      if (closed) return;
       application = mine?.application ?? null;
+      requests = Array.isArray(mine?.requests) ? mine.requests : [];
+      open = openTimes(application, requests);
     } catch (error) {
-      if (afterSubmit) {
-        application = { ...afterSubmit, status: 'pending' };
-      } else {
-        shell(root, heading('Coach application'),
-          el('p', { class: 'error', role: 'alert', text: message(error) }),
-          button('Try again', () => load()));
-        return;
+      if (closed) return;
+      shell(root, heading('Coach application'),
+        el('p', { class: 'error', role: 'alert', text: message(error) }),
+        button('Try again', load));
+      return;
+    }
+    resetForm();
+    try {
+      await draftWrite;
+      const saved = readDraft(await coachDrafts.get(key));
+      if (saved) {
+        draft = saved;
+        draftNote.textContent = 'Draft restored from this device. Check your times before sending.';
       }
+    } catch {
+      draftNote.textContent = 'Could not load a draft from this device.';
     }
-    if (afterSubmit) {
-      application ??= { ...afterSubmit, status: 'pending' };
-      return showDone();
-    }
-    const prefill = draftFrom(application);
-    draft = prefill.draft;
-    notice = prefill.dropped ? 'Times that have already passed were removed. Add new ones before sending.' : '';
-    showForm();
+    if (!closed) showForm();
   }
 
   function field(name, hint, multiline = false) {
@@ -231,7 +320,7 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
     control.value = draft[name];
     const count = el('span', { class: 'count', 'aria-hidden': 'true' });
     const update = () => { count.textContent = `${length(control.value)}/${max}`; };
-    control.addEventListener('input', () => { draft[name] = control.value; update(); });
+    control.addEventListener('input', () => { draft[name] = control.value; update(); changed(); });
     update();
     return el('label', {}, el('span', { class: 'label-row' }, el('span', { text: LABELS[name] }), count),
       control, el('small', { id: `coach-${name}-hint`, text: hint }));
@@ -239,11 +328,11 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
 
   function price(name, label) {
     const control = el('input', {
-      id: `coach-${name}`, name, inputmode: 'numeric', pattern: '[0-9]*', autocomplete: 'off',
+      id: `coach-${name}`, name, inputmode: 'numeric', pattern: '[0-9]*', maxlength: '6', autocomplete: 'off',
       'aria-describedby': 'coach-price-hint', placeholder: '0',
     });
     control.value = draft[name];
-    control.addEventListener('input', () => { draft[name] = control.value; });
+    control.addEventListener('input', () => { draft[name] = control.value; changed(); });
     return el('label', {}, el('span', { text: label }), control);
   }
 
@@ -256,10 +345,11 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
         min: toLocalInput(current + 60), max: toLocalInput(current + WINDOW),
       });
       control.value = value;
-      control.addEventListener('input', () => { draft.slots[index] = control.value; });
+      control.addEventListener('input', () => { draft.slots[index] = control.value; changed(); });
       const remove = button('Remove', () => {
         draft.slots.splice(index, 1);
         if (!draft.slots.length) draft.slots.push('');
+        changed();
         showForm('#coach-add-slot');
       }, 'remove');
       remove.setAttribute('aria-label', `Remove time ${index + 1}`);
@@ -267,6 +357,7 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
     });
     const add = button('Add a time', () => {
       draft.slots.push('');
+      changed();
       showForm(`#coach-slot-${draft.slots.length - 1}`);
     }, 'outline');
     add.id = 'coach-add-slot';
@@ -281,6 +372,7 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
     const form = el('form', { class: 'coach-form', novalidate: true });
     form.addEventListener('submit', (event) => {
       event.preventDefault();
+      flush();
       const result = check(draft);
       errors = result.errors ?? [];
       if (errors.length) {
@@ -290,9 +382,8 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
         showPreview(result.input);
       }
     });
-    form.append(
-      errors.length ? errorList(errors) : null,
-      notice ? el('p', { class: 'notice', text: notice }) : null,
+    if (errors.length) form.append(errorList(errors));
+    form.append(draftNote,
       field('game', 'The game you coach.'),
       field('language', 'The language you coach in.'),
       field('specialty', 'For example a role, map pool or skill you focus on.'),
@@ -306,7 +397,12 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
       slotList(),
       el('button', { type: 'submit', class: 'primary', text: 'Review application' }),
     );
-    shell(root, heading('Coach application', requestsButton()), statusBlock(application, user), form);
+    const edit = () => root.querySelector('#coach-slot-0')?.focus();
+    const status = statusBlock(application, user, open, edit);
+    if (application?.status === 'approved' && requests.length >= 200) {
+      status.append(el('p', { class: 'small', text: 'Only the latest 200 requests are available here. Some times may already be reserved.' }));
+    }
+    shell(root, heading('Coach application', requestsButton()), status, form);
     if (focusSelector) root.querySelector(focusSelector)?.focus();
   }
 
@@ -324,14 +420,18 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
       send.disabled = true;
       send.textContent = 'Sending…';
       try {
-        await api('apply', input);
+        const result = await api('apply', input);
+        application = { ...input, status: result?.status ?? 'pending' };
+        open = openTimes(application, requests);
       } catch (failure) {
         busy = false;
-        return showPreview(input, message(failure));
+        if (!closed) showPreview(input, message(failure));
+        return;
       }
+      await writeDraft(null);
       busy = false;
       errors = [];
-      load(input);
+      if (!closed) showDone();
     });
     shell(root,
       heading('Check your application'),
@@ -345,6 +445,7 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
         el('div', { class: 'wide' }, el('dt', { text: 'Times' }),
           el('dd', {}, el('ul', {}, ...input.slots.map((slot) => el('li', { text: formatSlot(slot) })))))),
       el('p', { class: 'small', text: VERIFIED_NOTE }),
+      application?.status === 'approved' ? el('p', { class: 'review-warning', text: STATUS_NOTE.approved }) : null,
       el('div', { class: 'actions' }, back, send),
     );
   }
@@ -352,20 +453,26 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
   function showDone() {
     shell(root,
       heading('Sent for review'),
-      statusBlock(application, user),
-      el('p', { text: 'Every edit to your application is reviewed before it shows in the coach directory.' }),
+      statusBlock(application, user, open),
+      draftNote.textContent ? draftNote : null,
       el('div', { class: 'actions' },
         button('Edit application', () => {
-          const prefill = draftFrom(application);
-          draft = prefill.draft;
-          notice = prefill.dropped ? 'Times that have already passed were removed. Add new ones before sending.' : '';
+          resetForm();
           showForm();
         }),
         requestsButton(), directoryButton()),
     );
   }
 
+  window.addEventListener('pagehide', flush);
+  document.addEventListener('visibilitychange', background);
   load();
+  return () => {
+    closed = true;
+    window.removeEventListener('pagehide', flush);
+    document.removeEventListener('visibilitychange', background);
+    flush();
+  };
 }
 
 const REQUEST_STATUS = { pending: 'Pending', accepted: 'Accepted', declined: 'Declined' };

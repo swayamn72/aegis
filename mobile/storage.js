@@ -48,6 +48,12 @@ export function draftStorage() {
   return window.localStorage;
 }
 
+export const coachDrafts = {
+  get: async key => (await Preferences.get({key})).value,
+  set: (key, value) => Preferences.set({key, value}),
+  remove: key => Preferences.remove({key}),
+};
+
 export async function loadProfile() {
   const { value } = await Preferences.get({ key });
   if (!value) return null;

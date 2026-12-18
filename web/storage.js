@@ -2,6 +2,12 @@ export function draftStorage() {
   return window.sessionStorage;
 }
 
+export const coachDrafts = {
+  get: key => window.localStorage.getItem(key),
+  set: (key, value) => window.localStorage.setItem(key, value),
+  remove: key => window.localStorage.removeItem(key),
+};
+
 let revision;
 export const socketURL = location.origin.replace(/^http/,'ws')+'/api/live';
 export async function marketAPI(action, input={}) {
