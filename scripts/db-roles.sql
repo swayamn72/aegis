@@ -1,0 +1,63 @@
+-- psql 15+, dedicated database only. See docs/LAUNCH.md for the two passes.
+-- Bootstrap once as database admin. Run migrations as aegis_owner between passes.
+\set ON_ERROR_STOP on
+\set ECHO none
+\set VERBOSITY terse
+\if :{?grants_only}
+\else
+  \set grants_only off
+\endif
+
+BEGIN;
+\if :grants_only
+  SET LOCAL ROLE aegis_owner;
+  SET LOCAL search_path = public;
+
+  -- Registration cannot set verified. Only the operator can change it.
+  GRANT SELECT (id, username, username_key, password_hash, verified),
+        INSERT (id, username, username_key, password_hash, created_at)
+    ON account_users TO aegis_app;
+  GRANT SELECT, INSERT, DELETE ON account_sessions TO aegis_app;
+  GRANT SELECT, INSERT, UPDATE (failures, locked_until, updated_at), DELETE
+    ON account_login_failures TO aegis_app;
+
+  -- Reapplication sets status back to pending. Grants cannot constrain its value.
+  GRANT SELECT, INSERT, UPDATE (username, game, language, specialty, bio, achievement,
+        evidence, solo, team, slots, status, updated) ON coach_profiles TO aegis_app;
+  GRANT SELECT (id, coach_id, player_id, slot, kind, price, status), INSERT, UPDATE (status)
+    ON coach_requests TO aegis_app;
+  GRANT SELECT (account_id, request_id, during), INSERT (account_id, request_id, slot), DELETE
+    ON reserved_slots TO aegis_app;
+  GRANT SELECT, INSERT (room, sender, body, sent_at) ON session_messages TO aegis_app;
+  GRANT USAGE ON SEQUENCE session_messages_seq_seq TO aegis_app;
+
+  GRANT SELECT (id, profile, training, revision), INSERT (id, profile),
+        UPDATE (profile, training, revision, updated_at) ON player_devices TO aegis_app;
+  GRANT SELECT, INSERT, UPDATE (day, calls, threads) ON ai_usage TO aegis_app;
+
+  GRANT SELECT, UPDATE (status) ON coach_profiles TO aegis_operator;
+  GRANT SELECT (id, username_key), UPDATE (verified) ON account_users TO aegis_operator;
+  GRANT INSERT (account_id, verified) ON verification_log TO aegis_operator;
+\else
+  -- Supply app_password privately as a psql variable or via the bootstrap environment.
+  \if :{?app_password}
+  \else
+    \getenv app_password AEGIS_APP_PASSWORD
+  \endif
+  SET LOCAL password_encryption = 'scram-sha-256';
+  CREATE ROLE aegis_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+  CREATE ROLE aegis_operator NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+  CREATE ROLE aegis_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT
+    NOREPLICATION NOBYPASSRLS PASSWORD :'app_password';
+  \unset app_password
+
+  -- Install once per database as database owner/superuser before migration 0002.
+  CREATE EXTENSION IF NOT EXISTS btree_gist WITH SCHEMA public;
+  REVOKE ALL ON DATABASE :"DBNAME" FROM PUBLIC;
+  REVOKE ALL ON SCHEMA public FROM PUBLIC;
+  ALTER SCHEMA public OWNER TO aegis_owner;
+  GRANT CONNECT ON DATABASE :"DBNAME" TO aegis_owner, aegis_operator, aegis_app;
+  GRANT USAGE ON SCHEMA public TO aegis_operator, aegis_app;
+  ALTER DATABASE :"DBNAME" SET search_path = public;
+\endif
+COMMIT;
