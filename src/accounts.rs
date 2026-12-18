@@ -1,3 +1,4 @@
+use crate::market::ActionError;
 use std::sync::OnceLock;
 
 use argon2::Argon2;
@@ -17,7 +18,6 @@ const COOLDOWN_SECS: i64 = 15 * 60;
 
 const FAILED: (u16, &str) = (500, "Something went wrong. Please try again.");
 const WRONG_LOGIN: (u16, &str) = (401, "Wrong username or password.");
-const LOCKED: (u16, &str) = (429, "Too many attempts. Try again in a few minutes.");
 
 pub async fn register(db: &PgPool, username: &str, password: &str, now: i64) -> Outcome {
     let username = username.trim();
@@ -48,15 +48,24 @@ pub async fn register(db: &PgPool, username: &str, password: &str, now: i64) -> 
     session(db, id, username.to_owned(), now).await
 }
 
-pub async fn login(db: &PgPool, username: &str, password: &str, now: i64) -> Outcome {
+pub async fn login(
+    db: &PgPool,
+    username: &str,
+    password: &str,
+    now: i64,
+) -> Result<Value, ActionError> {
     let username = username.trim();
     if !valid_username(username) || password.chars().count() > 128 {
-        return Err(WRONG_LOGIN);
+        return Err(WRONG_LOGIN.into());
     }
     let key = username.to_ascii_lowercase();
     // Charge the attempt before hashing so parallel guesses cannot slip past the lock.
-    if charge_attempt(db, &key, now).await? > now {
-        return Err(LOCKED);
+    let until = charge_attempt(db, &key, now).await?;
+    if until > now {
+        return Err(ActionError::Limited(
+            (until - now) as u64,
+            "Too many attempts. Try again in a few minutes.",
+        ));
     }
 
     let account: Option<(String, String, String)> = sqlx::query_as(
@@ -80,11 +89,11 @@ pub async fn login(db: &PgPool, username: &str, password: &str, now: i64) -> Out
                 .execute(db)
                 .await
                 .map_err(|_| FAILED)?;
-            session(db, id, name, now).await
+            Ok(session(db, id, name, now).await?)
         }
         _ => {
             prune_failures(db, now).await?;
-            Err(WRONG_LOGIN)
+            Err(WRONG_LOGIN.into())
         }
     }
 }
@@ -204,7 +213,7 @@ async fn verify_password(
     .map_err(|_| FAILED)?
 }
 
-fn valid_username(name: &str) -> bool {
+pub fn valid_username(name: &str) -> bool {
     (3..=20).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
