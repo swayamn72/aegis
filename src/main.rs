@@ -24,8 +24,16 @@ const PLAIN: &str = "text/plain; charset=utf-8";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    market::init().await?;
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|cmd| cmd == "migrate") {
+        if args.len() != 1 {
+            return Err("Usage: aegis migrate".into());
+        }
+        market::migrate().await?;
+        println!("Migrations up to date.");
+        return Ok(());
+    }
+    market::init().await?;
     if let Some(cmd) = args.first() {
         let tag = args.get(1).map(String::as_str).unwrap_or_default();
         let data = market::admin(cmd, tag).await.map_err(|(_, msg)| msg)?;

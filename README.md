@@ -11,7 +11,7 @@ Use stable Rust with Cargo (tested with Rust 1.95). For the full preview on Wind
 cargo run --locked
 ```
 
-Open [Aegis on localhost](http://127.0.0.1:4173). The helper starts an isolated development cluster on port 55483. Other environments can supply DATABASE_URL to a separate PostgreSQL database with btree_gist available. SQLx applies migrations at startup. AEGIS_LOCAL_HTTP=1 is for loopback HTTP only. Use secure cookies and TLS outside local development. Without DATABASE_URL the local training preview uses files in .aegis and the marketplace is unavailable.
+Open [Aegis on localhost](http://127.0.0.1:4173). The helper starts an isolated development cluster on port 55483. Other environments can supply DATABASE_URL to a separate PostgreSQL database with btree_gist available. SQLx migrates on startup by default, but [production releases](docs/LAUNCH.md#roles-and-releases) should run `aegis migrate` as owner and set `AEGIS_AUTO_MIGRATE=0` for the server and admin CLI to check the schema without DDL. AEGIS_LOCAL_HTTP=1 is for loopback HTTP only. Use secure cookies and TLS outside local development. Without DATABASE_URL the local training preview uses files in .aegis and the marketplace is unavailable.
 
 Run `cargo test --locked`, `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`. Use Node 22 and `npm ci`, then `npm test`. For browser checks install the test browser with `npx playwright install chromium --only-shell` and run `npm run test:web` against the local server. On Windows after cargo build, `powershell.exe -NoProfile -File .\scripts\check-market.ps1` uses a disposable database in the isolated cluster.
 

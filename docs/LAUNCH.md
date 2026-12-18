@@ -32,10 +32,12 @@ coach.example.com {
 
 | Variable | Launch setting |
 | --- | --- |
-| `DATABASE_URL` | Required for public service. Use the restricted app login. Without it the service falls back to files and disables the marketplace. Make missing configuration a service startup failure. |
+| `DATABASE_URL` | Use the restricted app login for the service. Required for `aegis migrate` and when auto-migration is off. Only local development with auto-migration enabled can fall back to files without it. |
+| `AEGIS_AUTO_MIGRATE` | Set `0` for both server and admin CLI to verify migration history read-only. Default `1` applies migrations at startup. Other values fail startup. Explicit `aegis migrate` ignores this switch. |
 | `AEGIS_PORT` | Loopback only, default 4173. Match Caddy. |
 | `AEGIS_LOCAL_HTTP` | Leave unset. `1` disables secure cookies and enables local file import. |
-| `AEGIS_DB_POOL` | Start at 4 on a shared VM. Default 6, clamped to 1–32 per process. Acquisition 4 s, idle 120 s, statements 5 s. Leave connections and RAM for PostgreSQL, maintenance, CLI, dumps and two concurrent password hashes. |
+| `AEGIS_DB_POOL` | Start at 4 on a shared VM. Default 6, clamped to 1–32 per process. Idle 120 s, statements 5 s. Leave connections and RAM for PostgreSQL, maintenance, CLI, dumps and two concurrent password hashes. |
+| `AEGIS_DB_ACQUIRE_TIMEOUT_SECS` | Pool acquisition timeout in seconds. Default 4, clamped to 1–60. |
 | `ANTHROPIC_API_KEY` | Leave unset. Require consent, provider review and an approved spend limit before enabling hosted replies. |
 | `AEGIS_CLAUDE_MODEL` | Optional override, default `claude-haiku-5-5`. |
 | `AEGIS_DAILY_CALLS` | Set 0 while disabled. Default 100 attempts per UTC day across users, including failures. |
@@ -44,13 +46,14 @@ coach.example.com {
 
 ## Roles and releases
 
-**Launch blocker.** Both the server and operator CLI call `market::init`. SQLx 0.8.6 issues `CREATE TABLE IF NOT EXISTS _sqlx_migrations` and reads migration metadata on every start. Even a migrated database can fail the schema privilege check. Separate migration execution from both runtime paths before launch. Keep DDL, migration metadata and owner credentials out of the service.
+Keep DDL and owner credentials in the release job. Use the same freshly built binary for migration, service and operator commands. It embeds the migrations and their SQLx checksums.
 
 1. Use a fresh dedicated database and unused role names. With psql 15+ as cluster admin run `psql -X -f scripts/db-roles.sql` against that database. Supply the nonempty `app_password` psql variable privately or inject `AEGIS_APP_PASSWORD` only for bootstrap. Prefer a precomputed SCRAM verifier. Prevent statement logging of secrets. The script restricts PUBLIC access and installs `btree_gist` once as database owner/superuser.
 2. Grant `aegis_owner` to a separate trusted release login and `aegis_operator` to the CLI login. Give each login CONNECT to this database. Never grant either role to `aegis_app`. Restrict access to other databases via host authentication rules.
-3. For each release, back up first. Use the matching SQLx CLI and release migration files with the release login. Set connection option `options=-crole%3Daegis_owner` in its private URL. Confirm `current_user` is `aegis_owner` and `current_schema()` is `public` on an equivalent connection. Run `sqlx migrate run --source migrations`. Preserve SQLx checksums. Avoid applying the files by hand.
-4. Run `psql -X -v grants_only=on -f scripts/db-roles.sql` as admin or release login after migration. Review grants and explicitly revoke obsolete rights on each schema change. Use `SET ROLE aegis_operator` via connection options for CLI review and badge actions. The app must write listing status on resubmission. Column grants alone cannot enforce the value `pending`. Test the approval boundary and review database enforcement.
-5. On staging prove both runtime logins start. Exercise registration through accepted chat, profile/training writes, collision rejection and CLI decisions. Confirm the app cannot create tables (including temporary ones), change badges, write the verification log or assume the owner role.
+3. For each release, back up first. In the release job only, supply the release login via `DATABASE_URL` with `options=-crole%3Daegis_owner`. Confirm `current_user` is `aegis_owner` and `current_schema()` is `public` on an equivalent connection. Run `aegis migrate` and stop the release on failure.
+4. Run `psql -X -v grants_only=on -f scripts/db-roles.sql` as admin or release login. The script omits migration metadata. As `aegis_owner`, also run `GRANT SELECT (version, success, checksum) ON public._sqlx_migrations TO aegis_app, aegis_operator;` after migration and after restores. Review grants and explicitly revoke obsolete rights on each schema change.
+5. Set `AEGIS_AUTO_MIGRATE=0` for both runtime logins. Start `aegis` as `aegis_app`. Run `aegis pending` and other admin commands using the CLI login with `options=-crole%3Daegis_operator`. Both paths refuse missing, unreadable, failed or mismatched migration history. Check the release, grants and migration job before retrying.
+6. On staging test refusal against an older schema, then prove both logins work after migration. Exercise registration through accepted chat, profile/training writes, collision rejection and CLI decisions. Confirm neither role can create tables (including temporary ones), modify migration history or assume the owner role. Confirm the app cannot change badges or write the verification log. Test the approval boundary. The app must write listing status on resubmission and column grants alone cannot enforce the value `pending`.
 
 ## Backup and recovery
 
@@ -94,6 +97,6 @@ Handle message sender and verification foreign keys before account deletion. Rev
 Cap journal and database logs by size and time (start at 100 MB each, 7 days). Leave access logging off unless redacted. Exclude credentials, cookies, headers, request bodies, SQL parameters, chat, proof and CLI output. Check HTTPS and a database-backed browse request externally. Alert on downtime, 5xx spikes, repeated 429s, certificate expiry within 14 days, pool timeouts, disk above 80%, memory pressure or off-site backup age over 26 hours. Track p95 latency, connections, slow queries and growth.
 
 - [ ] Verify DNS, firewall, TLS renewal, cookies, WebSockets and gateway limits.
-- [ ] Resolve migration startup, test least privilege and examine query plans and load on representative data.
+- [ ] Test migration and read-only startup checks with least-privilege roles. Examine query plans and load on representative data.
 - [ ] Prove off-site recovery, refusal of existing targets, retention cleanup and rollback. Assign an alert responder.
 - [ ] Approve privacy, recovery, reporting, blocking, moderation and evidence review procedures. Complete two-browser and authorized device checks from HANDOFF.md. Keep paid calls and billing off.
