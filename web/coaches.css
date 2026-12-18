@@ -10,12 +10,15 @@
 .directory .dir-back { justify-self:start; color:var(--accent); padding:0; }
 .directory .dir-cta { width:auto; padding:0 22px; min-height:46px; font-size:16px; }
 .directory .primary { min-height:48px; font-size:16px; }
-.directory .dir-status { margin:0; }
+.directory .dir-pager { justify-self:center; }
+.directory .dir-pager:empty { display:none; }
+.directory .dir-pager [aria-disabled=true] { opacity:.6; cursor:wait; }
 .directory .dir-error { color:#ffc0b9; margin:0; }
 
 .directory .dir-filters { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; background:#191c28; border:1px solid var(--line); border-radius:22px; padding:16px 18px; }
+.directory .dir-filters .dir-actions { grid-column:1/-1; flex-wrap:wrap; }
 .directory .dir-field { display:grid; gap:6px; font-size:13px; font-weight:650; color:var(--muted); min-width:0; }
-.directory :is(select,input[type=number]) { width:100%; min-width:0; min-height:42px; border-radius:12px; border:1px solid #42455c; background:#11141f; color:var(--ink); padding:0 11px; font:inherit; font-size:15px; font-weight:500; }
+.directory .dir-field :is(select,input) { width:100%; min-width:0; min-height:42px; border-radius:12px; border:1px solid #42455c; background:#11141f; color:var(--ink); padding:0 11px; font:inherit; font-size:15px; font-weight:500; }
 .directory :is(select,input):focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 .directory .dir-count { margin:-4px 2px; font-size:14px; }
 

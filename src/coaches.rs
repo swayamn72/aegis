@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, QueryBuilder};
 
 type Fail = (u16, &'static str);
 type Res = Result<Value, Fail>;
@@ -10,6 +10,8 @@ const HORIZON: i64 = 90 * 86_400;
 const MAX_PRICE: i64 = 100_000;
 const MAX_SLOTS: usize = 12;
 const LIST_LIMIT: i64 = 200;
+const PAGE_SIZE: i64 = 24;
+const MAX_PAGE: i64 = 50;
 
 pub async fn handle(
     db: &PgPool,
@@ -19,7 +21,7 @@ pub async fn handle(
     now: i64,
 ) -> Res {
     if action == "browse" {
-        return browse(db, now).await;
+        return browse(db, input, now).await;
     }
     let auth = || actor.ok_or((401, "Sign in to continue."));
     match action {
@@ -71,70 +73,125 @@ fn booked(e: sqlx::Error) -> Fail {
     }
 }
 
-async fn browse(db: &PgPool, now: i64) -> Res {
-    // One query: each approved coach with their future hours that don't
-    // overlap anything they already hold as coach or player. Evidence is never selected.
-    type Listing = (
-        String,
-        String,
-        bool,
-        String,
-        String,
-        String,
-        String,
-        String,
-        i64,
-        i64,
-        Vec<i64>,
+#[derive(sqlx::FromRow, serde::Serialize)]
+struct Listing {
+    id: String,
+    tag: String,
+    verified: bool,
+    game: String,
+    language: String,
+    specialty: String,
+    bio: String,
+    achievement: String,
+    solo: i64,
+    team: i64,
+    slots: Vec<i64>,
+    #[serde(skip)]
+    updated: i64,
+}
+
+// Fixed-width hex. Account IDs are canonical lowercase UUIDs (0001_accounts).
+fn encode_cursor(updated: i64, id: &str) -> String {
+    format!("{updated:016x}{}", id.replace('-', ""))
+}
+
+fn decode_cursor(value: &Value) -> Result<(i64, String), Fail> {
+    let bad = (400, "Invalid directory cursor.");
+    let raw = value.as_str().ok_or(bad)?;
+    if raw.len() != 48 || !raw.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return Err(bad);
+    }
+    let updated = u64::from_str_radix(&raw[..16], 16).map_err(|_| bad)? as i64;
+    let id = uuid::Uuid::parse_str(&raw[16..]).map_err(|_| bad)?;
+    Ok((updated, id.to_string()))
+}
+
+fn directory_query(input: &Value, now: i64) -> Result<(QueryBuilder<'_, Postgres>, usize), Fail> {
+    let limit = match input.get("limit") {
+        None => PAGE_SIZE,
+        Some(v) => v
+            .as_i64()
+            .filter(|n| (1..=MAX_PAGE).contains(n))
+            .ok_or((400, "Choose a page size from 1 to 50."))?,
+    };
+    // Aggregate once per candidate. An empty set of bookable hours yields NULL.
+    let mut q = QueryBuilder::new(
+        "SELECT p.account_id AS id, p.username AS tag, u.verified, p.game, p.language,
+                p.specialty, p.bio, p.achievement, p.solo, p.team, a.slots, p.updated
+         FROM coach_profiles p JOIN account_users u ON u.id = p.account_id
+         CROSS JOIN LATERAL (
+             SELECT array_agg(s ORDER BY s) AS slots FROM unnest(p.slots) AS s
+             WHERE s > ",
     );
-    let rows: Vec<Listing> = sqlx::query_as(
-        "SELECT * FROM (
-             SELECT p.account_id, p.username, u.verified, p.game, p.language, p.specialty,
-                    p.bio, p.achievement, p.solo, p.team,
-                    ARRAY(SELECT s FROM unnest(p.slots) AS s
-                          WHERE s > $1 AND NOT EXISTS (
-                              SELECT 1 FROM reserved_slots r
-                              WHERE r.account_id = p.account_id AND r.during && int8range(s, s + $2))
-                          ORDER BY s) AS open,
-                    p.updated
-             FROM coach_profiles p JOIN account_users u ON u.id = p.account_id
-             WHERE p.status = 'approved'
-         ) c
-         WHERE cardinality(c.open) > 0
-         ORDER BY c.updated DESC
-         LIMIT $3",
-    )
-    .bind(now)
-    .bind(HOUR)
-    .bind(LIST_LIMIT)
-    .fetch_all(db)
-    .await
-    .map_err(fail)?;
-    let coaches: Vec<Value> = rows
-        .into_iter()
-        .map(
-            |(
-                id,
-                tag,
-                verified,
-                game,
-                language,
-                specialty,
-                bio,
-                achievement,
-                solo,
-                team,
-                slots,
-            )| {
-                json!({
-                    "id": id, "tag": tag, "verified": verified, "game": game, "language": language,
-                    "specialty": specialty, "bio": bio, "achievement": achievement,
-                    "solo": solo, "team": team, "slots": slots,
-                })
-            },
+    q.push_bind(now)
+        .push(
+            " AND NOT EXISTS (
+                 SELECT 1 FROM reserved_slots r WHERE r.account_id = p.account_id
+                 AND r.during && int8range(s, s + ",
         )
-        .collect();
-    Ok(json!({ "coaches": coaches }))
+        .push_bind(HOUR)
+        .push(
+            "))
+         ) a WHERE p.status = 'approved' AND a.slots IS NOT NULL",
+        );
+    // Keep equality and seek predicates usable even with generic prepared plans.
+    for (key, clause) in [
+        ("game", " AND p.game = "),
+        ("language", " AND p.language = "),
+    ] {
+        if input.get(key).is_some() {
+            let err = "Enter a game or language of 1–40 characters.";
+            let value = text(input, key, 40, err)?;
+            if value.contains('\0') {
+                return Err((400, err));
+            }
+            q.push(clause).push_bind(value);
+        }
+    }
+    if input.get("kind").is_some() || input.get("budget").is_some() {
+        let cost = match input.get("kind").map(Value::as_str) {
+            None => "LEAST(NULLIF(p.solo, 0), NULLIF(p.team, 0))",
+            Some(Some("solo")) => "p.solo",
+            Some(Some("team")) => "p.team",
+            _ => return Err((400, "Choose a solo or team session.")),
+        };
+        let budget = if input.get("budget").is_some() {
+            price(input, "budget")?
+        } else {
+            MAX_PRICE
+        };
+        q.push(" AND ")
+            .push(cost)
+            .push(" BETWEEN 1 AND ")
+            .push_bind(budget);
+    }
+    if let Some(cursor) = input.get("cursor") {
+        let (updated, id) = decode_cursor(cursor)?;
+        q.push(" AND (p.updated, p.account_id) < (")
+            .push_bind(updated)
+            .push(", ")
+            .push_bind(id)
+            .push(")");
+    }
+    q.push(" ORDER BY p.updated DESC, p.account_id DESC LIMIT ")
+        .push_bind(limit + 1);
+    Ok((q, limit as usize))
+}
+
+fn page(mut coaches: Vec<Listing>, limit: usize) -> Value {
+    let next = if coaches.len() > limit {
+        coaches.truncate(limit);
+        coaches.last().map(|c| encode_cursor(c.updated, &c.id))
+    } else {
+        None
+    };
+    json!({ "coaches": coaches, "next": next })
+}
+
+async fn browse(db: &PgPool, input: &Value, now: i64) -> Res {
+    let (mut q, limit) = directory_query(input, now)?;
+    let rows = q.build_query_as().fetch_all(db).await.map_err(fail)?;
+    Ok(page(rows, limit))
 }
 
 async fn mine(db: &PgPool, (me, _): (&str, &str)) -> Res {
@@ -436,6 +493,90 @@ mod tests {
 
     const NOW: i64 = 1_800_000_000;
     const H: i64 = (NOW / HOUR + 1) * HOUR;
+
+    #[test]
+    fn cursor_round_trip_and_bounds() {
+        let id = "12345678-90ab-cdef-0123-456789abcdef";
+        for updated in [i64::MIN, 0, NOW, i64::MAX] {
+            let cursor = json!(encode_cursor(updated, id));
+            assert_eq!(decode_cursor(&cursor).unwrap(), (updated, id.to_owned()));
+        }
+        for bad in [
+            json!(null),
+            json!(42),
+            json!(""),
+            json!("0".repeat(47)),
+            json!("0".repeat(49)),
+            json!("z".repeat(48)),
+            json!("é".repeat(24)),
+            json!(format!("{NOW:016x}{}!", "0".repeat(31))),
+        ] {
+            assert_eq!(decode_cursor(&bad).unwrap_err().0, 400);
+        }
+    }
+
+    #[test]
+    fn page_resumes_after_last_returned_coach_even_on_ties() {
+        let listing = |n| Listing {
+            id: uuid::Uuid::from_u128(n).to_string(),
+            tag: "coach".into(),
+            verified: true,
+            game: "A".into(),
+            language: "B".into(),
+            specialty: "C".into(),
+            bio: "D".into(),
+            achievement: "E".into(),
+            solo: 100,
+            team: 0,
+            slots: vec![H],
+            updated: NOW,
+        };
+        let first = page(vec![listing(3), listing(2), listing(1)], 2);
+        assert_eq!(first["coaches"].as_array().unwrap().len(), 2);
+        assert_eq!(decode_cursor(&first["next"]).unwrap(), (NOW, listing(2).id));
+        assert!(first["coaches"][0].get("updated").is_none());
+        assert!(first["coaches"][0].get("evidence").is_none());
+        assert!(page(vec![listing(1)], 1)["next"].is_null());
+        assert_eq!(page(vec![], 24), json!({"coaches": [], "next": null}));
+    }
+
+    #[test]
+    fn directory_bounds() {
+        let size = |input: Value| directory_query(&input, NOW).map(|(_, limit)| limit);
+        assert_eq!(size(json!({})), Ok(24));
+        assert_eq!(
+            size(json!({"limit": 1, "kind": "team", "budget": 0})),
+            Ok(1)
+        );
+        assert_eq!(
+            size(json!({
+                "limit": 50, "game": "界".repeat(40), "language": " English ",
+                "kind": "solo", "budget": MAX_PRICE, "cursor": "a".repeat(48)
+            })),
+            Ok(50)
+        );
+        for bad in [
+            json!({"limit": 0}),
+            json!({"limit": -1}),
+            json!({"limit": 51}),
+            json!({"limit": 1.5}),
+            json!({"limit": "24"}),
+            json!({"limit": null}),
+            json!({"cursor": "invalid"}),
+            json!({"game": " "}),
+            json!({"language": 1}),
+            json!({"game": "x".repeat(41)}),
+            json!({"language": "界".repeat(41)}),
+            json!({"game": "a\0b"}),
+            json!({"kind": "duo"}),
+            json!({"kind": false}),
+            json!({"budget": -1}),
+            json!({"budget": 100001}),
+            json!({"budget": 9.5}),
+        ] {
+            assert_eq!(size(bad).unwrap_err().0, 400);
+        }
+    }
 
     fn with(slots: Value) -> Value {
         json!({ "slots": slots })
