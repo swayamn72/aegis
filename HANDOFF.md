@@ -28,7 +28,22 @@ The likely future checkout is provider-backed with a quote, accepted slot, verif
 3. Before exposure, provision TLS and a least-privilege database role, test backups and restoration, set request and signup rate limits at the gateway, review privacy and retention, exercise real query plans and load tests with representative data. The directory currently returns at most 200 bookable listings, with client-side filters. Add server pagination before larger catalogs. The optional paid model still needs a key, a spending policy and an explicit live smoke test. Avoid paid calls unless authorized.
 4. Confirm coach-first marketplace designs with the owner before expanding checkout. Do not trigger iOS CI during routine development. Keep private screenshots, credentials and application data out of git.
 
-### Verified checkpoint
+### Session 2 checkpoint · 19 December 2026 (orchestrated, Astra workers)
+
+Work is split between Claude (orchestrator: review, real-database verification, merge, push) and Astra workers (Codex CLI, model gpt-6.3-astra, run as `codex exec -m gpt-6.3-astra -c model_reasoning_effort=high -c approval_policy=never -s workspace-write -C <worktree> - < brief.md`), each in its own git worktree at ../wt-<task> on branch astra/<task>. Workers never receive database credentials, never commit or push. Briefs live in the session scratchpad; recreate from this list if lost.
+
+Merged and verified on main:
+- tests/market-ui.mjs drives coach and player in two separate browser contexts through the real UI: form validation, preview, submit, hidden until approved, private evidence, verify/unverify, request, accept, decline, chat both ways, HTML shown as text, declined/outsider access 403, sign-out. Run with AEGIS_UI_BASE, AEGIS_UI_ADMIN (command running aegis.exe against the same disposable DB), optional AEGIS_UI_HEADED=1 AEGIS_UI_CHANNEL=chrome AEGIS_UI_SHOTS. Note: a requested time disappears from the directory; signed-out `me` returns null (guest), not 401.
+- Directory keyset pagination + server filters (game, language, kind, budget), page 24/max 50, migration 0004 partial indexes, Load more UI.
+- Live chat across instances: PostgreSQL LISTEN/NOTIFY fan-out (one listener connection per instance) and HMAC-signed 30 s tickets. Set the same AEGIS_TICKET_SECRET on every instance.
+- In-process rate limits (src/limits.rs): register 5/h per IP, login 10/15 min per IP and username, writes 60/min; 429 + Retry-After; X-Forwarded-For only with AEGIS_TRUST_PROXY=1. Counters are per instance.
+- docs/LAUNCH.md runbook (Caddy TLS, single small VM, cost estimates to verify), scripts/db-roles.sql, backup-db.ps1, restore-db.ps1 (not yet exercised against a real cluster).
+
+Verified: cargo fmt/clippy clean, 44 Rust tests, 51 JS tests, scripts/check-market.ps1 and the two-profile UI flow on disposable databases. Directory read benchmark in check-market dropped to 126 req/s p95 110 ms, measured while four worker builds were compiling; re-measure idle and with scripts/load-test.ps1 before drawing conclusions.
+
+Wave 2 (worktrees wt-report-block, wt-migrate-cli, wt-coach-draft, wt-load-test) finished; review, merge and verify next. Then: re-run load test idle, exercise db-roles/backup/restore on an isolated DB, multi-instance live test (two servers on one DB).
+
+### Verified checkpoint (previous session)
 
 32 Rust tests, 49 JavaScript tests, formatting, Clippy and the Aegi browser flow passed. Headless Chromium denied system notifications, so the browser test simulates notification permission. PostgreSQL 18 migrations and scripts/check-market.ps1 passed on an isolated database. It checked manual listing approval, independent badge grant/revocation, collision on a slot, outsider rejection, accepted chat, live refresh, saved messages, login and logout. One debug run on localhost with one approved listing measured 659 directory reads per second and 36 ms p95 over 200 requests at concurrency 10. This small warm run cannot predict production capacity. Android debug build passed. A Pixel emulator tested onboarding, task progress and a 20-minute Aegi change before marketplace integration. The iOS project synced. Its new build was deferred by request.
 
