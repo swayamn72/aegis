@@ -1,0 +1,60 @@
+# Aegis engineering handoff
+
+## Current checkpoint · 19 December 2026
+
+Onboarding was published at 2cc37c7. The follow-up checkpoint adds the Aegi companion and an integrated marketplace preview. Use git status and git log to identify the current checkout. The local companion is usable. This is a development build, with the remaining public-launch work below.
+
+The owner moved on to the next task and chose **PostgreSQL for a public launch**, efficient on a small budget. This supersedes SQLite. Use a single Rust service, small bounded async SQLx pool, migrations, indexed reads, database-level booking collision prevention and bounded password hashing. Keep infrastructure cost low. Local development uses an isolated cluster via scripts/local-postgres.ps1. No public deployment or live billing was requested. iOS builds are manual, per owner request.
+
+### Account and coaching scope
+
+One account supports both buying and offering coaching. Guests may browse after onboarding. A new coach chooses Offer my skills. An existing player should be able to open Become a coach with the same account. Collect game, specialty, languages, evidence, experience, prices for solo and team and availability. Preview, submit for manual approval, then public listing. Future work includes multiple games per listing and a draft across app restarts.
+
+Keep **Aegis Verified** separate from permission to list. Only an operator can verify or revoke a known player or coach after identity and credential checks. Never expose a self-verification field. Show the badge on appropriate player and coach surfaces. Prices shown are per one-hour session in INR. Select a real available time, reserve against both participants, let the coach accept or decline, and allow private messages only after acceptance. No card or payment data belongs in chat. No fabricated listings or reviews.
+
+The likely future checkout is provider-backed with a quote, accepted slot, verified payment webhook, fulfillment, reporting window, dispute/refund handling, commission and payout. The example 15% was illustrative. Provider acceptance and mobile billing rules for solo, group and asynchronous services still need validation. A proposed coach workspace includes Today, Calendar, Players and Earnings. These are roadmap items.
+
+### Files and integration contracts
+
+- src/accounts.rs and migrations/0001_accounts.sql implement password hashing, login, expiry and logout. src/coaches.rs and 0002_coaches.sql implement the application, directory, request and decision logic. PostgreSQL needs btree_gist for the exclusion constraint. 0003_sessions.sql adds messages, operator verification log and device data tables.
+- src/market.rs handles POST /api/market with a JSON action and top-level fields. Actions are register, login, logout, me, browse, apply, mine, request, respond, ticket, messages and post. Web uses HttpOnly session cookies. The native API uses a bearer token over HTTPS. CLI-only operations are pending, approve TAG, reject TAG, verify TAG and unverify TAG. Run from the source root with DATABASE_URL pointing to the intended environment. No public admin route.
+- src/live.rs handles /api/live. Request a one-use ticket for the accepted session, send the token in the first WebSocket frame, then use ready and refresh to fetch authorized messages. Last 100 are displayed. Live notifications are process-local. Scaling beyond one instance needs shared delivery such as PostgreSQL LISTEN/NOTIFY and cross-node ticket handling.
+- web/coaches.js exports mountDirectory. web/coach-tools.js exports mountApplication and mountRequests. web/session-chat.js exports mountSessionChat and returns a cleanup function. web/market.js lazy-loads the screens and styles when the player opens Coaches. Native marketplace access requires an HTTPS AEGIS_API_URL during sync. Test as described in README.
+
+### Continuation checklist
+
+1. Test complete manual registration, coaching form preview, listing review, request, accept and chat through two visible browser profiles. The automated marketplace test creates accounts, applications and requests via HTTP and checks the directory, badge and accepted chat through the browser. Expand browser coverage to form submission, decline and abuse cases.
+2. Test device permissions, delivery and cancellation with an actual phone. Test authenticated native marketplace calls with an owner-authorized TLS endpoint. Native tokens currently stay in memory. Account recovery, durable secure mobile sign-in, moderation, report/block and proof review tooling need design before public launch. Do not treat local tags or homework codes as signed identities.
+3. Before exposure, provision TLS and a least-privilege database role, test backups and restoration, set request and signup rate limits at the gateway, review privacy and retention, exercise real query plans and load tests with representative data. The directory currently returns at most 200 bookable listings, with client-side filters. Add server pagination before larger catalogs. The optional paid model still needs a key, a spending policy and an explicit live smoke test. Avoid paid calls unless authorized.
+4. Confirm coach-first marketplace designs with the owner before expanding checkout. Do not trigger iOS CI during routine development. Keep private screenshots, credentials and application data out of git.
+
+### Verified checkpoint
+
+32 Rust tests, 49 JavaScript tests, formatting, Clippy and the Aegi browser flow passed. Headless Chromium denied system notifications, so the browser test simulates notification permission. PostgreSQL 18 migrations and scripts/check-market.ps1 passed on an isolated database. It checked manual listing approval, independent badge grant/revocation, collision on a slot, outsider rejection, accepted chat, live refresh, saved messages, login and logout. One debug run on localhost with one approved listing measured 659 directory reads per second and 36 ms p95 over 200 requests at concurrency 10. This small warm run cannot predict production capacity. Android debug build passed. A Pixel emulator tested onboarding, task progress and a 20-minute Aegi change before marketplace integration. The iOS project synced. Its new build was deferred by request.
+
+Read [README](README.md) for entry points. Check the current branch, worktree and latest commits before continuing. The first milestone is game-neutral onboarding. The second is a daily training companion named Aegi. See [verification](#verification) before release.
+
+## Product boundaries
+
+Players choose a goal, pace, time, tag and mascot. A single profile can cover multiple games. Keep game selection in future discovery. Preserve the approved dark navy background, quiet lilac accents and user-selected Aegi. Keep all seven companion features usable without a paid account. Natural-language model changes need player confirmation. Ask for notification permission only after explicit opt-in.
+
+Future priorities include reviews tied to fulfilled bookings, commission and payouts, reporting with dispute resolution, teammate discovery with messaging, hiring pro players by day or match, and clip reviews that pause for the player's decision before revealing coach feedback. Team playbooks were deferred.
+
+## Code map
+
+- `web/app.js` manages profile setup and editing. `web/dashboard.js` coordinates the companion UI. `web/training.js` owns state transitions, daily rollover and weekly progress. `web/planner.js` builds the schedule in local time.
+- `web/chat.js` manages threads and suggestions. `web/assistant.js` handles offline intent recognition. `src/claude.rs` is the optional hosted model adapter. `src/training.rs` owns training records and relay limits.
+- `web/homework.js` validates portable assignment codes. These carry readable data and self-reported coach tags. Never treat them as proof of coach identity or authority.
+- `web/storage.js` and `web/reminders.js` have native counterparts under `mobile/`. The mobile build substitutes those adapters at bundle time. Keep shared module names in the static asset allowlist and mobile copy list together. Never edit generated files under dist or native public asset folders directly.
+- Mobile Preferences and web browser-specific server files are separate stores. No cross-device sync yet. Avoid committing local profiles, chat content, private keys, or APKs.
+
+## Verification
+
+Run `cargo fmt --check`, `cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings`, `npm test` and `npm run sync`. Build Android with the Gradle wrapper. Review the iOS simulator workflow on GitHub. It compiles unsigned, without device testing.
+
+1. Finish onboarding, select a mascot, edit a profile, reload and confirm isolation in another browser.
+2. Change start, length, focus and weekly target. Complete and undo training. Check local midnight and Monday rollover.
+3. Start three chats, continue a prior one, try a fourth and reload. Test plan suggestions, offline mode and provider failure.
+4. Verify reminders are off by default. Test denial, enable, time change and disable.
+5. Use the coaching goal to make an assignment. Import into a second profile, inspect the preview, reject a duplicate, mark done and reopen.
+6. Check phone and desktop widths, keyboard access, native Back and local persistence. Do not test a live commercial model without a configured key and a usage budget.

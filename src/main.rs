@@ -1,4 +1,10 @@
+mod accounts;
+mod claude;
+mod coaches;
+mod live;
+mod market;
 mod profile;
+mod training;
 
 use hyper::{
     Body, Method, Request, Response, Server, StatusCode,
@@ -16,8 +22,20 @@ const PLAIN: &str = "text/plain; charset=utf-8";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    market::init().await?;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(cmd) = args.first() {
+        let tag = args.get(1).map(String::as_str).unwrap_or_default();
+        let data = market::admin(cmd, tag).await.map_err(|(_, msg)| msg)?;
+        println!("{}", serde_json::to_string_pretty(&data)?);
+        return Ok(());
+    }
     fs::create_dir_all(".aegis").await?;
-    let address = ([127, 0, 0, 1], 4173).into();
+    let port = std::env::var("AEGIS_PORT")
+        .ok()
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(4173);
+    let address = ([127, 0, 0, 1], port).into();
     let service = make_service_fn(|_| async { Ok::<_, Infallible>(service_fn(serve)) });
     let server = Server::try_bind(&address)?.serve(service);
     println!("Aegis is running at http://{address}");
@@ -42,6 +60,12 @@ fn response(status: StatusCode, mime: &str, body: impl Into<Body>) -> Response<B
 async fn serve(req: Request<Body>) -> Result<Response<Body>, Infallible> {
     let result = if req.uri().path() == "/api/profile" {
         handle_profile(req).await
+    } else if req.uri().path() == "/api/market" {
+        market::route(req).await
+    } else if req.uri().path() == "/api/live" {
+        live::upgrade(req).await
+    } else if matches!(req.uri().path(), "/api/training" | "/api/chat") {
+        training::route(req).await
     } else if req.method() == Method::GET {
         serve_asset(req.uri().path()).await
     } else {
@@ -69,8 +93,12 @@ async fn serve_asset(path: &str) -> io::Result<Response<Body>> {
     };
     let mime = match name {
         "index.html" => "text/html; charset=utf-8",
-        "app.js" | "storage.js" => "text/javascript; charset=utf-8",
-        "style.css" => "text/css; charset=utf-8",
+        "app.js" | "storage.js" | "dashboard.js" | "planner.js" | "assistant.js"
+        | "training.js" | "homework.js" | "reminders.js" | "chat.js" | "coaches.js"
+        | "coach-tools.js" | "session-chat.js" | "market.js" => "text/javascript; charset=utf-8",
+        "style.css" | "dashboard.css" | "coaches.css" | "coach-tools.css" | "session-chat.css" => {
+            "text/css; charset=utf-8"
+        }
         "logo.png" | "aegi.png" | "aegi-orange.png" | "aegi-yellow.png" | "aegi-red.png" => {
             "image/png"
         }
@@ -79,7 +107,12 @@ async fn serve_asset(path: &str) -> io::Result<Response<Body>> {
         _ => return Ok(response(StatusCode::NOT_FOUND, PLAIN, "Not found")),
     };
     let bytes = fs::read(Path::new("web").join(name)).await?;
-    Ok(response(StatusCode::OK, mime, bytes))
+    let mut res = response(StatusCode::OK, mime, bytes);
+    if matches!(mime, "image/png" | "font/woff2" | "font/ttf") {
+        res.headers_mut()
+            .insert(CACHE_CONTROL, "public, max-age=86400".parse().unwrap());
+    }
+    Ok(res)
 }
 
 // A browser gets its own local profile. The handle is a display preference, never a lookup key.
@@ -96,7 +129,7 @@ async fn handle_profile(mut req: Request<Body>) -> io::Result<Response<Body>> {
     let id = profile_id(&req).unwrap_or_else(Uuid::new_v4);
     let path = Path::new(".aegis").join(format!("{id}.json"));
     let mut result = match *req.method() {
-        Method::GET => match fs::read(&path).await {
+        Method::GET => match read_profile(id, &path).await {
             // Re-serialize so profiles saved before newer fields existed get their defaults.
             Ok(bytes) => {
                 let profile: Profile = serde_json::from_slice(&bytes)?;
@@ -142,11 +175,17 @@ async fn handle_profile(mut req: Request<Body>) -> io::Result<Response<Body>> {
             let data = serde_json::to_vec(&profile)?;
             // Publish one complete revision even if the browser retries a save.
             let temp = path.with_extension(Uuid::new_v4().to_string());
-            let write = async {
-                fs::write(&temp, &data).await?;
-                fs::rename(&temp, &path).await
-            }
-            .await;
+            let write = if let Some(pool) = market::pool() {
+                sqlx::query("INSERT INTO player_devices(id,profile) VALUES ($1,$2) ON CONFLICT(id) DO UPDATE SET profile=excluded.profile,updated_at=now()")
+                    .bind(id.to_string()).bind(serde_json::to_value(&profile)?)
+                    .execute(pool).await.map(|_|()).map_err(io::Error::other)
+            } else {
+                async {
+                    fs::write(&temp, &data).await?;
+                    fs::rename(&temp, &path).await
+                }
+                .await
+            };
             if let Err(err) = write {
                 let _ = fs::remove_file(temp).await;
                 return Err(err);
@@ -161,12 +200,54 @@ async fn handle_profile(mut req: Request<Body>) -> io::Result<Response<Body>> {
             ));
         }
     };
+    let secure =
+        if market::pool().is_some() && std::env::var("AEGIS_LOCAL_HTTP").as_deref() != Ok("1") {
+            "; Secure"
+        } else {
+            ""
+        };
     let cookie =
-        format!("aegis_local={id}; Path=/api/profile; HttpOnly; SameSite=Strict; Max-Age=31536000");
+        format!("aegis_local={id}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=31536000{secure}");
     result
         .headers_mut()
         .insert(SET_COOKIE, cookie.parse().unwrap());
+    // Retire the narrower cookie from onboarding after copying its id.
+    result.headers_mut().append(
+        SET_COOKIE,
+        "aegis_local=; Path=/api/profile; HttpOnly; SameSite=Strict; Max-Age=0"
+            .parse()
+            .unwrap(),
+    );
     Ok(result)
+}
+
+async fn read_profile(id: Uuid, path: &Path) -> io::Result<Vec<u8>> {
+    if let Some(pool) = market::pool() {
+        if let Some(profile) = sqlx::query_scalar::<_, serde_json::Value>(
+            "SELECT profile FROM player_devices WHERE id=$1 AND profile IS NOT NULL",
+        )
+        .bind(id.to_string())
+        .fetch_optional(pool)
+        .await
+        .map_err(io::Error::other)?
+        {
+            return Ok(serde_json::to_vec(&profile)?);
+        }
+        // Migrate existing local cookies in the development environment only.
+        if std::env::var("AEGIS_LOCAL_HTTP").as_deref() != Ok("1") {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        let bytes = fs::read(path).await?;
+        let profile: Profile = serde_json::from_slice(&bytes)?;
+        sqlx::query("INSERT INTO player_devices(id,profile) VALUES ($1,$2) ON CONFLICT DO NOTHING")
+            .bind(id.to_string())
+            .bind(serde_json::to_value(profile)?)
+            .execute(pool)
+            .await
+            .map_err(io::Error::other)?;
+        return Ok(bytes);
+    }
+    fs::read(path).await
 }
 
 #[cfg(test)]
@@ -273,6 +354,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let cookie = res.headers()[SET_COOKIE].to_str().unwrap().to_owned();
         assert!(cookie.starts_with(&format!("aegis_local={id};")));
+        assert!(cookie.contains("Path=/api;"));
         assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"));
         let body: serde_json::Value =
             serde_json::from_slice(&to_bytes(res.into_body()).await.unwrap()).unwrap();

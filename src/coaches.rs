@@ -1,0 +1,523 @@
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+type Fail = (u16, &'static str);
+type Res = Result<Value, Fail>;
+
+const MINUTE: i64 = 60;
+const HOUR: i64 = 3600;
+const HORIZON: i64 = 90 * 86_400;
+const MAX_PRICE: i64 = 100_000;
+const MAX_SLOTS: usize = 12;
+const LIST_LIMIT: i64 = 200;
+
+pub async fn handle(
+    db: &PgPool,
+    action: &str,
+    actor: Option<(&str, &str)>,
+    input: &Value,
+    now: i64,
+) -> Res {
+    if action == "browse" {
+        return browse(db, now).await;
+    }
+    let auth = || actor.ok_or((401, "Sign in to continue."));
+    match action {
+        "mine" => mine(db, auth()?).await,
+        "apply" => apply(db, auth()?, input, now).await,
+        "request" => request(db, auth()?, input, now).await,
+        "respond" => respond(db, auth()?, input, now).await,
+        _ => Err((404, "Unknown action.")),
+    }
+}
+
+/// Local admin CLI only: moves a pending application to approved or rejected.
+pub async fn review(db: &PgPool, tag: &str, approve: bool) -> Res {
+    let status = if approve { "approved" } else { "rejected" };
+    let mut tx = db.begin().await.map_err(fail)?;
+    let changed = sqlx::query(
+        "UPDATE coach_profiles SET status = $1 WHERE username = $2 AND status = 'pending'",
+    )
+    .bind(status)
+    .bind(tag)
+    .execute(&mut *tx)
+    .await
+    .map_err(fail)?
+    .rows_affected();
+    match changed {
+        0 => Err((404, "No pending application for that tag.")),
+        1 => {
+            tx.commit().await.map_err(fail)?;
+            Ok(json!({ "status": status }))
+        }
+        // Dropping the transaction rolls back.
+        _ => Err((409, "More than one application uses that tag.")),
+    }
+}
+
+fn fail(_: sqlx::Error) -> Fail {
+    (500, "Something went wrong. Please try again.")
+}
+
+/// Exclusion (23P01) or unique (23505) violations mean someone already holds that time.
+fn booked(e: sqlx::Error) -> Fail {
+    let code = e
+        .as_database_error()
+        .and_then(|d| d.code())
+        .map(|c| c.into_owned());
+    match code.as_deref() {
+        Some("23P01" | "23505") => (409, "That time is already booked."),
+        _ => fail(e),
+    }
+}
+
+async fn browse(db: &PgPool, now: i64) -> Res {
+    // One query: each approved coach with their future hours that don't
+    // overlap anything they already hold as coach or player. Evidence is never selected.
+    type Listing = (
+        String,
+        String,
+        bool,
+        String,
+        String,
+        String,
+        String,
+        String,
+        i64,
+        i64,
+        Vec<i64>,
+    );
+    let rows: Vec<Listing> = sqlx::query_as(
+        "SELECT * FROM (
+             SELECT p.account_id, p.username, u.verified, p.game, p.language, p.specialty,
+                    p.bio, p.achievement, p.solo, p.team,
+                    ARRAY(SELECT s FROM unnest(p.slots) AS s
+                          WHERE s > $1 AND NOT EXISTS (
+                              SELECT 1 FROM reserved_slots r
+                              WHERE r.account_id = p.account_id AND r.during && int8range(s, s + $2))
+                          ORDER BY s) AS open,
+                    p.updated
+             FROM coach_profiles p JOIN account_users u ON u.id = p.account_id
+             WHERE p.status = 'approved'
+         ) c
+         WHERE cardinality(c.open) > 0
+         ORDER BY c.updated DESC
+         LIMIT $3",
+    )
+    .bind(now)
+    .bind(HOUR)
+    .bind(LIST_LIMIT)
+    .fetch_all(db)
+    .await
+    .map_err(fail)?;
+    let coaches: Vec<Value> = rows
+        .into_iter()
+        .map(
+            |(
+                id,
+                tag,
+                verified,
+                game,
+                language,
+                specialty,
+                bio,
+                achievement,
+                solo,
+                team,
+                slots,
+            )| {
+                json!({
+                    "id": id, "tag": tag, "verified": verified, "game": game, "language": language,
+                    "specialty": specialty, "bio": bio, "achievement": achievement,
+                    "solo": solo, "team": team, "slots": slots,
+                })
+            },
+        )
+        .collect();
+    Ok(json!({ "coaches": coaches }))
+}
+
+async fn mine(db: &PgPool, (me, _): (&str, &str)) -> Res {
+    type Application = (
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        i64,
+        i64,
+        Vec<i64>,
+        String,
+    );
+    let application: Option<Application> =
+        sqlx::query_as(
+            "SELECT username, game, language, specialty, bio, achievement, evidence, solo, team, slots, status
+             FROM coach_profiles WHERE account_id = $1",
+        )
+        .bind(me)
+        .fetch_optional(db)
+        .await
+        .map_err(fail)?;
+    let application = application.map(
+        |(
+            tag,
+            game,
+            language,
+            specialty,
+            bio,
+            achievement,
+            evidence,
+            solo,
+            team,
+            slots,
+            status,
+        )| {
+            json!({
+                "id": me, "tag": tag, "game": game, "language": language, "specialty": specialty,
+                "bio": bio, "achievement": achievement, "evidence": evidence,
+                "solo": solo, "team": team, "slots": slots, "status": status,
+            })
+        },
+    );
+    type RequestRow = (
+        String,
+        String,
+        bool,
+        String,
+        bool,
+        i64,
+        String,
+        i64,
+        String,
+        bool,
+    );
+    let rows: Vec<RequestRow> = sqlx::query_as(
+        "SELECT r.id, pu.username, pu.verified, cu.username, cu.verified,
+                r.slot, r.kind, r.price, r.status, r.coach_id = $1
+         FROM coach_requests r
+         JOIN account_users pu ON pu.id = r.player_id
+         JOIN account_users cu ON cu.id = r.coach_id
+         WHERE r.coach_id = $1 OR r.player_id = $1
+         ORDER BY r.slot DESC
+         LIMIT $2",
+    )
+    .bind(me)
+    .bind(LIST_LIMIT)
+    .fetch_all(db)
+    .await
+    .map_err(fail)?;
+    let requests: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, player, player_verified, coach, coach_verified, slot, kind, price, status, incoming)| {
+            json!({
+                "id": id, "player": player, "playerVerified": player_verified,
+                "coach": coach, "coachVerified": coach_verified,
+                "slot": slot, "kind": kind, "price": price, "status": status, "incoming": incoming,
+            })
+        })
+        .collect();
+    Ok(json!({ "application": application, "requests": requests }))
+}
+
+fn text<'a>(input: &'a Value, key: &str, max: usize, err: &'static str) -> Result<&'a str, Fail> {
+    let value = input[key].as_str().map(str::trim).unwrap_or("");
+    if value.is_empty() || value.chars().count() > max {
+        return Err((400, err));
+    }
+    Ok(value)
+}
+
+/// 0 means the session type isn't offered.
+fn price(input: &Value, key: &str) -> Result<i64, Fail> {
+    match input[key].as_i64() {
+        Some(p) if (0..=MAX_PRICE).contains(&p) => Ok(p),
+        _ => Err((
+            400,
+            "Prices must be 0 (not offered) or whole INR amounts from 1 to 100000.",
+        )),
+    }
+}
+
+/// Future minute-aligned starts within the horizon, at least an hour apart so
+/// a coach's own listings never overlap.
+fn slots(input: &Value, now: i64) -> Result<Vec<i64>, Fail> {
+    let bad = (
+        400,
+        "Pick 1–12 future start times on the minute, at least an hour apart, within 90 days.",
+    );
+    let raw = input["slots"].as_array().ok_or(bad)?;
+    let mut slots = raw
+        .iter()
+        .map(Value::as_i64)
+        .collect::<Option<Vec<_>>>()
+        .ok_or(bad)?;
+    slots.sort_unstable();
+    if !(1..=MAX_SLOTS).contains(&slots.len())
+        || slots
+            .iter()
+            .any(|&s| s % MINUTE != 0 || s <= now || s > now + HORIZON)
+        || slots.windows(2).any(|w| w[1] - w[0] < HOUR)
+    {
+        return Err(bad);
+    }
+    Ok(slots)
+}
+
+async fn apply(db: &PgPool, (me, name): (&str, &str), input: &Value, now: i64) -> Res {
+    let game = text(input, "game", 40, "Enter a game (up to 40 characters).")?;
+    let language = text(
+        input,
+        "language",
+        40,
+        "Enter a language (up to 40 characters).",
+    )?;
+    let specialty = text(
+        input,
+        "specialty",
+        60,
+        "Enter a specialty (up to 60 characters).",
+    )?;
+    let bio = text(input, "bio", 400, "Enter a bio (up to 400 characters).")?;
+    let achievement = text(
+        input,
+        "achievement",
+        160,
+        "Enter an achievement (up to 160 characters).",
+    )?;
+    let evidence = text(
+        input,
+        "evidence",
+        300,
+        "Describe your evidence (up to 300 characters).",
+    )?;
+    let (solo, team) = (price(input, "solo")?, price(input, "team")?);
+    if solo == 0 && team == 0 {
+        return Err((400, "Offer solo or team sessions with a price."));
+    }
+    let slots = slots(input, now)?;
+    sqlx::query(
+        "INSERT INTO coach_profiles
+         (account_id, username, game, language, specialty, bio, achievement, evidence, solo, team, slots, status, updated)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending', $12)
+         ON CONFLICT (account_id) DO UPDATE SET
+         username = EXCLUDED.username, game = EXCLUDED.game, language = EXCLUDED.language,
+         specialty = EXCLUDED.specialty, bio = EXCLUDED.bio, achievement = EXCLUDED.achievement,
+         evidence = EXCLUDED.evidence, solo = EXCLUDED.solo, team = EXCLUDED.team,
+         slots = EXCLUDED.slots, status = 'pending', updated = EXCLUDED.updated",
+    )
+    .bind(me)
+    .bind(name)
+    .bind(game)
+    .bind(language)
+    .bind(specialty)
+    .bind(bio)
+    .bind(achievement)
+    .bind(evidence)
+    .bind(solo)
+    .bind(team)
+    .bind(&slots)
+    .bind(now)
+    .execute(db)
+    .await
+    .map_err(fail)?;
+    Ok(json!({ "status": "pending" }))
+}
+
+async fn request(db: &PgPool, (me, _): (&str, &str), input: &Value, now: i64) -> Res {
+    let coach_id = input["coachId"].as_str().ok_or((400, "Choose a coach."))?;
+    let kind = input["kind"]
+        .as_str()
+        .filter(|k| matches!(*k, "solo" | "team"));
+    let kind = kind.ok_or((400, "Choose a solo or team session."))?;
+    let slot = input["slot"]
+        .as_i64()
+        .ok_or((400, "Choose an open time."))?;
+    if coach_id == me {
+        return Err((400, "You can't book a session with yourself."));
+    }
+    if slot <= now || slot > now + HORIZON {
+        return Err((409, "That time isn't open."));
+    }
+    let mut tx = db.begin().await.map_err(fail)?;
+    // FOR SHARE keeps the listing from being edited mid-booking.
+    let price: Option<(i64, bool)> = sqlx::query_as(
+        "SELECT CASE WHEN $2 = 'solo' THEN solo ELSE team END, $3 = ANY(slots)
+         FROM coach_profiles WHERE account_id = $1 AND status = 'approved' FOR SHARE",
+    )
+    .bind(coach_id)
+    .bind(kind)
+    .bind(slot)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(fail)?;
+    let (price, listed) = price.ok_or((404, "That coach isn't available."))?;
+    if price <= 0 {
+        return Err((400, "This coach doesn't offer that session type."));
+    }
+    if !listed {
+        return Err((409, "That time isn't open."));
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO coach_requests (id, coach_id, player_id, slot, kind, price, status, created)
+         VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7)",
+    )
+    .bind(&id)
+    .bind(coach_id)
+    .bind(me)
+    .bind(slot)
+    .bind(kind)
+    .bind(price)
+    .bind(now)
+    .execute(&mut *tx)
+    .await
+    .map_err(fail)?;
+    // The exclusion constraint rejects any overlap for either person, in any role.
+    sqlx::query("INSERT INTO reserved_slots (account_id, request_id, slot) VALUES ($1, $3, $4), ($2, $3, $4)")
+        .bind(coach_id)
+        .bind(me)
+        .bind(&id)
+        .bind(slot)
+        .execute(&mut *tx)
+        .await
+        .map_err(booked)?;
+    tx.commit().await.map_err(booked)?;
+    Ok(json!({ "status": "pending" }))
+}
+
+async fn respond(db: &PgPool, (me, _): (&str, &str), input: &Value, now: i64) -> Res {
+    let id = input["id"].as_str().ok_or((400, "Choose a request."))?;
+    let status = input["status"]
+        .as_str()
+        .filter(|s| matches!(*s, "accepted" | "declined"));
+    let status = status.ok_or((400, "Accept or decline the request."))?;
+    let mut tx = db.begin().await.map_err(fail)?;
+    // Row lock serialises racing answers.
+    let found: Option<(String, String, i64)> = sqlx::query_as(
+        "SELECT coach_id, status, slot FROM coach_requests WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(fail)?;
+    let (coach_id, current, slot) = found.ok_or((404, "Request not found."))?;
+    if coach_id != me {
+        return Err((403, "Only the coach can answer this request."));
+    }
+    if current != "pending" {
+        return Err((409, "This request was already answered."));
+    }
+    if status == "accepted" && slot <= now {
+        return Err((409, "This request's time has passed."));
+    }
+    sqlx::query("UPDATE coach_requests SET status = $1 WHERE id = $2")
+        .bind(status)
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(fail)?;
+    if status == "declined" {
+        // Free the hour for both people.
+        sqlx::query("DELETE FROM reserved_slots WHERE request_id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(fail)?;
+    }
+    tx.commit().await.map_err(fail)?;
+    Ok(json!({ "status": status }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: i64 = 1_800_000_000;
+    const H: i64 = (NOW / HOUR + 1) * HOUR;
+
+    fn with(slots: Value) -> Value {
+        json!({ "slots": slots })
+    }
+
+    #[test]
+    fn accepts_minute_aligned_slots() {
+        // 17:30-style half-hour starts are fine; output is sorted.
+        let ok = slots(&with(json!([H + 2 * HOUR + 1800, H + 1800])), NOW).unwrap();
+        assert_eq!(ok, vec![H + 1800, H + 2 * HOUR + 1800]);
+        assert!(slots(&with(json!([H + HOUR, H])), NOW).is_ok());
+    }
+
+    #[test]
+    fn rejects_bad_slots() {
+        let thirteen: Vec<i64> = (0..13).map(|i| H + i * HOUR).collect();
+        for bad in [
+            json!([H + 30]),
+            json!([NOW - MINUTE]),
+            json!([NOW + HORIZON + HOUR]),
+            json!([H, H]),
+            json!([H, H + 1800]),
+            json!([H, H + HOUR - MINUTE]),
+            json!(thirteen),
+            json!([H as f64 + 0.5]),
+            json!(["soon"]),
+            json!([]),
+            json!(H),
+        ] {
+            assert_eq!(slots(&with(bad), NOW).unwrap_err().0, 400);
+        }
+    }
+
+    #[test]
+    fn price_bounds() {
+        for (p, ok) in [
+            (json!(0), true),
+            (json!(1), true),
+            (json!(100_000), true),
+            (json!(100_001), false),
+            (json!(-1), false),
+            (json!(9.5), false),
+            (json!("5"), false),
+        ] {
+            assert_eq!(price(&json!({ "solo": p }), "solo").is_ok(), ok);
+        }
+    }
+
+    #[test]
+    fn text_trims_and_bounds() {
+        let input = json!({ "bio": "  hi  ", "blank": "   ", "long": "x".repeat(41) });
+        assert_eq!(text(&input, "bio", 40, "e").unwrap(), "hi");
+        assert!(text(&input, "blank", 40, "e").is_err());
+        assert!(text(&input, "long", 40, "e").is_err());
+        assert!(text(&input, "missing", 40, "e").is_err());
+    }
+
+    #[tokio::test]
+    async fn auth_required_before_db() {
+        // A lazy pool never connects, so this needs no database.
+        let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+        for action in ["mine", "apply", "request", "respond"] {
+            assert_eq!(
+                handle(&db, action, None, &json!({}), NOW)
+                    .await
+                    .unwrap_err()
+                    .0,
+                401
+            );
+        }
+        let me = Some(("p1", "player_one"));
+        assert_eq!(
+            handle(&db, "nope", me, &json!({}), NOW)
+                .await
+                .unwrap_err()
+                .0,
+            404
+        );
+        let own = json!({ "coachId": "p1", "kind": "solo", "slot": H });
+        assert_eq!(
+            handle(&db, "request", me, &own, NOW).await.unwrap_err().0,
+            400
+        );
+    }
+}

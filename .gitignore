@@ -2,3 +2,5 @@
 /.aegis/
 /dist/
 /node_modules/
+.env
+.env.*

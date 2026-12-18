@@ -1,0 +1,230 @@
+use crate::{JSON, accounts, coaches, live, response, training};
+use hyper::{
+    Body, Method, Request, Response, StatusCode,
+    header::{COOKIE, SET_COOKIE},
+};
+use serde_json::{Value, json};
+use sqlx::{PgPool, postgres::PgPoolOptions};
+use std::{
+    io,
+    sync::OnceLock,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tokio::sync::Semaphore;
+
+static DB: OnceLock<PgPool> = OnceLock::new();
+static HASHERS: Semaphore = Semaphore::const_new(2);
+const DB_ERROR: (u16, &str) = (503, "Service temporarily unavailable.");
+type Outcome = Result<Value, (u16, &'static str)>;
+
+pub fn pool() -> Option<&'static PgPool> {
+    DB.get()
+}
+
+pub async fn init() -> Result<(), Box<dyn std::error::Error>> {
+    let Ok(url) = std::env::var("DATABASE_URL") else {
+        eprintln!("No DATABASE_URL. Local training only.");
+        return Ok(());
+    };
+    let max = std::env::var("AEGIS_DB_POOL")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(6u32)
+        .clamp(1, 32);
+    let pool = PgPoolOptions::new()
+        .max_connections(max)
+        .acquire_timeout(Duration::from_secs(4))
+        .idle_timeout(Duration::from_secs(120))
+        .after_connect(|conn, _| {
+            Box::pin(async move {
+                sqlx::query("SET statement_timeout = '5s'")
+                    .execute(conn)
+                    .await?;
+                Ok(())
+            })
+        })
+        .connect(&url)
+        .await?;
+    sqlx::migrate!().run(&pool).await?;
+    DB.set(pool).map_err(|_| "Already initialized")?;
+    Ok(())
+}
+
+// Restricted to local operators with access to the database. Never served over HTTP.
+pub async fn admin(cmd: &str, tag: &str) -> Outcome {
+    let db = pool().ok_or(DB_ERROR)?;
+    if cmd == "pending" {
+        let pending:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c) FROM coach_profiles c WHERE status='pending' ORDER BY updated LIMIT 100")
+            .fetch_all(db).await.map_err(|_|DB_ERROR)?;
+        return Ok(json!(pending));
+    }
+    if matches!(cmd, "approve" | "reject") {
+        return coaches::review(db, tag, cmd == "approve").await;
+    }
+    if !matches!(cmd, "verify" | "unverify") {
+        return Err((400, "Use pending, approve, reject, verify or unverify."));
+    }
+    let verified = cmd == "verify";
+    let res = sqlx::query(
+        "WITH changed AS (UPDATE account_users SET verified=$1 WHERE username_key=$2 RETURNING id)
+        INSERT INTO verification_log(account_id,verified) SELECT id,$1 FROM changed",
+    )
+    .bind(verified)
+    .bind(tag.to_ascii_lowercase())
+    .execute(db)
+    .await
+    .map_err(|_| DB_ERROR)?;
+    if res.rows_affected() == 0 {
+        return Err((404, "Account not found."));
+    }
+    Ok(json!({"username":tag,"verified":verified}))
+}
+
+async fn user_info(db: &PgPool, name: &str) -> Outcome {
+    let verified: bool =
+        sqlx::query_scalar("SELECT verified FROM account_users WHERE username_key=$1")
+            .bind(name.to_ascii_lowercase())
+            .fetch_one(db)
+            .await
+            .map_err(|_| DB_ERROR)?;
+    Ok(json!({"username":name,"verified":verified}))
+}
+
+async fn action(db: &PgPool, body: Value, token: &str, now: i64) -> Outcome {
+    let op = body["action"].as_str().unwrap_or_default();
+    if op == "browse" {
+        return coaches::handle(db, op, None, &body, now).await;
+    }
+    if matches!(op, "login" | "register") {
+        let _permit = HASHERS
+            .try_acquire()
+            .map_err(|_| (429, "Please retry in a moment."))?;
+        let name = body["username"].as_str().unwrap_or_default().trim();
+        let pass = body["password"].as_str().unwrap_or_default();
+        let data = if op == "register" {
+            accounts::register(db, name, pass, now).await?
+        } else {
+            accounts::login(db, name, pass, now).await?
+        };
+        let mut user = user_info(db, name).await?;
+        user["token"] = data["token"].clone();
+        return Ok(user);
+    }
+    if op == "logout" {
+        accounts::logout(db, token).await.map_err(|_| DB_ERROR)?;
+        return Ok(json!({"token":""}));
+    }
+    let actor = if token.is_empty() {
+        None
+    } else {
+        accounts::resolve(db, token, now)
+            .await
+            .map_err(|_| DB_ERROR)?
+    };
+    if op == "me" {
+        return match actor {
+            Some((_, name)) => user_info(db, &name).await,
+            None => Ok(Value::Null),
+        };
+    }
+    let (id, name) = actor.ok_or((401, "Sign in to continue."))?;
+    if matches!(op, "messages" | "post" | "ticket") {
+        let room = body["id"].as_str().unwrap_or_default();
+        let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM coach_requests WHERE id=$1 AND status='accepted' AND (coach_id=$2 OR player_id=$2))")
+            .bind(room).bind(&id).fetch_one(db).await.map_err(|_|DB_ERROR)?;
+        if !allowed {
+            return Err((403, "Only participants in an accepted session can chat."));
+        }
+        if op == "ticket" {
+            return Ok(json!({"ticket":live::ticket(room)}));
+        }
+        if op == "post" {
+            let text = body["text"].as_str().unwrap_or_default().trim();
+            if text.is_empty() || text.chars().count() > 1000 || text.contains('\0') {
+                return Err((400, "Send 1 to 1000 characters."));
+            }
+            let res=sqlx::query("INSERT INTO session_messages(room,sender,body,sent_at)
+              SELECT $1,$2,$3,$4 WHERE (SELECT count(*) FROM session_messages WHERE sender=$2 AND sent_at > $5)<40")
+                .bind(room).bind(&id).bind(text).bind(now).bind(now-60).execute(db).await.map_err(|_|DB_ERROR)?;
+            if res.rows_affected() == 0 {
+                return Err((429, "Please slow down and retry in a minute."));
+            }
+            live::notify(room);
+            return Ok(json!({"sent":true}));
+        }
+        let mut rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('author',u.username,'at',m.sent_at,'text',m.body)
+            FROM session_messages m JOIN account_users u ON u.id=m.sender WHERE m.room=$1 ORDER BY m.seq DESC LIMIT 100")
+            .bind(room).fetch_all(db).await.map_err(|_|DB_ERROR)?;
+        rows.reverse();
+        return Ok(json!({"messages":rows}));
+    }
+    coaches::handle(db, op, Some((&id, &name)), &body, now).await
+}
+
+fn problem(status: u16, text: &str) -> Response<Body> {
+    response(
+        StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+        JSON,
+        json!({"error":text}).to_string(),
+    )
+}
+
+pub async fn route(mut req: Request<Body>) -> io::Result<Response<Body>> {
+    if req.method() != Method::POST {
+        return Ok(problem(405, "Use POST."));
+    }
+    let Some(db) = pool() else {
+        return Ok(problem(503, "Coach services need a connected database."));
+    };
+    let body = match training::read_body(&mut req, 16384).await {
+        Ok(b) => b,
+        Err(s) => return Ok(problem(s.as_u16(), "Invalid request.")),
+    };
+    let headers = req.headers();
+    let native = headers.get("x-aegis-client").is_some_and(|v| v == "native");
+    let token = session_token(headers);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_secs() as i64;
+    let mut data = match action(db, body, token, now).await {
+        Ok(v) => v,
+        Err((code, msg)) => return Ok(problem(code, msg)),
+    };
+    let mut cookie = None;
+    if !native && let Some(token) = data.as_object_mut().and_then(|o| o.remove("token")) {
+        let val = token.as_str().unwrap_or_default();
+        let ttl = if val.is_empty() { 0 } else { 2592000 };
+        let secure = if std::env::var("AEGIS_LOCAL_HTTP").as_deref() == Ok("1") {
+            ""
+        } else {
+            "; Secure"
+        };
+        cookie = Some(format!(
+            "aegis_session={val}; Path=/api; HttpOnly; SameSite=Strict; Max-Age={ttl}{secure}"
+        ));
+    }
+    let mut res = response(StatusCode::OK, JSON, serde_json::to_vec(&data)?);
+    if let Some(value) = cookie {
+        res.headers_mut().insert(SET_COOKIE, value.parse().unwrap());
+    }
+    Ok(res)
+}
+
+pub fn session_token(headers: &hyper::HeaderMap) -> &str {
+    if headers.get("x-aegis-client").is_some_and(|v| v == "native") {
+        headers
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.strip_prefix("Bearer "))
+    } else {
+        headers
+            .get(COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| {
+                s.split(';')
+                    .find_map(|p| p.trim().strip_prefix("aegis_session="))
+            })
+    }
+    .unwrap_or("")
+}

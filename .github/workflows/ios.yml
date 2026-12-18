@@ -1,16 +1,6 @@
 name: iOS simulator build
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'web/**'
-      - 'mobile/**'
-      - 'ios/**'
-      - 'capacitor.config.json'
-      - 'package.json'
-      - 'package-lock.json'
-      - '.github/workflows/ios.yml'
   workflow_dispatch:
 
 permissions:

@@ -2,6 +2,42 @@ export function draftStorage() {
   return window.sessionStorage;
 }
 
+let revision;
+export const socketURL = location.origin.replace(/^http/,'ws')+'/api/live';
+export async function marketAPI(action, input={}) {
+  const res=await fetch('/api/market',{method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({...input,action})});
+  const data=await res.json();
+  if (!res.ok) throw new Error(data.error || 'Could not reach the marketplace.');
+  return data;
+}
+export async function loadTraining() {
+  const res = await fetch('/api/training');
+  if (!res.ok) throw new Error('Could not open your training records.');
+  const doc = await res.json();
+  revision = doc.revision;
+  return doc;
+}
+
+export async function saveTraining(data) {
+  const res = await fetch('/api/training', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({revision, data}),
+  });
+  if (res.status === 409) throw new Error('Another tab saved changes. Reload to see them.');
+  if (!res.ok) throw new Error('Training changes could not be saved. Please retry.');
+  revision = (await res.json()).revision;
+}
+
+export async function askClaude(body) {
+  const res = await fetch('/api/chat', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error('Cloud reply unavailable.');
+  return (await res.json()).text;
+}
+
 export async function loadProfile() {
   const result = await fetch('/api/profile');
   if (!result.ok) throw new Error('Could not load your profile.');

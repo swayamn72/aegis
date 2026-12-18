@@ -1,0 +1,95 @@
+// Only scripts/check-market.ps1 should run this against its own disposable database.
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {once} from 'node:events';
+import {chromium} from 'playwright';
+
+assert.match(new URL(process.env.DATABASE_URL).pathname,/^\/aegis_check_[a-f0-9]{32}$/);
+const base='http://127.0.0.1:4198';
+const admin=(op,username)=>execFileSync('target/debug/aegis.exe',[op,username],{stdio:'pipe'});
+const browser=await chromium.launch();
+try {
+  async function client(name) {
+    const p=await browser.newPage({viewport:{width:393,height:800}});
+    p.setDefaultTimeout(8000);
+    const api=async(action,params={})=>{
+      const res=await p.request.post(base+'/api/market',{data:{action,...params}});
+      return {status:res.status(),body:await res.json()};
+    };
+    const password=randomUUID();
+    const login=await api('register',{username:name,password});
+    assert.equal(login.status,200,JSON.stringify(login.body));
+    assert.equal(login.body.token,undefined);
+    assert.equal((await api('me')).body.username,name);
+    return {p,api,name,password};
+  }
+  const coach=await client('NovaQA');
+  const a=await client('SkyQA');
+  const b=await client('MiraQA');
+  const slot=Math.ceil(Date.now()/60000)*60+86400;
+  const details={game:'Practice',language:'English',specialty:'Teamwork',bio:'Review sessions',
+    achievement:'Club finalist',evidence:'Private notes',solo:400,team:800,slots:[slot,slot+7200]};
+  assert.equal((await coach.api('apply',details)).status,200);
+  assert.equal((await a.api('browse')).body.coaches.length,0);
+  admin('approve',coach.name);
+  const listing=(await a.api('browse')).body.coaches[0];
+  assert.equal(listing.verified,false);
+  assert.equal(listing.evidence,undefined);
+  admin('verify',coach.name);
+  assert.equal((await a.api('browse')).body.coaches[0].verified,true);
+  const players=[a,b];
+  const results=await Promise.all(players.map(c=>c.api('request',{coachId:listing.id,kind:'solo',slot})));
+  assert.deepEqual(results.map(r=>r.status).sort(),[200,409],JSON.stringify(results));
+  const winner=players[results.findIndex(r=>r.status===200)];
+  const outsider=players.find(c=>c!==winner);
+  const {id}= (await coach.api('mine')).body.requests[0];
+  assert.equal((await winner.api('post',{id,text:'early'})).status,403);
+  assert.equal((await outsider.api('respond',{id,status:'accepted'})).status,403);
+  assert.equal((await coach.api('respond',{id,status:'accepted'})).status,200);
+  assert.equal((await outsider.api('messages',{id})).status,403);
+  assert.equal((await outsider.api('ticket',{id})).status,403);
+  const ticket=(await winner.api('ticket',{id})).body.ticket;
+  const socket=new WebSocket(base.replace('http','ws')+'/api/live');
+  const signal=AbortSignal.timeout(7000);
+  await once(socket,'open',{signal});
+  socket.send(ticket);
+  assert.equal((await once(socket,'message',{signal}))[0].data,'ready');
+  const update=once(socket,'message',{signal});
+  assert.equal((await coach.api('post',{id,text:'Practice at 8'})).status,200);
+  assert.equal((await update)[0].data,'refresh');
+  socket.close();
+  assert.equal((await winner.api('messages',{id})).body.messages[0].text,'Practice at 8');
+  console.log('Passed review, badge, slot collision, chat access, WebSocket and message persistence.');
+  const p=winner.p;
+  await p.goto(base);
+  for(const value of ['coach','focused','evening']) {
+    await p.click('input[value='+value+']');
+    await p.click('#submit');
+  }
+  await p.fill('#handle',winner.name);
+  await p.click('#submit');
+  await p.click('nav [data-view=coaches]');
+  await p.waitForSelector('.dir-card .verified');
+  await p.getByText('My sessions',{exact:true}).click();
+  await p.getByText('Open session chat',{exact:true}).click();
+  await p.getByText('Practice at 8',{exact:true}).waitFor();
+  await p.click('nav [data-view=today]');
+  admin('unverify',coach.name);
+  assert.equal((await a.api('browse')).body.coaches[0].verified,false);
+  await winner.api('logout');
+  assert.equal((await winner.api('mine')).status,401);
+  assert.equal((await winner.api('login',{username:winner.name,password:winner.password})).status,200);
+  const times=[];
+  const start=performance.now();
+  await Promise.all(Array.from({length:10},async()=>{
+    for(let i=0;i<20;i++){
+      const begin=performance.now();
+      const res=await fetch(base+'/api/market',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"action":"browse"}'});
+      assert.equal((await res.json()).coaches.length,1);
+      times.push(performance.now()-begin);
+    }
+  }));
+  times.sort((x,y)=>x-y);
+  console.log('200 local directory reads, concurrency 10, one listing, debug binary.',Math.round(200000/(performance.now()-start)),'requests/s, p95',times[189].toFixed(1),'ms');
+} finally {await browser.close();}

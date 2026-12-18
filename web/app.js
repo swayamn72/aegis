@@ -1,4 +1,5 @@
 import { draftStorage, loadProfile, saveProfile } from './storage.js';
+import { openHome } from './dashboard.js';
 
 const steps = [
   {
@@ -203,13 +204,16 @@ function showStep(number) {
 }
 
 function showProfile() {
+  $('home').hidden = true;
+  $('onboarding').hidden = false;
+  document.title = 'Aegis · Player profile';
   form.hidden = true;
   $('back').hidden = true;
   $('progress').hidden = true;
   $('step').textContent = 'My profile';
   $('complete').hidden = false;
   $('display').textContent = '@' + saved.handle;
-  setGuide(saved, 'You’re all set!', 'Your profile is ready.');
+  setGuide(saved, 'Your profile', 'Update your preferences anytime.');
   const summary = $('summary');
   summary.replaceChildren();
   for (const step of steps.filter(item => item.options)) {
@@ -224,6 +228,18 @@ function showProfile() {
   $('display').focus({ preventScroll: true });
   window.scrollTo(0, 0);
 }
+
+function training() {
+  return openHome(saved, showProfile);
+}
+
+$('return-home').addEventListener('click', training);
+document.addEventListener('aegis-back', event => {
+  if (!$('onboarding').hidden && !$('complete').hidden) {
+    event.preventDefault();
+    training();
+  }
+});
 
 choices.addEventListener('change', event => {
   const step = steps[index];
@@ -314,7 +330,7 @@ form.addEventListener('submit', async event => {
   draft = { ...saved };
   mascotChosen = true;
   clearDraft();
-  showProfile();
+  await training();
 });
 
 async function start() {
@@ -325,7 +341,7 @@ async function start() {
     saved = readProfile(await loadProfile());
     if (saved) {
       clearDraft();
-      showProfile();
+      await training();
     } else {
       showStep(restoreDraft());
     }

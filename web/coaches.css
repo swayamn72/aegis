@@ -1,0 +1,76 @@
+/* Coach directory. Scoped to .directory; inherits .dash tokens (--accent, --muted, --line, --ink, --green)
+   and .dash globals (button inline-flex/min-height 40, muted p, h2/h3 margin 0). */
+.directory { display:grid; gap:18px; margin-top:26px; }
+.directory .dir-top { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; }
+.directory .dir-top h2 { font-size:clamp(23px,2.6vw,30px); }
+.directory .dir-actions { display:flex; gap:10px; }
+.directory .dir-soft,.directory .dir-ghost,.directory .dir-back { border-radius:12px; padding:0 15px; font-size:14px; }
+.directory .dir-soft { background:#b9afff; color:#17142f; }
+.directory .dir-ghost { border:1px solid #494b66; color:#d1cbff; }
+.directory .dir-back { justify-self:start; color:var(--accent); padding:0; }
+.directory .dir-cta { width:auto; padding:0 22px; min-height:46px; font-size:16px; }
+.directory .primary { min-height:48px; font-size:16px; }
+.directory .dir-status { margin:0; }
+.directory .dir-error { color:#ffc0b9; margin:0; }
+
+.directory .dir-filters { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; background:#191c28; border:1px solid var(--line); border-radius:22px; padding:16px 18px; }
+.directory .dir-field { display:grid; gap:6px; font-size:13px; font-weight:650; color:var(--muted); min-width:0; }
+.directory :is(select,input[type=number]) { width:100%; min-width:0; min-height:42px; border-radius:12px; border:1px solid #42455c; background:#11141f; color:var(--ink); padding:0 11px; font:inherit; font-size:15px; font-weight:500; }
+.directory :is(select,input):focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.directory .dir-count { margin:-4px 2px; font-size:14px; }
+
+.directory .dir-grid { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:16px; }
+.directory .dir-grid > li { display:grid; min-width:0; }
+.directory .dir-card { display:flex; flex-direction:column; align-items:stretch; justify-content:flex-start; gap:12px; text-align:left; width:100%; padding:20px; border-radius:22px; background:linear-gradient(160deg,#1e2131,#191c28 60%); border:1px solid var(--line); transition:border-color .15s,transform .15s; }
+.directory .dir-head { display:flex; align-items:center; gap:13px; min-width:0; }
+.directory .dir-avatar { flex:none; width:46px; height:46px; border-radius:50%; display:grid; place-items:center; background:#c5bdff; color:#171528; font-weight:800; font-size:16px; letter-spacing:.02em; }
+.directory .dir-who { display:grid; gap:2px; min-width:0; }
+.directory .dir-who strong { font-size:17px; letter-spacing:-.02em; }
+.directory .dir-who small { color:var(--muted); font-size:13px; font-weight:550; }
+.directory .dir-badge { align-self:flex-start; justify-self:start; background:#2a2944; color:#d6cfff; border-radius:999px; padding:5px 11px; font-size:13px; font-weight:620; overflow-wrap:anywhere; }
+.directory .dir-spec { color:var(--ink); font-size:15px; font-weight:560; line-height:1.4; overflow-wrap:anywhere; }
+.directory .dir-fees { display:flex; flex-wrap:wrap; gap:8px; margin-top:auto; }
+.directory .dir-fees span { border:1px solid #3a3d54; border-radius:10px; padding:5px 10px; font-size:13px; font-weight:650; font-variant-numeric:tabular-nums; }
+.directory .dir-next { font-size:13px; color:var(--green); font-weight:600; }
+
+.directory .dir-empty { display:grid; justify-items:center; gap:10px; text-align:center; padding:34px 22px; background:#191c28; border:1px dashed #3a3d54; border-radius:22px; }
+.directory .dir-empty p { margin:0; max-width:46ch; }
+
+.directory .dir-detail { display:grid; gap:14px; background:#191c28; border:1px solid var(--line); border-radius:22px; padding:24px 26px 28px; max-width:690px; width:100%; justify-self:center; }
+.directory .dir-detail .dir-avatar { width:58px; height:58px; font-size:19px; }
+.directory .dir-detail h2:focus { outline:none; }
+.directory .dir-bio { margin:0; white-space:pre-wrap; color:#d3d3e7; overflow-wrap:anywhere; }
+.directory .dir-request,.directory .dir-done { display:grid; gap:14px; border-top:1px solid var(--line); padding-top:18px; }
+.directory .dir-done h3:focus { outline:none; }
+.directory .dir-done p { margin:0; }
+.directory .dir-choices { border:0; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:8px; min-width:0; }
+.directory .dir-choices legend { font-size:15px; font-weight:650; padding:0; margin-bottom:9px; }
+.directory .dir-choice { position:relative; cursor:pointer; }
+.directory .dir-choice input { position:absolute; opacity:0; inset:0; margin:0; cursor:pointer; }
+.directory .dir-choice span { display:block; border:1px solid #42455c; border-radius:12px; padding:10px 13px; font-size:14px; font-weight:600; background:#11141f; font-variant-numeric:tabular-nums; }
+.directory .dir-choice input:checked + span { background:var(--accent); border-color:var(--accent); color:#151621; }
+.directory .dir-choice input:focus-visible + span { outline:2px solid var(--accent); outline-offset:2px; }
+.directory .dir-total { margin:0; color:var(--ink); font-weight:680; font-size:16px; font-variant-numeric:tabular-nums; }
+.directory .dir-note { margin:0; font-size:14px; }
+.directory .dir-message { display:grid; gap:10px; justify-items:start; }
+.directory .dir-message:empty { display:none; }
+.directory .dir-message p { margin:0; color:#ffc0b9; }
+
+@media (hover:hover) {
+  .directory .dir-card:hover { border-color:var(--accent); }
+  .directory .dir-ghost:hover,.directory .dir-back:hover { color:white; }
+  .directory .dir-soft:hover { background:#c3baff; }
+}
+@media(max-width:860px) {
+  .directory { margin-top:16px; gap:14px; }
+  .directory .dir-filters { grid-template-columns:repeat(2,minmax(0,1fr)); padding:13px 14px; border-radius:18px; }
+  .directory .dir-card,.directory .dir-empty { border-radius:18px; padding:17px; }
+  .directory .dir-detail { padding:18px 17px 22px; border-radius:18px; }
+}
+@media(max-width:380px) {
+  .directory .dir-actions { width:100%; }
+  .directory .dir-actions button { flex:1; padding:0 8px; }
+  .directory .dir-filters { gap:9px; padding-inline:11px; }
+  .directory .dir-grid { grid-template-columns:minmax(0,1fr); }
+  .directory .dir-card { padding:14px; }
+}

@@ -1,12 +1,19 @@
 # Aegis
 
-A game-neutral onboarding prototype for players, coaches and pros. Pick a goal, play style and usual time, then choose a player tag and one of four Aegi mascots. Saved profiles can be edited.
+A game-neutral training companion and coaching marketplace preview. Pick a goal, play style, usual time, tag and mascot. Today opens your personalized schedule. My week shows progress. Homework accepts coach codes. Ask Aegi offers three conversations per local day with up to six replies each. Open Coaches to browse or sign in.
 
 ## Web
 
-Use stable Rust with Cargo (tested with Rust 1.95). From the repository root, run `cargo run` and open [Aegis on localhost](http://127.0.0.1:4173). The Rust server serves the files in `web/` and handles `GET` and `PUT` at `/api/profile`. A browser cookie identifies a local JSON file in `.aegis/`.
+Use stable Rust with Cargo (tested with Rust 1.95). For the full preview on Windows with PostgreSQL 18 installed, run the following from the repository root in PowerShell.
 
-Run `cargo test` to check profile validation and HTTP behavior. Run `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` before submitting changes.
+```powershell
+. .\scripts\local-postgres.ps1
+cargo run --locked
+```
+
+Open [Aegis on localhost](http://127.0.0.1:4173). The helper starts an isolated development cluster on port 55483. Other environments can supply DATABASE_URL to a separate PostgreSQL database with btree_gist available. SQLx applies migrations at startup. AEGIS_LOCAL_HTTP=1 is for loopback HTTP only. Use secure cookies and TLS outside local development. Without DATABASE_URL the local training preview uses files in .aegis and the marketplace is unavailable.
+
+Run `cargo test --locked`, `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`. Use Node 22 and `npm ci`, then `npm test`. For browser checks install the test browser with `npx playwright install chromium --only-shell` and run `npm run test:web` against the local server. On Windows after cargo build, `powershell.exe -NoProfile -File .\scripts\check-market.ps1` uses a disposable database in the isolated cluster.
 
 ## Android and iOS
 
@@ -17,4 +24,8 @@ Use Node.js 22 and npm. Run `npm ci` at the repository root, then `npm run sync`
 
 ## Data and scope
 
-Profiles are local to each browser or mobile app installation. A tag is a display name. Accounts, cross-device sync, matchmaking and paid bookings are future work. No game selection is required during setup.
+Training records are per browser or installation. The marketplace account is separate and supports both player and coach roles. Set AEGIS_API_URL to the HTTPS origin of the Rust server before syncing a connected mobile build. Without it, mobile runs offline training only. Native sign-in tokens last in memory until app restart. Web reminders need an open tab. Native reminders depend on OS permission and scheduling.
+
+The local intent classifier handles practice questions and proposes schedule changes. For optional Claude replies set ANTHROPIC_API_KEY on the server only, sign in when using PostgreSQL, and opt in under Ask Aegi. AEGIS_CLAUDE_MODEL overrides the model. AEGIS_DAILY_CALLS caps total cloud attempts per UTC day (default 100). Do not put credentials in the web bundle.
+
+See [HANDOFF.md](HANDOFF.md) for operator review, verification, privacy boundaries and limitations. There is no live payment processing.
