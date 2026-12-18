@@ -38,6 +38,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let address = ([127, 0, 0, 1], port).into();
     let service = make_service_fn(|_| async { Ok::<_, Infallible>(service_fn(serve)) });
     let server = Server::try_bind(&address)?.serve(service);
+    live::start();
     println!("Aegis is running at http://{address}");
     server.await?;
     Ok(())
