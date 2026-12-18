@@ -41,7 +41,13 @@ Merged and verified on main:
 
 Verified: cargo fmt/clippy clean, 44 Rust tests, 51 JS tests, scripts/check-market.ps1 and the two-profile UI flow on disposable databases. Directory read benchmark in check-market dropped to 126 req/s p95 110 ms, measured while four worker builds were compiling; re-measure idle and with scripts/load-test.ps1 before drawing conclusions.
 
-Wave 2 (worktrees wt-report-block, wt-migrate-cli, wt-coach-draft, wt-load-test) finished; review, merge and verify next. Then: re-run load test idle, exercise db-roles/backup/restore on an isolated DB, multi-instance live test (two servers on one DB).
+Wave 2, merged and verified (50 Rust, 57 JS tests, check-market, two-profile UI flow; idle directory benchmark 669 req/s p95 25.5 ms):
+- Report and block (migration 0005, src/reports.rs, needs PostgreSQL 15+ for NULLS NOT DISTINCT). Actions report/block/unblock/blocks; blocks hide listings both ways, stop new requests and messages. Operator CLI: `aegis reports`, `aegis resolve ID`. UI in session chat and coach detail. Not yet covered by a real-DB browser test.
+- `aegis migrate`; with AEGIS_AUTO_MIGRATE=0 the server only verifies _sqlx_migrations (versions + checksums) and refuses to start on mismatch. AEGIS_DB_POOL (default 6, 1-32), AEGIS_DB_ACQUIRE_TIMEOUT_SECS (default 4).
+- Coach application drafts persist on device (web/storage.js + mobile/storage.js), approved coaches can edit times (resubmitting returns the listing to review, the UI warns).
+- scripts/load-test.ps1 + seed-load.sql (~1,500 coaches) + explain-directory.sql + tests/load.mjs. Not yet run.
+
+Wave 3 running in worktrees wt-account-delete (export + delete account, migration 0007), wt-reviews (reviews after completed sessions, migration 0006), wt-ui-tests (tests/market-ui-safety.mjs for report/block, drafts, 429). Then: run load-test.ps1 idle, exercise db-roles/backup/restore on an isolated DB, multi-instance live test (two servers on one DB), refresh preview screenshots.
 
 ### Verified checkpoint (previous session)
 
