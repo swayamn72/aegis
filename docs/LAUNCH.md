@@ -75,24 +75,38 @@ pwsh -NoProfile -File scripts/restore-db.ps1 -Archive /private/drill.dump -NewDa
 - Restrict PUBLIC database and schema access again. Restore login roles, CONNECT, schema USAGE and the grants-only pass before application tests. Compare counts and recent records, test booking exclusion and chat access, record recovery time and securely remove the drill copy.
 - For recovery, stop writes before reconciling missing changes. Invalidate restored sessions and replay deletions. Test privately, then switch service configuration under operator control. Keep the previous database isolated for rollback.
 
+### Daily purge
+
+After migration 0008 and the grants pass, run `aegis purge --dry-run` as `aegis_operator` with `AEGIS_AUTO_MIGRATE=0`. Check the JSON counts against a staging fixture, run `aegis purge`, then repeat the preview. Expect zero on an idle fixture. The preview counts eligible rows, including placeholders freed by this run. Live counts can differ as writes continue or locks are skipped.
+
+Use a restricted operator crontab on a UTC host. Keep the CLI login in a private shell environment file and the lock in an operator-owned directory. Run daily at 03:20 UTC and monitor exit status. The operator has direct DELETE privileges on the affected tables. Keep this login separate from the service and keep owner credentials out of cron.
+
+```cron
+20 3 * * * set -a && . /etc/aegis/operator.env && AEGIS_AUTO_MIGRATE=0 AEGIS_DB_POOL=1 flock -n /var/lib/aegis/purge.lock /opt/aegis/aegis purge >/dev/null
+```
+
+Each DELETE covers at most 1,000 rows. Request batches lock up to 500 parents and drain messages and reservations separately. Committed batches survive interruption. Investigate any error and rerun. Locked rows can wait for the next run.
+
 ## Privacy and retention
 
 Signed-in users can download marketplace JSON under Account. The export includes account details, their own application and evidence, requests in both roles, messages they sent, reports they filed, outgoing blocks and account AI counters. It excludes authentication secrets, other people's private data and device records. The browser follows `export` pages of up to 128 rows per collection using `next` as `after`. Concurrent changes can appear between pages. Resume a rate-limited download in the same panel. Large exports use numbered JSON files of roughly 16 MiB each. Downloads stay with the user.
 
-Account deletion requires the current password. The UI also asks users to type DELETE. Closure changes below happen in one transaction. Other retention periods are proposed limits for owner review and need scheduled cleanup unless noted. Publish the policy, restrict operator access, document exceptions and test bounded batch cleanup before launch.
+Account deletion requires the current password. The UI also asks users to type DELETE. Closure changes below happen in one transaction. [Daily `aegis purge`](#daily-purge) enforces the database retention periods below. Publish the policy, restrict operator access, document exceptions and test cleanup before launch.
 
 | Stored data | Access and proposed deletion |
 | --- | --- |
-| Accounts (`account_users`, `deleted_usernames`) | Delete the original row, password and badge at closure. Shared history and reports use a fresh ID labelled “Deleted account” without login details or creation date. Purge unused placeholders with history. A separate SHA-256 digest of the lowercase tag prevents reuse for 90 days. Treat it as sensitive. Each closure sweeps up to 32 expired holds. Expired holds allow registration even before cleanup. |
-| Sessions and login failures | Revoke every session and clear the username counter at closure. Otherwise token hashes expire after 30 days or are removed on logout. Sweep expired rows daily. Prune unlocked counters after 15 quiet minutes. Current cleanup depends on traffic. |
-| Listings (`coach_profiles`) | Approved directory fields public, evidence private to applicant and review staff. Closure removes the application, evidence and all offered times. Remove rejected or withdrawn applications after 30 days. The UI tries to clear the current device's coach draft. Other local copies can remain. |
-| Requests and reservations | At closure cancel all pending and future accepted requests and release both holds. Keep participant history with a replacement name. Release declined holds immediately. Purge requests and remaining holds 90 days after slot, subject to report review. |
-| Messages (`session_messages`) | Participants can read the last 100 messages. At closure replace the sender name with “Deleted account” and their text with “[Message removed]”. The other participant retains their own text and read-only access, including cancelled sessions. Delete 90 days after slot. Live tickets expire after 30 seconds. |
-| Reviews (`reviews`) | Public tag, rating and comment on the coach's listing. When a player closes, keep the rating under “Deleted account” and remove the comment. When a coach closes, their listing and its reviews go. Export includes reviews the user wrote. |
-| Reports and blocks | Remove incoming and outgoing blocks at closure. Retain report reason, status, time, request link and pseudonymous participant references for review. Clear free-text notes when either party closes. Restrict review to operators and remove resolved reports before purging linked requests. Set a review deadline before launch. |
+| Accounts (`account_users`, `deleted_usernames`) | Delete the original row, password and badge at closure. Shared history and reports use a fresh ID labelled “Deleted account” without login details or creation date. Purge placeholders only after all references disappear. A separate SHA-256 digest of the lowercase tag prevents reuse for 90 days. Treat it as sensitive. Purge expired holds daily. Each closure also sweeps up to 32 expired holds. Expired holds allow registration even before cleanup. |
+| Sessions and login failures | Revoke every session and clear the username counter at closure. Otherwise token hashes expire after 30 days or are removed on logout. Purge expired sessions and unlocked login counters idle for more than 15 minutes. |
+| Listings (`coach_profiles`) | Approved directory fields public, evidence private to applicant and review staff. Closure removes the application, evidence and all offered times. Purge rejected applications after 30 days. There is no withdrawn status. The UI tries to clear the current device's coach draft. Other local copies can remain. |
+| Requests and reservations | At closure cancel all pending and future accepted requests and release both holds. Keep participant history with a replacement name. Release declined holds immediately. Purge requests and remaining holds 90 days after slot start. An open report preserves both. A review or a retained resolved report keeps only the request row. |
+| Messages (`session_messages`) | Participants can read the last 100 messages. At closure replace the sender name with “Deleted account” and their text with “[Message removed]”. The other participant retains their own text and read-only access, including cancelled sessions. Purge 90 days after slot start unless an open report links to the request. Live tickets expire after 30 seconds. |
+| Reviews (`reviews`) | Public tag, rating and comment on the coach's listing. Keep the request because its ID is the review's primary key and export cursor. Reviews survive rejected listing cleanup and ratings return on reapplication. When a player closes, keep the rating under “Deleted account” and remove the comment. When a coach closes, their listing and its reviews go. Export includes reviews the user wrote. |
+| Reports and blocks | Remove incoming and outgoing blocks at closure. Retain report reason, status, time, request link and pseudonymous participant references for review. Clear free-text notes when either party closes. Restrict review to operators. Purge reports more than 90 days after resolution, before linked requests. Keep open reports and set a review deadline before launch. |
 | Device data (`player_devices`) | Browser UUID, profile, training, homework and companion history. Purge after 365 days without writes or on verified reset. Separate from account. Native Preferences stay on device. |
-| Verification log | Operator-only badge changes and timestamps. Unlink the account at closure. Purge events after 12 months. |
-| AI usage | Remove account and thread counters at closure. Global totals remain. Purge stale days after 7 days. Review provider retention of opted-in messages and context separately. |
+| Verification log | Operator-only badge changes and timestamps. Unlink the account at closure. Purge events older than 12 calendar months in UTC. |
+| AI usage | Remove account and thread counters at closure. Purge stored day numbers more than 7 days behind the current UTC day, including the global row only when stale. Review provider retention of opted-in messages and context separately. |
+
+Migration 0008 timestamps new rejections and resolutions. For earlier decisions without timestamps the purge uses the application update time and report creation time. Review those counts before the first run.
 
 Clearing a browser cookie leaves server data behind. Track deletions through backup expiry and reapply them before restoring service. Keep payment data and identity documents out of chat.
 
