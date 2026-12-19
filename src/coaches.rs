@@ -6,6 +6,7 @@ type Res = Result<Value, Fail>;
 
 const MINUTE: i64 = 60;
 const HOUR: i64 = 3600;
+const REVIEW_WINDOW: i64 = 30 * 86_400;
 const HORIZON: i64 = 90 * 86_400;
 const MAX_PRICE: i64 = 100_000;
 const MAX_SLOTS: usize = 12;
@@ -20,15 +21,15 @@ pub async fn handle(
     input: &Value,
     now: i64,
 ) -> Res {
-    if action == "browse" {
-        return browse(db, input, now, actor.map(|a| a.0)).await;
-    }
     let auth = || actor.ok_or((401, "Sign in to continue."));
     match action {
-        "mine" => mine(db, auth()?).await,
+        "browse" => browse(db, input, now, actor.map(|a| a.0)).await,
+        "detail" => detail(db, input, actor.map(|a| a.0)).await,
+        "mine" => mine(db, auth()?, now).await,
         "apply" => apply(db, auth()?, input, now).await,
         "request" => request(db, auth()?, input, now).await,
         "respond" => respond(db, auth()?, input, now).await,
+        "review" => leave_review(db, auth()?, input, now).await,
         _ => Err((404, "Unknown action.")),
     }
 }
@@ -86,6 +87,10 @@ struct Listing {
     solo: i64,
     team: i64,
     slots: Vec<i64>,
+    #[serde(rename = "reviewCount")]
+    review_count: i64,
+    #[serde(skip)]
+    rating_sum: i64,
     #[serde(skip)]
     updated: i64,
 }
@@ -121,7 +126,8 @@ fn directory_query<'a>(
     // Aggregate once per candidate. An empty set of bookable hours yields NULL.
     let mut q = QueryBuilder::new(
         "SELECT p.account_id AS id, p.username AS tag, u.verified, p.game, p.language,
-                p.specialty, p.bio, p.achievement, p.solo, p.team, a.slots, p.updated
+                p.specialty, p.bio, p.achievement, p.solo, p.team, a.slots, p.updated,
+                p.review_count, p.rating_sum
          FROM coach_profiles p JOIN account_users u ON u.id = p.account_id
          CROSS JOIN LATERAL (
              SELECT array_agg(s ORDER BY s) AS slots FROM unnest(p.slots) AS s
@@ -192,6 +198,15 @@ fn directory_query<'a>(
     Ok((q, limit as usize))
 }
 
+fn average(sum: i64, count: i64) -> Option<String> {
+    if count == 0 {
+        return None;
+    }
+    // Round halves up without floating point ties.
+    let tenths = (i128::from(sum) * 10 + i128::from(count / 2)) / i128::from(count);
+    Some(format!("{}.{}", tenths / 10, tenths % 10))
+}
+
 fn page(mut coaches: Vec<Listing>, limit: usize) -> Value {
     let next = if coaches.len() > limit {
         coaches.truncate(limit);
@@ -199,7 +214,16 @@ fn page(mut coaches: Vec<Listing>, limit: usize) -> Value {
     } else {
         None
     };
-    json!({ "coaches": coaches, "next": next })
+    let mut result = json!({ "next": next });
+    result["coaches"] = coaches
+        .into_iter()
+        .map(|c| {
+            let mut listing = json!(c);
+            listing["rating"] = json!(average(c.rating_sum, c.review_count));
+            listing
+        })
+        .collect();
+    result
 }
 
 async fn browse(db: &PgPool, input: &Value, now: i64, viewer: Option<&str>) -> Res {
@@ -208,7 +232,94 @@ async fn browse(db: &PgPool, input: &Value, now: i64, viewer: Option<&str>) -> R
     Ok(page(rows, limit))
 }
 
-async fn mine(db: &PgPool, (me, _): (&str, &str)) -> Res {
+async fn detail(db: &PgPool, input: &Value, viewer: Option<&str>) -> Res {
+    let coach = text(input, "coachId", 36, "Choose a coach.")?;
+    if coach.contains('\0') {
+        return Err((400, "Choose a coach."));
+    }
+    let (sum, count, reviews): (i64, i64, Vec<Value>) = sqlx::query_as(
+        "SELECT p.rating_sum, p.review_count, ARRAY(
+             SELECT jsonb_build_object('tag', u.username, 'rating', r.rating, 'text', r.text)
+             FROM reviews r JOIN account_users u ON u.id = r.player
+             WHERE r.coach = p.account_id
+             ORDER BY r.created DESC, r.request_id DESC LIMIT 10
+         ) FROM coach_profiles p WHERE p.account_id = $1 AND p.status = 'approved'
+         AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker = $2 AND blocked = p.account_id)
+         AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocked = $2 AND blocker = p.account_id)",
+    )
+    .bind(coach)
+    .bind(viewer)
+    .fetch_optional(db)
+    .await
+    .map_err(fail)?
+    .ok_or((404, "That coach isn't available."))?;
+    Ok(json!({ "rating": average(sum, count), "reviewCount": count, "reviews": reviews }))
+}
+
+// Session end must be strictly past and no more than 30 days ago.
+fn review_slots(now: i64) -> std::ops::Range<i64> {
+    now - HOUR - REVIEW_WINDOW..now - HOUR
+}
+
+fn review_input(input: &Value) -> Result<(&str, i16, &str), Fail> {
+    let id = text(input, "id", 36, "Choose a session.")?;
+    if id.contains('\0') {
+        return Err((400, "Choose a session."));
+    }
+    let rating = input["rating"]
+        .as_i64()
+        .filter(|r| (1..=5).contains(r))
+        .ok_or((400, "Choose a rating from 1 to 5 stars."))?;
+    let comment = match &input["text"] {
+        Value::Null => "",
+        Value::String(s) if !s.contains('\0') && s.chars().count() <= 600 => s.trim(),
+        _ => return Err((400, "Enter a review of up to 600 characters.")),
+    };
+    Ok((id, rating as i16, comment))
+}
+
+async fn leave_review(db: &PgPool, (me, _): (&str, &str), input: &Value, now: i64) -> Res {
+    let (id, rating, comment) = review_input(input)?;
+    let slots = review_slots(now);
+    // One atomic statement. Only a new review increments the counters, never the seek key.
+    let (eligible, saved): (bool, bool) = sqlx::query_as(
+        "WITH eligible AS (
+             SELECT id, coach_id, player_id FROM coach_requests
+             WHERE id = $1 AND player_id = $2 AND coach_id <> $2 AND status = 'accepted'
+               AND slot >= $3 AND slot < $4
+         ), added AS (
+             INSERT INTO reviews (request_id, coach, player, rating, text, created)
+             SELECT id, coach_id, player_id, $5, $6, $7 FROM eligible
+             ON CONFLICT (request_id) DO NOTHING RETURNING coach, rating
+         ), counted AS (
+             UPDATE coach_profiles SET review_count = review_count + 1,
+                 rating_sum = rating_sum + added.rating
+             FROM added WHERE account_id = added.coach RETURNING 1
+         ) SELECT EXISTS(SELECT 1 FROM eligible), EXISTS(SELECT 1 FROM counted)",
+    )
+    .bind(id)
+    .bind(me)
+    .bind(slots.start)
+    .bind(slots.end)
+    .bind(rating)
+    .bind(comment)
+    .bind(now)
+    .fetch_one(db)
+    .await
+    .map_err(fail)?;
+    if !eligible {
+        return Err((
+            403,
+            "Only the player can review an accepted session within 30 days after it ends.",
+        ));
+    }
+    if !saved {
+        return Err((409, "You already reviewed this session."));
+    }
+    Ok(json!({ "reviewed": true }))
+}
+
+async fn mine(db: &PgPool, (me, _): (&str, &str), now: i64) -> Res {
     type Application = (
         String,
         String,
@@ -263,10 +374,12 @@ async fn mine(db: &PgPool, (me, _): (&str, &str)) -> Res {
         i64,
         String,
         bool,
+        bool,
     );
     let rows: Vec<RequestRow> = sqlx::query_as(
         "SELECT r.id, pu.username, pu.verified, cu.username, cu.verified,
-                r.slot, r.kind, r.price, r.status, r.coach_id = $1
+                r.slot, r.kind, r.price, r.status, r.coach_id = $1,
+                EXISTS (SELECT 1 FROM reviews WHERE request_id = r.id)
          FROM coach_requests r
          JOIN account_users pu ON pu.id = r.player_id
          JOIN account_users cu ON cu.id = r.coach_id
@@ -281,11 +394,12 @@ async fn mine(db: &PgPool, (me, _): (&str, &str)) -> Res {
     .map_err(fail)?;
     let requests: Vec<Value> = rows
         .into_iter()
-        .map(|(id, player, player_verified, coach, coach_verified, slot, kind, price, status, incoming)| {
+        .map(|(id, player, player_verified, coach, coach_verified, slot, kind, price, status, incoming, reviewed)| {
             json!({
                 "id": id, "player": player, "playerVerified": player_verified,
                 "coach": coach, "coachVerified": coach_verified,
                 "slot": slot, "kind": kind, "price": price, "status": status, "incoming": incoming,
+                "canReview": !incoming && !reviewed && status == "accepted" && review_slots(now).contains(&slot),
             })
         })
         .collect();
@@ -548,6 +662,8 @@ mod tests {
             solo: 100,
             team: 0,
             slots: vec![H],
+            review_count: 12,
+            rating_sum: 55,
             updated: NOW,
         };
         let first = page(vec![listing(3), listing(2), listing(1)], 2);
@@ -555,8 +671,54 @@ mod tests {
         assert_eq!(decode_cursor(&first["next"]).unwrap(), (NOW, listing(2).id));
         assert!(first["coaches"][0].get("updated").is_none());
         assert!(first["coaches"][0].get("evidence").is_none());
+        assert!(first["coaches"][0].get("rating_sum").is_none());
+        assert_eq!(first["coaches"][0]["reviewCount"], 12);
+        assert_eq!(first["coaches"][0]["rating"], "4.6");
         assert!(page(vec![listing(1)], 1)["next"].is_null());
         assert_eq!(page(vec![], 24), json!({"coaches": [], "next": null}));
+    }
+
+    #[test]
+    fn rating_rounds_to_one_decimal() {
+        assert_eq!(average(0, 0), None);
+        assert_eq!(average(5, 1).as_deref(), Some("5.0"));
+        assert_eq!(average(17, 4).as_deref(), Some("4.3"));
+        assert_eq!(average(13, 3).as_deref(), Some("4.3"));
+        assert_eq!(average(99, 20).as_deref(), Some("5.0"));
+    }
+
+    #[test]
+    fn review_window_starts_after_the_full_hour() {
+        let slots = review_slots(NOW);
+        assert!(!slots.contains(&NOW));
+        assert!(!slots.contains(&(NOW - HOUR)));
+        assert!(slots.contains(&(NOW - HOUR - 1)));
+        assert!(slots.contains(&(NOW - HOUR - REVIEW_WINDOW)));
+        assert!(!slots.contains(&(NOW - HOUR - REVIEW_WINDOW - 1)));
+    }
+
+    #[test]
+    fn review_requires_session_and_whole_stars_with_optional_text() {
+        let input = json!({"id":"s", "rating":1});
+        assert_eq!(review_input(&input), Ok(("s", 1, "")));
+        let input = json!({"id":"s", "rating":5, "text":"  Great!  "});
+        assert_eq!(review_input(&input), Ok(("s", 5, "Great!")));
+        assert!(review_input(&json!({"id":"s","rating":3,"text":"🎮".repeat(600)})).is_ok());
+        for bad in [
+            json!({"rating":3}),
+            json!({"id":" ", "rating":3}),
+            json!({"id":"s\0", "rating":3}),
+            json!({"id":"s"}),
+            json!({"id":"s","rating":0}),
+            json!({"id":"s","rating":6}),
+            json!({"id":"s","rating":2.5}),
+            json!({"id":"s","rating":"5"}),
+            json!({"id":"s","rating":5,"text":false}),
+            json!({"id":"s","rating":5,"text":"a\0b"}),
+            json!({"id":"s","rating":5,"text":"界".repeat(601)}),
+        ] {
+            assert_eq!(review_input(&bad).unwrap_err().0, 400);
+        }
     }
 
     #[test]
@@ -657,7 +819,7 @@ mod tests {
     async fn auth_required_before_db() {
         // A lazy pool never connects, so this needs no database.
         let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
-        for action in ["mine", "apply", "request", "respond"] {
+        for action in ["mine", "apply", "request", "respond", "review"] {
             assert_eq!(
                 handle(&db, action, None, &json!({}), NOW)
                     .await

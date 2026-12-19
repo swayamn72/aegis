@@ -58,6 +58,15 @@
 .coach-tools .request p { font-size:14px; font-variant-numeric:tabular-nums; }
 .coach-tools .request .actions { margin-top:4px; }
 .coach-tools .request .primary,.coach-tools .request .outline { min-height:42px; font-size:15px; }
+.coach-tools .session-review summary { cursor:pointer; color:var(--accent); padding:12px 0; font-weight:650; }
+.coach-tools .session-review form { display:grid; gap:12px; padding-bottom:6px; }
+.coach-tools .session-review .error:empty { display:none; }
+.coach-tools .session-review fieldset { grid-template-columns:repeat(5,minmax(0,1fr)); max-width:330px; gap:6px; }
+.coach-tools .session-review fieldset label { position:relative; }
+.coach-tools .session-review input { position:absolute; inset:0; height:100%; margin:0; opacity:0; cursor:pointer; }
+.coach-tools .session-review input + span { display:grid; place-items:center; min-height:44px; color:#f2d593; border:1px solid #494b66; border-radius:12px; }
+.coach-tools .session-review input:checked + span { background:#f2d593; color:#17142f; border-color:#f2d593; }
+.coach-tools .session-review input:focus-visible + span { outline:2px solid var(--accent); outline-offset:2px; }
 
 @media(max-width:860px) {
   .coach-tools { margin-top:14px; gap:14px; }
