@@ -196,7 +196,7 @@ async fn action(
     let name = body["username"].as_str().unwrap_or_default().trim();
     // Share the existing per-IP and per-session write budget.
     let bucket = match op {
-        "report" | "block" | "unblock" => "post",
+        "report" | "block" | "unblock" | "review" => "post",
         _ => op,
     };
     limits::check(bucket, peer, headers, name, token).map_err(|seconds| {
@@ -227,7 +227,7 @@ async fn action(
             .await
             .map_err(|_| DB_ERROR)?
     };
-    if op == "browse" {
+    if matches!(op, "browse" | "detail") {
         let viewer = actor
             .as_ref()
             .map(|(id, name)| (id.as_str(), name.as_str()));

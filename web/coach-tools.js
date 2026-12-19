@@ -508,6 +508,47 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
     load();
   }
 
+  function reviewForm(request, details) {
+    const stars = el('fieldset', {}, el('legend', { text: 'Rate your session' }));
+    for (let n = 1; n <= 5; n++) {
+      const radio = el('input', {
+        type: 'radio', name: 'rating', value: String(n), required: true,
+        'aria-label': n === 1 ? '1 star' : `${n} stars`,
+      });
+      stars.append(el('label', {}, radio, el('span', { text: `${n} ★` })));
+    }
+    const comment = el('textarea', { name: 'text', rows: '3', maxlength: '1200' });
+    // HTML counts UTF-16 units. A review can include 600 supplementary characters.
+    comment.addEventListener('input', () => {
+      comment.setCustomValidity(length(comment.value) > 600 ? 'Enter up to 600 characters.' : '');
+    });
+    const error = el('p', { class: 'error', role: 'alert' });
+    const submit = el('button', { type: 'submit', class: 'primary', text: 'Post review' });
+    const form = el('form', { 'aria-label': `Review ${request.coach}, ${formatSlot(request.slot)}` },
+      el('p', { class: 'small', text: 'Your tag, rating and comment will be public. You can review this session once.' }),
+      stars, el('label', { text: 'Comment (optional, up to 600 characters)' }, comment), error, submit);
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      const rating = Number(form.elements.rating.value);
+      error.textContent = '';
+      submit.disabled = stars.disabled = comment.disabled = true;
+      submit.textContent = 'Posting…';
+      try {
+        await api('review', { id: request.id, rating, text: comment.value.trim() });
+        request.canReview = false;
+        const done = el('p', { text: 'Review posted.', role: 'status', tabindex: '-1' });
+        details.replaceWith(done);
+        done.focus();
+      } catch (failure) {
+        error.textContent = message(failure);
+        submit.disabled = stars.disabled = comment.disabled = false;
+        submit.textContent = 'Post review';
+      }
+    });
+    return form;
+  }
+
   function item(request) {
     const incoming = request.incoming === true;
     const kind = request.kind === 'team' ? 'Team' : request.kind === 'solo' ? 'Solo' : String(request.kind ?? 'Session');
@@ -531,6 +572,12 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
       li.querySelector('strong').append(el('span',{class:'verified',text:'✓ Aegis Verified'}));
     }
     if (status === 'accepted') li.append(button('Open session chat',()=>openChat(request),'outline'));
+    if (!incoming && status === 'accepted' && request.canReview) {
+      const details = el('details', { class: 'session-review' },
+        el('summary', { text: 'Leave a review', 'aria-label': `Leave a review for ${other}, ${formatSlot(request.slot)}` }));
+      details.addEventListener('toggle', () => details.append(reviewForm(request, details)), { once: true });
+      li.append(details);
+    }
     if (incoming && status === 'pending' && !past) {
       const accept = button('Accept', null, 'primary');
       const decline = button('Decline', null, 'outline');

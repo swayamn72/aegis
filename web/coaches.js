@@ -36,6 +36,13 @@ function initials(tag) {
 function offered(coach) {
   return Object.keys(KINDS).filter(kind => price(coach[kind]));
 }
+function ratingSummary({ rating, reviewCount }) {
+  if (!reviewCount) return node('small', 'No reviews yet');
+  const summary = node('span', `★ ${rating} (${reviewCount})`, 'dir-rating');
+  summary.setAttribute('role', 'img');
+  summary.setAttribute('aria-label', `${rating} out of 5 stars from ${reviewCount} ${reviewCount === 1 ? 'review' : 'reviews'}`);
+  return summary;
+}
 function field(label, input) {
   const wrap = node('label', label, 'dir-field');
   wrap.append(input);
@@ -182,7 +189,7 @@ export function mountDirectory(root, { api, user, openAccount, openApplication, 
     const who = node('span', null, 'dir-who');
     const name=node('strong',coach.tag);
     if(coach.verified) name.append(node('span','✓ Aegis Verified','verified'));
-    who.append(name, node('small', [coach.game, coach.language].filter(Boolean).join(' · ')));
+    who.append(name, node('small', [coach.game, coach.language].filter(Boolean).join(' · ')), ratingSummary(coach));
     head.append(avatar, who);
     button.append(head);
     if (coach.achievement) button.append(node('span', coach.achievement, 'dir-badge'));
@@ -207,6 +214,36 @@ export function mountDirectory(root, { api, user, openAccount, openApplication, 
       set.append(label);
     }
     return set;
+  }
+
+  function reviewSection(coach) {
+    const section = node('section', null, 'dir-reviews');
+    const heading = node('h3', 'Player reviews');
+    const status = node('div');
+    status.setAttribute('role', 'status');
+    section.append(heading, status);
+    async function loadReviews() {
+      status.replaceChildren(node('p', 'Loading reviews…'));
+      try {
+        const detail = await api('detail', { coachId: coach.id });
+        status.replaceChildren(ratingSummary(detail));
+        if (!detail.reviews.length) return;
+        const list = node('ul');
+        for (const { tag, rating, text } of detail.reviews) {
+          const item = node('li');
+          item.append(node('strong', tag), node('span', `${rating} / 5 ★`, 'dir-rating'));
+          if (text) item.append(node('p', text));
+          list.append(item);
+        }
+        section.append(list);
+      } catch (error) {
+        status.replaceChildren(node('p', error?.message || 'Could not load reviews.', 'dir-error'),
+          action('Try again', loadReviews, 'dir-ghost'));
+      }
+    }
+    if (coach.reviewCount) loadReviews();
+    else status.append(ratingSummary(coach));
+    return section;
   }
 
   function showDetail(coach, button) {
@@ -307,6 +344,7 @@ export function mountDirectory(root, { api, user, openAccount, openApplication, 
 
     if (kinds.length) view.append(form);
     else view.append(node('p', 'This coach is not taking sessions right now.', 'dir-note'));
+    view.append(reviewSection(coach));
     update();
     root.replaceChildren(topBar(), back, view);
     title.focus();
