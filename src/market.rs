@@ -196,7 +196,7 @@ async fn action(
     let name = body["username"].as_str().unwrap_or_default().trim();
     // Share the existing per-IP and per-session write budget.
     let bucket = match op {
-        "report" | "block" | "unblock" => "post",
+        "report" | "block" | "unblock" | "export" | "delete_account" => "post",
         _ => op,
     };
     limits::check(bucket, peer, headers, name, token).map_err(|seconds| {
@@ -212,7 +212,7 @@ async fn action(
         } else {
             accounts::login(db, name, pass, now).await?
         };
-        let mut user = user_info(db, name).await?;
+        let mut user = user_info(db, data["username"].as_str().ok_or(DB_ERROR)?).await?;
         user["token"] = data["token"].clone();
         return Ok(user);
     }
@@ -240,6 +240,15 @@ async fn action(
         };
     }
     let (id, name) = actor.ok_or((401, "Sign in to continue."))?;
+    if op == "export" {
+        return Ok(accounts::export(db, &id, &body).await?);
+    }
+    if op == "delete_account" {
+        let _permit = HASHERS
+            .try_acquire()
+            .map_err(|_| ActionError::Limited(1, "Please retry in a moment."))?;
+        return accounts::delete_account(db, &id, &name, token, &body, now).await;
+    }
     if matches!(op, "report" | "block" | "unblock" | "blocks") {
         return Ok(reports::handle(db, op, &id, &body, now).await?);
     }
@@ -255,6 +264,8 @@ async fn action(
                 "WITH allowed AS (
                     SELECT id FROM coach_requests r WHERE id=$1 AND status='accepted'
                     AND (coach_id=$2 OR player_id=$2)
+                    AND EXISTS (SELECT 1 FROM account_users WHERE username_key IS NOT NULL
+                        AND id=CASE WHEN r.coach_id=$2 THEN r.player_id ELSE r.coach_id END)
                     AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=r.coach_id AND blocked=r.player_id)
                     AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=r.player_id AND blocked=r.coach_id)
                  ), sent AS (
@@ -278,21 +289,26 @@ async fn action(
             live::notify(room);
             return Ok(json!({"sent":true}));
         }
-        let blocked: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM blocks WHERE blocker=$2
-                    AND blocked=CASE WHEN r.coach_id=$2 THEN r.player_id ELSE r.coach_id END)
-             FROM coach_requests r WHERE id=$1 AND status='accepted' AND (coach_id=$2 OR player_id=$2)",
+        let (blocked, read_only): (bool, bool) = sqlx::query_as(
+            "SELECT EXISTS(SELECT 1 FROM blocks WHERE blocker=$2 AND blocked=u.id),
+                    r.status='cancelled' OR u.username_key IS NULL
+             FROM coach_requests r JOIN account_users u
+               ON u.id=CASE WHEN r.coach_id=$2 THEN r.player_id ELSE r.coach_id END
+             WHERE r.id=$1 AND r.status IN ('accepted','cancelled') AND (coach_id=$2 OR player_id=$2)",
         )
         .bind(room).bind(&id).fetch_optional(db).await.map_err(|_| DB_ERROR)?
         .ok_or((403, "Only participants in an accepted session can chat."))?;
         if op == "ticket" {
+            if read_only {
+                return Err((403, "This session is read only.").into());
+            }
             return Ok(json!({"ticket":live::ticket(room)}));
         }
         let mut rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('author',u.username,'at',m.sent_at,'text',m.body)
             FROM session_messages m JOIN account_users u ON u.id=m.sender WHERE m.room=$1 ORDER BY m.seq DESC LIMIT 100")
             .bind(room).fetch_all(db).await.map_err(|_|DB_ERROR)?;
         rows.reverse();
-        return Ok(json!({"messages":rows,"blocked":blocked}));
+        return Ok(json!({"messages":rows,"blocked":blocked,"readOnly":read_only}));
     }
     Ok(coaches::handle(db, op, Some((&id, &name)), &body, now).await?)
 }
