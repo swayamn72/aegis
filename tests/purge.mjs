@@ -1,0 +1,118 @@
+// Run through scripts/check-market.ps1 -Test purge on its own disposable database.
+// Builds real history through the API, ages it with SQL, then checks aegis purge.
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+
+const url=new URL(process.env.DATABASE_URL);
+assert.match(url.pathname,/^\/aegis_check_[a-f0-9]{32}$/);
+const base='http://127.0.0.1:4198';
+const cli=(...args)=>{
+  // With least-privilege roles, purge runs as aegis_retention and the rest as aegis_operator.
+  const env=args[0]==='purge'&&process.env.AEGIS_TEST_PURGE_URL?
+    {...process.env,DATABASE_URL:process.env.AEGIS_TEST_PURGE_URL}:process.env;
+  const out=execFileSync('target/debug/aegis.exe',args,{stdio:'pipe',encoding:'utf8',env});
+  const start=out.search(/^[[{]/m);
+  return start<0?out:JSON.parse(out.slice(start));
+};
+const psql=sql=>execFileSync(process.env.ProgramFiles+'\\PostgreSQL\\18\\bin\\psql.exe',
+  ['-h',url.hostname,'-p',url.port,'-U',process.env.AEGIS_TEST_SQL_USER||decodeURIComponent(url.username),
+   '-d',url.pathname.slice(1),'-v','ON_ERROR_STOP=1','-tAc',sql],{stdio:'pipe',encoding:'utf8'}).trim();
+const count=sql=>Number(psql('SELECT count(*) '+sql));
+
+function client() {
+  let cookie='';
+  return async(action,params={})=>{
+    const res=await fetch(base+'/api/market',{method:'POST',
+      headers:{'content-type':'application/json',...(cookie&&{cookie})},
+      body:JSON.stringify({action,...params})});
+    const set=res.headers.get('set-cookie');
+    if (set) cookie=set.split(';')[0];
+    return {status:res.status,body:await res.json()};
+  };
+}
+async function account(name) {
+  const api=client();
+  assert.equal((await api('register',{username:name,password:randomUUID()})).status,200);
+  return api;
+}
+const app={game:'Practice',language:'English',specialty:'Aim',bio:'Drills',achievement:'Club finalist',
+  evidence:'Proof',solo:300,team:0};
+
+const coach=await account('PurgeCoach');
+const plain=await account('PurgePlain');
+const reporter=await account('PurgeReport');
+const reviewer=await account('PurgeReview');
+const rejected=await account('PurgeReject');
+const hour=Math.ceil(Date.now()/3600000)*3600;
+const slots=[hour+86400,hour+90000,hour+93600];
+assert.equal((await coach('apply',{...app,slots})).status,200);
+cli('approve','PurgeCoach');
+cli('verify','PurgeCoach');
+assert.equal((await rejected('apply',{...app,slots:[hour+86400]})).status,200);
+cli('reject','PurgeReject');
+const coachId=(await plain('browse')).body.coaches[0].id;
+
+const ids={};
+for (const [name,api,slot] of [['plain',plain,slots[0]],['report',reporter,slots[1]],['review',reviewer,slots[2]]]) {
+  assert.equal((await api('request',{coachId,kind:'solo',slot})).status,200);
+  const {id}=(await coach('mine')).body.requests.find(r=>r.slot===slot);
+  assert.equal((await coach('respond',{id,status:'accepted'})).status,200);
+  assert.equal((await api('post',{id,text:'hello '+name})).status,200);
+  assert.equal((await coach('post',{id,text:'reply '+name})).status,200);
+  ids[name]=id;
+}
+assert.equal((await reporter('report',{requestId:ids.report,reason:'other'})).status,200);
+// Review needs a finished session: move it two hours back first.
+psql(`UPDATE coach_requests SET slot=${hour-7200} WHERE id='${ids.review}'`);
+assert.equal((await reviewer('review',{id:ids.review,rating:5,text:'Great'})).status,200);
+
+// Fresh data: nothing to purge yet.
+const fresh=cli('purge','--dry-run');
+for (const key of ['coach_requests','session_messages','coach_profiles','verification_log'])
+  assert.equal(fresh[key],0,key+' purged too early');
+
+// Age everything past its retention window.
+const old=(Math.floor(Date.now()/3600000)-100*24)*3600;
+psql(`UPDATE coach_requests SET slot=${old}`);
+psql(`UPDATE coach_profiles SET updated=${old} WHERE status='rejected'`);
+psql(`UPDATE verification_log SET changed_at=now()-interval '13 months'`);
+psql(`UPDATE account_sessions SET expires_at=${old} WHERE account_id=(SELECT id FROM account_users WHERE username='PurgePlain')`);
+
+const preview=cli('purge','--dry-run');
+const before=count('FROM coach_requests');
+const done=cli('purge');
+console.log('dry run',JSON.stringify(preview));
+console.log('purged ',JSON.stringify(done));
+for (const key of Object.keys(done)) assert.equal(done[key],preview[key],'dry run differs for '+key);
+
+// Plain request goes with its chat and holds. Reported one stays whole. Reviewed one keeps its row.
+assert.equal(count(`FROM coach_requests WHERE id='${ids.plain}'`),0);
+assert.equal(count(`FROM session_messages WHERE room='${ids.plain}'`),0);
+assert.equal(count(`FROM reserved_slots WHERE request_id='${ids.plain}'`),0);
+assert.equal(count(`FROM coach_requests WHERE id='${ids.report}'`),1);
+assert.equal(count(`FROM session_messages WHERE room='${ids.report}'`),2);
+assert.equal(count(`FROM coach_requests WHERE id='${ids.review}'`),1);
+assert.equal(count(`FROM session_messages WHERE room='${ids.review}'`),0);
+assert.equal(count('FROM reviews'),1);
+assert.equal(before-count('FROM coach_requests'),done.coach_requests);
+assert.equal(count(`FROM coach_profiles WHERE username='PurgeReject'`),0);
+assert.equal(count(`FROM coach_profiles WHERE username='PurgeCoach'`),1);
+assert.equal(count('FROM verification_log'),0);
+assert.equal(count(`FROM account_sessions s JOIN account_users u ON u.id=s.account_id WHERE u.username='PurgePlain'`),0);
+const listing=(await client()('browse')).body.coaches.find(c=>c.id===coachId);
+assert.equal(listing?.rating ?? (await client()('detail',{coachId})).body.rating,'5.0');
+
+// A second run has nothing left.
+const again=cli('purge');
+assert.ok(Object.values(again).every(n=>n===0),'second purge not empty: '+JSON.stringify(again));
+
+// Resolving the report and ageing it releases the reported request too.
+const [rep]=cli('reports');
+cli('resolve',String(rep.id));
+psql(`UPDATE reports SET resolved_at=${old}`);
+const last=cli('purge');
+assert.equal(last.reports,1);
+assert.equal(last.coach_requests,1);
+assert.equal(count(`FROM coach_requests WHERE id='${ids.report}'`),0);
+console.log('Passed purge: dry run matches, retention windows, open-report hold, review kept, idempotent, report release.');

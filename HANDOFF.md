@@ -45,9 +45,30 @@ Wave 2, merged and verified (50 Rust, 57 JS tests, check-market, two-profile UI 
 - Report and block (migration 0005, src/reports.rs, needs PostgreSQL 15+ for NULLS NOT DISTINCT). Actions report/block/unblock/blocks; blocks hide listings both ways, stop new requests and messages. Operator CLI: `aegis reports`, `aegis resolve ID`. UI in session chat and coach detail. Not yet covered by a real-DB browser test.
 - `aegis migrate`; with AEGIS_AUTO_MIGRATE=0 the server only verifies _sqlx_migrations (versions + checksums) and refuses to start on mismatch. AEGIS_DB_POOL (default 6, 1-32), AEGIS_DB_ACQUIRE_TIMEOUT_SECS (default 4).
 - Coach application drafts persist on device (web/storage.js + mobile/storage.js), approved coaches can edit times (resubmitting returns the listing to review, the UI warns).
-- scripts/load-test.ps1 + seed-load.sql (~1,500 coaches) + explain-directory.sql + tests/load.mjs. Not yet run.
+- scripts/load-test.ps1 + seed-load.sql (~1,500 coaches) + explain-directory.sql + tests/load.mjs. Run in session 3, results below.
 
-Wave 3 running in worktrees wt-account-delete (export + delete account, migration 0007), wt-reviews (reviews after completed sessions, migration 0006), wt-ui-tests (tests/market-ui-safety.mjs for report/block, drafts, 429). Then: run load-test.ps1 idle, exercise db-roles/backup/restore on an isolated DB, multi-instance live test (two servers on one DB), refresh preview screenshots.
+### Session 3 checkpoint · 19 December 2026
+
+Wave 3 merged and verified on real databases:
+- Reviews (migration 0006): the booking player can rate an accepted session once, from the end of its hour through day 30. Aggregates are updated in the same statement. Cards show the average, detail lists the latest ten. Not reviewable once the coach has closed their account.
+- Account export and deletion (migration 0007, `export`, `delete_account`): deletion re-checks the password, then the SECURITY DEFINER `close_market_account` function revokes sessions, removes the listing, cancels pending and future accepted requests, releases holds, moves shared history to a fresh "Deleted account" row, replaces sent messages with "[Message removed]", keeps a closing player's ratings without the comment, drops a closing coach's reviews with the listing and holds the tag for 90 days. Export includes reviews written.
+- tests/market-ui-safety.mjs (drafts, report/resolve, block/unblock, signup 429) and tests/account-delete.mjs (`scripts/check-market.ps1 -Test account-delete`).
+- `*.sql text eol=lf` in .gitattributes. Windows checkouts had CRLF migrations, which changes SQLx checksums versus a Linux build.
+- scripts/db-roles.sql now grants what reports, blocks, reviews and account closure need. Without that, those features fail as aegis_app.
+
+Verified: fmt, clippy, 60 Rust and 57 JS tests, check-market, market-ui, market-ui-safety, account-delete, live-multi, purge.
+- `scripts/drill-roles.ps1` (new) passed: throwaway cluster on 55490, db-roles bootstrap, server refuses an unmigrated schema, migrate as aegis_owner, grants pass, 11 privilege-boundary checks, market and account-delete flows as aegis_app with CLI as aegis_operator, backup-db.ps1, restore-db.ps1 (repeat name refused), identical counts, exclusion constraint present. Runs under Windows PowerShell 5.1.
+- `check-market.ps1 -Test live-multi` passed: two instances, one DB, shared AEGIS_TICKET_SECRET, cross-instance tickets and LISTEN/NOTIFY fan-out both ways. **Known gap:** a used ticket can be replayed on the other instance within its 30 s (single-use set is per process). Low impact (sockets only receive refresh pings, messages still need the session). Fix if needed with a small used-nonce table.
+- Load test, release build, idle, ~1,500 coaches, concurrency 10, zero errors: first page 508 req/s p95 28 ms, filtered 748/23 ms, paging 822/18 ms, me 2,140/7 ms, mixed 1,260/12 ms. All directory plans are index scans, 1-5 ms execution.
+
+Testing notes: `pg_ctl start` from a piped shell keeps the pipe open (the shell waits forever) and dies with 0xC0000142 when that console is killed. Start the dev cluster detached (`Start-Process pg_ctl ... -WindowStyle Hidden`) and redirect test output to files.
+
+Retention, merged and verified:
+- `aegis purge [--dry-run]` (src/retention.rs, migration 0008) enforces the LAUNCH.md retention table in batches of at most 1,000 rows with SKIP LOCKED. Open reports keep their request and chat. Reviews keep only the request row. Migration 0008 stamps rejection and resolution times, ties reviews to the coach account (a purged rejected reapplication keeps ratings, a trigger restores aggregates) and adds purge indexes.
+- Runs as a new cron-only role `aegis_retention`. The worker first gave these rights to `aegis_operator`. The drill caught staff gaining DELETE on chat, accounts and reports, so they moved to the new role.
+- tests/purge.mjs (`check-market.ps1 -Test purge`) and the drill (now 18 boundary checks, three flows) pass. Dry-run counts equal real counts, and a second run is empty.
+
+Next: refresh preview screenshots, then owner decisions: marketplace home layout (previews/Aegis-home.html), account recovery, durable mobile sign-in, moderation tooling beyond the CLI, checkout.
 
 ### Verified checkpoint (previous session)
 

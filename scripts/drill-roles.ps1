@@ -59,7 +59,7 @@ try {
     Run-Psql drill_admin $db @('-q', '-f', "$root\scripts\db-roles.sql")
     Remove-Item Env:AEGIS_APP_PASSWORD
     # Release, CLI and backup logins as LAUNCH.md describes. aegis_app logs in itself.
-    Run-Psql drill_admin $db @('-q', '-c', "CREATE ROLE drill_release LOGIN PASSWORD '$pw' IN ROLE aegis_owner; CREATE ROLE drill_cli LOGIN PASSWORD '$pw' IN ROLE aegis_operator; CREATE ROLE drill_app LOGIN PASSWORD '$pw' IN ROLE aegis_app; GRANT CONNECT ON DATABASE $db TO drill_release, drill_cli, drill_app;")
+    Run-Psql drill_admin $db @('-q', '-c', "CREATE ROLE drill_release LOGIN PASSWORD '$pw' IN ROLE aegis_owner; CREATE ROLE drill_cli LOGIN PASSWORD '$pw' IN ROLE aegis_operator; CREATE ROLE drill_app LOGIN PASSWORD '$pw' IN ROLE aegis_app; CREATE ROLE drill_purge LOGIN PASSWORD '$pw' IN ROLE aegis_retention; GRANT CONNECT ON DATABASE $db TO drill_release, drill_cli, drill_app, drill_purge;")
 
     Step 'server refuses an unmigrated schema'
     $ErrorActionPreference = 'Continue'
@@ -73,7 +73,7 @@ try {
 
     Step 'grants-only pass'
     Run-Psql drill_admin $db @('-q', '-v', 'grants_only=on', '-f', "$root\scripts\db-roles.sql")
-    Run-Psql drill_admin $db @('-q', '-c', 'SET ROLE aegis_owner; GRANT SELECT (version, success, checksum) ON public._sqlx_migrations TO aegis_app, aegis_operator;')
+    Run-Psql drill_admin $db @('-q', '-c', 'SET ROLE aegis_owner; GRANT SELECT (version, success, checksum) ON public._sqlx_migrations TO aegis_app, aegis_operator, aegis_retention;')
 
     Step 'privilege boundaries'
     Expect-Denied drill_app 'CREATE TABLE x (i int)'
@@ -87,10 +87,18 @@ try {
     Expect-Denied drill_cli 'CREATE TABLE x (i int)'
     Expect-Denied drill_cli 'DELETE FROM session_messages'
     Expect-Denied drill_cli "SELECT close_market_account('x', '\x00', 'x')"
+    Expect-Denied drill_cli 'DELETE FROM account_users'
+    Expect-Denied drill_cli 'DELETE FROM reports'
+    Expect-Denied drill_purge "UPDATE account_users SET verified = true"
+    Expect-Denied drill_purge "UPDATE coach_profiles SET status = 'approved'"
+    Expect-Denied drill_purge "INSERT INTO session_messages (room, sender, body, sent_at) VALUES ('x', 'x', 'x', 0)"
+    Expect-Denied drill_purge "SELECT body FROM session_messages"
+    Expect-Denied drill_purge "SELECT evidence FROM coach_profiles"
 
     Step 'marketplace flow as aegis_app, CLI as aegis_operator'
     $env:AEGIS_TEST_SQL_USER = 'drill_admin'
-    foreach ($t in 'market', 'account-delete') {
+    $env:AEGIS_TEST_PURGE_URL = Url 'drill_purge' 'aegis_retention'
+    foreach ($t in 'market', 'account-delete', 'purge') {
         $server = Start-Server
         $env:DATABASE_URL = Url 'drill_cli' 'aegis_operator'
         Push-Location $root

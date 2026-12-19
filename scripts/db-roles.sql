@@ -47,24 +47,27 @@ BEGIN;
   GRANT SELECT, UPDATE (status) ON reports TO aegis_operator;
   GRANT INSERT (account_id, verified) ON verification_log TO aegis_operator;
 
-  -- Daily purge uses aegis_operator to keep owner/DDL access out of cron.
-  -- FOR UPDATE needs UPDATE on at least one column per locked table.
-  GRANT DELETE ON account_users, coach_profiles, reports TO aegis_operator;
+  -- Daily purge runs as aegis_retention, a cron-only role. Staff logins keep
+  -- aegis_operator, which cannot delete chat, accounts or reports.
+  -- FOR UPDATE needs UPDATE on one column per locked table: use inert columns.
+  GRANT SELECT (id, username, username_key), UPDATE (created_at), DELETE ON account_users TO aegis_retention;
+  GRANT SELECT (account_id, status, updated), UPDATE (updated), DELETE ON coach_profiles TO aegis_retention;
+  GRANT SELECT, UPDATE (resolved_at), DELETE ON reports TO aegis_retention;
   GRANT SELECT (token_hash, account_id, expires_at), UPDATE (expires_at), DELETE
-    ON account_sessions TO aegis_operator;
+    ON account_sessions TO aegis_retention;
   GRANT SELECT (username_key, updated_at, locked_until), UPDATE (updated_at), DELETE
-    ON account_login_failures TO aegis_operator;
+    ON account_login_failures TO aegis_retention;
   GRANT SELECT (name_hash, release_at), UPDATE (release_at), DELETE
-    ON deleted_usernames TO aegis_operator;
+    ON deleted_usernames TO aegis_retention;
   GRANT SELECT (id, slot, coach_id, player_id), UPDATE (created), DELETE
-    ON coach_requests TO aegis_operator;
-  GRANT SELECT (request_id, account_id), UPDATE (slot), DELETE ON reserved_slots TO aegis_operator;
-  GRANT SELECT (seq, room, sender), UPDATE (sent_at), DELETE ON session_messages TO aegis_operator;
-  GRANT SELECT (request_id, player, coach) ON reviews TO aegis_operator;
-  GRANT SELECT (blocker, blocked) ON blocks TO aegis_operator;
-  GRANT SELECT, UPDATE (changed_at), DELETE ON verification_log TO aegis_operator;
-  GRANT SELECT (actor, day, account_id), UPDATE (day), DELETE ON ai_usage TO aegis_operator;
-  GRANT SELECT (id, updated_at), UPDATE (updated_at), DELETE ON player_devices TO aegis_operator;
+    ON coach_requests TO aegis_retention;
+  GRANT SELECT (request_id, account_id), UPDATE (slot), DELETE ON reserved_slots TO aegis_retention;
+  GRANT SELECT (seq, room, sender), UPDATE (sent_at), DELETE ON session_messages TO aegis_retention;
+  GRANT SELECT (request_id, player, coach) ON reviews TO aegis_retention;
+  GRANT SELECT (blocker, blocked) ON blocks TO aegis_retention;
+  GRANT SELECT, UPDATE (changed_at), DELETE ON verification_log TO aegis_retention;
+  GRANT SELECT (actor, day, account_id), UPDATE (day), DELETE ON ai_usage TO aegis_retention;
+  GRANT SELECT (id, updated_at), UPDATE (updated_at), DELETE ON player_devices TO aegis_retention;
 \else
   -- Supply app_password privately as a psql variable or via the bootstrap environment.
   \if :{?app_password}
@@ -74,6 +77,7 @@ BEGIN;
   SET LOCAL password_encryption = 'scram-sha-256';
   CREATE ROLE aegis_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
   CREATE ROLE aegis_operator NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+  CREATE ROLE aegis_retention NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
   CREATE ROLE aegis_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT
     NOREPLICATION NOBYPASSRLS PASSWORD :'app_password';
   \unset app_password
@@ -83,8 +87,8 @@ BEGIN;
   REVOKE ALL ON DATABASE :"DBNAME" FROM PUBLIC;
   REVOKE ALL ON SCHEMA public FROM PUBLIC;
   ALTER SCHEMA public OWNER TO aegis_owner;
-  GRANT CONNECT ON DATABASE :"DBNAME" TO aegis_owner, aegis_operator, aegis_app;
-  GRANT USAGE ON SCHEMA public TO aegis_operator, aegis_app;
+  GRANT CONNECT ON DATABASE :"DBNAME" TO aegis_owner, aegis_operator, aegis_retention, aegis_app;
+  GRANT USAGE ON SCHEMA public TO aegis_operator, aegis_retention, aegis_app;
   ALTER DATABASE :"DBNAME" SET search_path = public;
 \endif
 COMMIT;
