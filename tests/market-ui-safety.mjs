@@ -1,0 +1,207 @@
+// Same AEGIS_UI_* settings as market-ui.mjs. Use a disposable DB and a fresh
+// server process with the default five registrations per IP and no other signups.
+import assert from 'node:assert/strict';
+import {execSync} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {mkdirSync} from 'node:fs';
+import {join} from 'node:path';
+import {chromium,request} from 'playwright';
+
+const base=process.env.AEGIS_UI_BASE??'http://127.0.0.1:4198';
+const adminCmd=process.env.AEGIS_UI_ADMIN;
+assert.ok(adminCmd,'AEGIS_UI_ADMIN must run aegis.exe against the disposable database');
+const shots=process.env.AEGIS_UI_SHOTS;
+if (shots) mkdirSync(shots,{recursive:true});
+const snap=async(p,name)=>{ if (shots) await p.screenshot({path:join(shots,`safety-${name}.png`),fullPage:true}); };
+const run=randomUUID().slice(0,6);
+const coach='Nova'+run, player='Sky'+run, game='Practice '+run;
+const headed=process.env.AEGIS_UI_HEADED==='1';
+const browser=await chromium.launch({channel:process.env.AEGIS_UI_CHANNEL||undefined,headless:!headed,slowMo:headed?120:0});
+const errors=[];
+const button=(root,name)=>root.getByRole('button',{name,exact:true});
+
+async function api(client,action,params={},expected=200) {
+  const res=await client.post(base+'/api/market',{data:{action,...params}});
+  assert.equal(res.status(),expected,action==='register'?'register '+params.username+' on a fresh server':action);
+  if (expected===429) assert.match(res.headers()['retry-after'],/^[1-9]\d*$/);
+  return res.json();
+}
+
+function admin(command) {
+  // The operator wrapper takes one quoted command, including any argument.
+  let output;
+  try { output=execSync(`${adminCmd} "${command}"`,{stdio:'pipe',encoding:'utf8'}); }
+  catch { throw new Error('Operator command failed: '+command); }
+  return JSON.parse(output.trim());
+}
+
+async function profile(goal,handle) {
+  const ctx=await browser.newContext({viewport:{width:393,height:820},timezoneId:'UTC'});
+  const p=await ctx.newPage();
+  p.setDefaultTimeout(8000);
+  p.on('pageerror',e=>errors.push(handle+' '+e.message));
+  p.on('dialog',d=>{errors.push('dialog: '+d.message());d.dismiss();});
+  await p.goto(base);
+  for (const value of [goal,'focused','evening']) { await p.click(`input[value=${value}]`); await p.click('#submit'); }
+  await p.fill('#handle',handle);
+  await p.click('#submit');
+  await p.locator('nav [data-view=coaches]').waitFor();
+  await api(p.request,'register',{username:handle,password:randomUUID()});
+  await p.click('nav [data-view=coaches]');
+  await p.getByText('@'+handle,{exact:true}).waitFor();
+  return p;
+}
+
+async function registrationLimit() {
+  // The two profiles used attempts 1 and 2. Keep their session cookies intact.
+  const client=await request.newContext();
+  try {
+    for (let i=3;i<=6;i++) {
+      const body=await api(client,'register',{username:'Limit'+run+i,password:randomUUID()},i===6?429:200);
+      if (i===6) assert.equal(body.error,'Too many requests. Please try again later.');
+    }
+  } finally { await client.dispose(); }
+}
+
+async function application(c,slot) {
+  const open=()=>button(c.locator('.dir-top'),'Become a coach').click();
+  const key='aegis.coach.'+coach.toLowerCase();
+  const fields={game,language:'English',specialty:'Aim practice',evidence:'Regional finals replay',solo:'400'};
+  await open();
+  for (const [name,value] of Object.entries(fields)) await c.fill('#coach-'+name,value);
+  // A previous edit can already have triggered the debounced save in headed mode.
+  await c.waitForFunction(key=>JSON.parse(localStorage.getItem(key))?.solo==='400',key);
+  await c.reload();
+  await c.click('nav [data-view=coaches]');
+  await open();
+  await c.getByText('Draft restored from this device.').waitFor();
+  for (const [name,value] of Object.entries(fields)) assert.equal(await c.inputValue('#coach-'+name),value,name);
+  await snap(c,'draft-restored');
+  await c.fill('#coach-bio','Replay reviews for new players.');
+  await c.fill('#coach-achievement','Regional finalist');
+  await c.fill('#coach-team','0');
+  const time=s=>new Date(s*1000).toISOString().slice(0,16);
+  await c.fill('#coach-slot-0',time(slot));
+  await c.click('#coach-add-slot');
+  await c.fill('#coach-slot-1',time(slot+7200));
+  await button(c,'Review application').click();
+  await button(c,'Send for review').click();
+  await c.getByRole('heading',{name:'Sent for review'}).waitFor();
+  assert.equal(await c.evaluate(key=>localStorage.getItem(key),key),null,'submitted draft must be removed');
+  assert.equal(admin('approve '+coach).status,'approved');
+}
+
+async function directory(p) {
+  await button(p.locator('.market-bar'),'Coaches').click();
+  await p.locator('input[list=dir-game]').fill(game);
+  await button(p,'Apply filters').click();
+}
+
+async function book(p,slot) {
+  await directory(p);
+  const card=p.locator('.dir-card').filter({hasText:coach});
+  const coachId=await card.getAttribute('data-coach');
+  await card.click();
+  await p.locator(`input[name=dir-slot][value="${slot}"]`).check();
+  await button(p,'Send request').click();
+  await p.getByRole('heading',{name:'Request sent'}).waitFor();
+  return coachId;
+}
+
+async function openChat(p) {
+  await button(p,'My sessions').click();
+  await button(p,'Open session chat').click();
+  await p.getByRole('log').getByText('No messages yet. Say hello and plan your session.').waitFor();
+}
+
+async function report(p,id) {
+  const menu=p.locator('.session-chat .safety');
+  const note='Repeated insults during practice '+run;
+  await menu.locator('summary').click();
+  for (const result of ['Report sent for review.','You already have an open report for this.']) {
+    await menu.getByRole('combobox').selectOption('harassment');
+    await menu.getByLabel(/^Note/).fill(note);
+    await button(menu,'Review report').click();
+    assert.equal(await menu.locator('#safety-question').textContent(),`Report ${coach} for Harassment?\n${note}`);
+    await button(menu,'Send report').click();
+    await menu.getByText(result,{exact:true}).waitFor();
+  }
+  await snap(p,'duplicate-report');
+  const rows=admin('reports').filter(r=>r.request_id===id);
+  assert.equal(rows.length,1,'one open report for this session');
+  const row=rows[0];
+  assert.equal(row.reporterName,player);
+  assert.equal(row.targetName,coach);
+  assert.equal(row.reason,'harassment');
+  assert.equal(row.note,note);
+  assert.equal(row.status,'open');
+  assert.ok(Number.isSafeInteger(row.id)&&row.id>0);
+  assert.deepEqual(admin('resolve '+row.id),{id:row.id,status:'resolved'});
+  assert.ok(!admin('reports').some(r=>r.id===row.id),'resolved report still open');
+}
+
+async function block(p,c,id,coachId,slot) {
+  const menu=p.locator('.session-chat .safety');
+  await button(menu,'Block '+coach).click();
+  await button(menu,'Block').click();
+  await menu.getByText(coach+' blocked.',{exact:true}).waitFor();
+  const input=p.locator('#session-chat-input');
+  assert.ok(await input.isDisabled());
+  assert.ok(await input.isHidden());
+  await c.fill('#session-chat-input','This should not arrive');
+  await button(c,'Send').click();
+  const alert=c.locator('.session-chat').getByRole('alert');
+  await alert.waitFor();
+  assert.equal(await alert.textContent(),"Messaging isn't available for this session.");
+  await snap(c,'message-denied');
+  await api(p.request,'post',{id,text:'Also denied'},403);
+  assert.deepEqual((await api(p.request,'messages',{id})).messages,[]);
+
+  // The second time is still free. A stale listing must not allow a new request.
+  await directory(p);
+  await p.getByText('No coaches match these filters.').waitFor();
+  assert.equal(await p.locator('.dir-card').count(),0);
+  const denied=await api(p.request,'request',{coachId,kind:'solo',slot},409);
+  assert.equal(denied.error,"This session isn't available.");
+  assert.equal((await api(c.request,'mine')).requests.length,1);
+  await snap(p,'hidden-coach');
+
+  await openChat(p);
+  await menu.locator('summary').click();
+  await button(menu,'Unblock '+coach).click();
+  await button(menu,'Unblock').click();
+  await menu.getByText(coach+' unblocked.',{exact:true}).waitFor();
+  await input.fill('Ready to practice');
+  await button(p,'Send').click();
+  await c.getByRole('log').getByText('Ready to practice',{exact:true}).waitFor();
+  await c.fill('#session-chat-input','Bring a replay');
+  await button(c,'Send').click();
+  await p.getByRole('log').getByText('Bring a replay',{exact:true}).waitFor();
+  await snap(p,'chat-restored');
+  assert.equal(await book(p,slot),coachId);
+  const {requests}=await api(c.request,'mine');
+  assert.ok(requests.some(r=>r.incoming&&r.player===player&&r.slot===slot&&r.status==='pending'));
+}
+
+try {
+  const c=await profile('teach',coach);
+  const p=await profile('coach',player);
+  await registrationLimit();
+  const slot=Math.ceil(Date.now()/3600000)*3600+86400;
+  await application(c,slot);
+  const coachId=await book(p,slot);
+  await button(c,'Requests').click();
+  await c.getByRole('button',{name:'Accept Solo session for '+player}).click();
+  await c.locator('.request .accepted').waitFor();
+  await button(c,'Open session chat').click();
+  await openChat(p);
+  const {requests}=await api(p.request,'mine');
+  const accepted=requests.find(r=>r.status==='accepted'&&r.coach===coach&&r.slot===slot);
+  assert.ok(accepted);
+  await report(p,accepted.id);
+  await block(p,c,accepted.id,coachId,slot+7200);
+  assert.deepEqual(errors,[]);
+  console.log('Safety UI passed: registration limit, draft restore and removal, report, duplicate, resolution, block and unblock for chat, directory and requests.');
+} finally {
+  await browser.close();
+}
