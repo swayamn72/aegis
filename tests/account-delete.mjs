@@ -12,8 +12,9 @@ const admin=(...args)=>{
   return start<0?out:JSON.parse(out.slice(start));
 };
 // PGPASSWORD comes from the wrapper. Keep the credential out of argv.
+// With least-privilege roles DATABASE_URL is the operator; AEGIS_TEST_SQL_USER can edit rows.
 const psql=sql=>execFileSync(process.env.ProgramFiles+'\\PostgreSQL\\18\\bin\\psql.exe',
-  ['-h',url.hostname,'-p',url.port,'-U',decodeURIComponent(url.username),'-d',url.pathname.slice(1),
+  ['-h',url.hostname,'-p',url.port,'-U',process.env.AEGIS_TEST_SQL_USER||decodeURIComponent(url.username),'-d',url.pathname.slice(1),
    '-v','ON_ERROR_STOP=1','-tAc',sql],{stdio:'pipe',encoding:'utf8'}).trim();
 
 function client() {
@@ -42,7 +43,7 @@ const [future,later]=[hour+86400,hour+90000];
 assert.equal((await coach.api('apply',{game:'Practice',language:'English',specialty:'Aim',bio:'Drills',
   achievement:'Club finalist',evidence:'Private proof',solo:500,team:0,slots:[future,later]})).status,200);
 admin('approve',coach.name);
-const coachId=(await player.api('browse')).body.coaches[0].id;
+const coachId=(await player.api('browse')).body.coaches.find(c=>c.tag===coach.name).id;
 
 // One future session, and one moved into the past so it can be reviewed.
 const ids=[];
@@ -91,12 +92,12 @@ assert.equal(chat.status,200,JSON.stringify(chat.body));
 const texts=chat.body.messages.map(m=>m.text).sort();
 assert.deepEqual(texts,['[Message removed]','coach reply']);
 assert.equal((await coach.api('post',{id:open,text:'still there?'})).status,403);
-const listing=(await client()('browse')).body.coaches[0];
+const listing=(await client()('browse')).body.coaches.find(c=>c.id===coachId);
 assert.ok(listing.slots.includes(future),'cancelled slot not released');
 assert.equal(listing.rating,'4.0');
 const detail=(await client()('detail',{coachId})).body;
 assert.deepEqual(detail.reviews,[{tag:'Deleted account',rating:4,text:''}]);
-const reports=admin('reports');
+const reports=admin('reports').filter(r=>r.request_id===open);
 assert.equal(reports.length,1);
 assert.equal(reports[0].note,null);
 assert.equal(reports[0].reporterName,'Deleted account');
@@ -105,9 +106,9 @@ assert.equal(psql(`SELECT count(*) FROM account_sessions s JOIN account_users u 
 
 // A coach with reviews can close too. The listing and its reviews go.
 assert.equal((await coach.api('delete_account',{password:coach.password})).status,200);
-assert.equal((await client()('browse')).body.coaches.length,0);
-assert.equal(psql('SELECT count(*) FROM reviews'),'0');
-assert.equal(psql('SELECT count(*) FROM coach_profiles'),'0');
-assert.equal(psql('SELECT count(*) FROM deleted_usernames'),'2');
-assert.equal(psql(`SELECT count(*) FROM account_users WHERE username<>'Deleted account'`),'0');
+assert.ok(!(await client()('browse')).body.coaches.some(c=>c.id===coachId));
+assert.equal(psql(`SELECT count(*) FROM reviews WHERE request_id='${past}'`),'0');
+assert.equal(psql(`SELECT count(*) FROM coach_profiles WHERE account_id='${coachId}'`),'0');
+assert.equal(psql(`SELECT count(*) FROM account_users WHERE username_key IN ('delcoach','delplayer')`),'0');
+assert.equal(psql(`SELECT count(*) FROM coach_requests r JOIN account_users c ON c.id=r.coach_id JOIN account_users p ON p.id=r.player_id WHERE r.id IN ('${open}','${past}') AND c.username='Deleted account' AND p.username='Deleted account' AND c.id<>p.id`),'2');
 console.log('Passed export isolation, password check, cancellation, slot release, anonymised chat, reviews and reports, tag hold, coach closure.');

@@ -13,6 +13,9 @@ if (Get-NetTCPConnection -LocalPort 4198 -State Listen -ErrorAction SilentlyCont
 if ($LASTEXITCODE -ne 0) {throw 'Could not create the isolated test database.'}
 $env:DATABASE_URL = $env:DATABASE_URL.Replace('/postgres?',('/' + $dbName + '?'))
 $server = $null
+$second = $null
+# live-multi runs a second instance on 4196 with the same ticket secret.
+if ($Test -eq 'live-multi') { $env:AEGIS_TICKET_SECRET = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N') }
 try {
     $server=Start-Process -FilePath $binPath -WorkingDirectory (Split-Path -Parent $PSScriptRoot) -WindowStyle Hidden -PassThru
     for ($i=0; $i -lt 50; $i++) {
@@ -22,13 +25,24 @@ try {
             break
         } catch { Start-Sleep -Milliseconds 200 }
     }
+    if ($Test -eq 'live-multi') {
+        $env:AEGIS_PORT = '4196'
+        $second=Start-Process -FilePath $binPath -WorkingDirectory (Split-Path -Parent $PSScriptRoot) -WindowStyle Hidden -PassThru
+        for ($i=0; $i -lt 50; $i++) {
+            if ($second.HasExited) {throw 'Second test server failed to start.'}
+            try { Invoke-RestMethod 'http://127.0.0.1:4196/api/market' -Method POST -ContentType 'application/json' -Body '{"action":"browse"}' | Out-Null; break } catch { Start-Sleep -Milliseconds 200 }
+        }
+    }
     node "$PSScriptRoot\..\tests\$Test.mjs"
     if ($LASTEXITCODE -ne 0) {throw 'Marketplace check failed.'}
 } finally {
-    if ($server -and !$server.HasExited -and $server.Path -eq $binPath) {
-        Stop-Process -InputObject $server
-        $server.WaitForExit()
+    foreach ($p in @($server, $second)) {
+        if ($p -and !$p.HasExited -and $p.Path -eq $binPath) {
+            Stop-Process -InputObject $p
+            $p.WaitForExit()
+        }
     }
+    Remove-Item Env:AEGIS_TICKET_SECRET -ErrorAction SilentlyContinue
     if ($dbName -match '^aegis_check_[a-f0-9]{32}$') {
         & "$pgBin\dropdb.exe" -h 127.0.0.1 -p 55483 -U aegis_dev $dbName
     }

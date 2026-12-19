@@ -1,0 +1,137 @@
+# Disposable cluster drill: db-roles.sql, migrate as owner, app/operator least privilege,
+# real flows as those roles, backup, restore, compare. Run after cargo build (debug) with
+# PostgreSQL 18 client and server tools installed. Uses its own temporary cluster on
+# 127.0.0.1:55490 with random passwords that are never printed, then deletes it.
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$bin = Join-Path $env:ProgramFiles 'PostgreSQL\18\bin'
+$env:PATH = "$bin;$env:PATH"
+$work = Join-Path ([IO.Path]::GetTempPath()) ('aegis-drill-' + [guid]::NewGuid().ToString('N'))
+$port = '55490'
+$exe = "$root\target\debug\aegis.exe"
+if (Test-Path $work) { throw 'Old drill directory exists.' }
+New-Item -ItemType Directory $work | Out-Null
+$pw = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+$db = 'aegis_check_' + [guid]::NewGuid().ToString('N')
+$server = $null
+function Step($name) { Write-Output "== $name" }
+function Run-Psql([string]$user, [string]$database, [string[]]$extra) {
+    & psql -X -h 127.0.0.1 -p $port -U $user -d $database -v ON_ERROR_STOP=1 @extra
+    if ($LASTEXITCODE -ne 0) { throw "psql failed as $user" }
+}
+function Url($user, $role) {
+    $u = "postgres://${user}:$pw@127.0.0.1:$port/$db" + '?sslmode=disable'
+    if ($role) { $u += "&options=-crole%3D$role" }
+    $u
+}
+function Expect-Denied($user, $sql) {
+    $ErrorActionPreference = 'Continue'
+    & psql -X -h 127.0.0.1 -p $port -U $user -d $db -v ON_ERROR_STOP=1 -tAc $sql *> $null
+    if ($LASTEXITCODE -eq 0) { throw "$user was allowed: $sql" }
+    Write-Output "denied as expected: $user $sql"
+}
+function Start-Server {
+    $env:DATABASE_URL = Url 'drill_app' ''
+    $env:AEGIS_AUTO_MIGRATE = '0'; $env:AEGIS_PORT = '4198'; $env:AEGIS_LOCAL_HTTP = '1'
+    $p = Start-Process -FilePath $exe -WorkingDirectory $root -WindowStyle Hidden -PassThru
+    for ($i = 0; $i -lt 50; $i++) {
+        if ($p.HasExited) { throw 'Server exited (schema check or grants?).' }
+        try { Invoke-RestMethod 'http://127.0.0.1:4198/api/market' -Method POST -ContentType 'application/json' -Body '{"action":"browse"}' | Out-Null; return $p } catch { Start-Sleep -Milliseconds 200 }
+    }
+    throw 'Server did not answer.'
+}
+function Stop-Server($p) { if ($p -and !$p.HasExited) { Stop-Process -InputObject $p; $p.WaitForExit() } }
+try {
+    Step 'init cluster'
+    $pwfile = Join-Path $work 'pw.tmp'
+    Set-Content -LiteralPath $pwfile -Value $pw -Encoding ASCII -NoNewline
+    & initdb -D "$work\data" -U drill_admin -A scram-sha-256 --encoding=UTF8 --locale=C "--pwfile=$pwfile" *> "$work\initdb.log"
+    Remove-Item -LiteralPath $pwfile
+    if ($LASTEXITCODE -ne 0) { throw 'initdb failed' }
+    Start-Process -FilePath "$bin\pg_ctl.exe" -ArgumentList @('-D', "`"$work\data`"", '-l', "`"$work\pg.log`"", '-o', "`"-p $port -h 127.0.0.1`"", 'start') -WindowStyle Hidden | Out-Null
+    for ($i = 0; $i -lt 50; $i++) { & pg_isready -h 127.0.0.1 -p $port *> $null; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep -Milliseconds 300 }
+    $env:PGPASSWORD = $pw
+    & createdb -h 127.0.0.1 -p $port -U drill_admin $db
+    if ($LASTEXITCODE -ne 0) { throw 'createdb failed' }
+
+    Step 'db-roles bootstrap pass'
+    $env:AEGIS_APP_PASSWORD = $pw
+    Run-Psql drill_admin $db @('-q', '-f', "$root\scripts\db-roles.sql")
+    Remove-Item Env:AEGIS_APP_PASSWORD
+    # Release, CLI and backup logins as LAUNCH.md describes. aegis_app logs in itself.
+    Run-Psql drill_admin $db @('-q', '-c', "CREATE ROLE drill_release LOGIN PASSWORD '$pw' IN ROLE aegis_owner; CREATE ROLE drill_cli LOGIN PASSWORD '$pw' IN ROLE aegis_operator; CREATE ROLE drill_app LOGIN PASSWORD '$pw' IN ROLE aegis_app; GRANT CONNECT ON DATABASE $db TO drill_release, drill_cli, drill_app;")
+
+    Step 'server refuses an unmigrated schema'
+    $ErrorActionPreference = 'Continue'
+    try { $s = Start-Server; Stop-Server $s; throw 'Server started without migrations.' } catch { if ($_.Exception.Message -eq 'Server started without migrations.') { throw }; Write-Output "refused as expected: $($_.Exception.Message)" }
+    $ErrorActionPreference = 'Stop'
+
+    Step 'migrate as aegis_owner'
+    $env:DATABASE_URL = Url 'drill_release' 'aegis_owner'
+    & $exe migrate
+    if ($LASTEXITCODE -ne 0) { throw 'migrate failed' }
+
+    Step 'grants-only pass'
+    Run-Psql drill_admin $db @('-q', '-v', 'grants_only=on', '-f', "$root\scripts\db-roles.sql")
+    Run-Psql drill_admin $db @('-q', '-c', 'SET ROLE aegis_owner; GRANT SELECT (version, success, checksum) ON public._sqlx_migrations TO aegis_app, aegis_operator;')
+
+    Step 'privilege boundaries'
+    Expect-Denied drill_app 'CREATE TABLE x (i int)'
+    Expect-Denied drill_app 'CREATE TEMP TABLE x (i int)'
+    Expect-Denied drill_app 'SET ROLE aegis_owner'
+    Expect-Denied drill_app "UPDATE account_users SET verified = true"
+    Expect-Denied drill_app "INSERT INTO verification_log (account_id, verified) VALUES ('x', true)"
+    Expect-Denied drill_app 'DELETE FROM _sqlx_migrations'
+    Expect-Denied drill_app "UPDATE reports SET status = 'resolved'"
+    Expect-Denied drill_app 'DELETE FROM account_users'
+    Expect-Denied drill_cli 'CREATE TABLE x (i int)'
+    Expect-Denied drill_cli 'DELETE FROM session_messages'
+    Expect-Denied drill_cli "SELECT close_market_account('x', '\x00', 'x')"
+
+    Step 'marketplace flow as aegis_app, CLI as aegis_operator'
+    $env:AEGIS_TEST_SQL_USER = 'drill_admin'
+    foreach ($t in 'market', 'account-delete') {
+        $server = Start-Server
+        $env:DATABASE_URL = Url 'drill_cli' 'aegis_operator'
+        Push-Location $root
+        node "tests\$t.mjs"
+        $code = $LASTEXITCODE
+        Pop-Location
+        Stop-Server $server; $server = $null
+        if ($code -ne 0) { throw "$t failed under least-privilege roles" }
+    }
+
+    Step 'backup'
+    New-Item -ItemType Directory "$work\backups" | Out-Null
+    $env:PGHOST = '127.0.0.1'; $env:PGPORT = $port; $env:PGUSER = 'drill_admin'; $env:PGDATABASE = $db
+    $archive = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\scripts\backup-db.ps1" -Directory "$work\backups" -Keep 7
+    if ($LASTEXITCODE -ne 0) { throw 'backup failed' }
+    Write-Output "archive: $(Split-Path -Leaf $archive)"
+
+    Step 'restore into a new database'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\scripts\restore-db.ps1" -Archive $archive -NewDatabase aegis_drill_01
+    if ($LASTEXITCODE -ne 0) { throw 'restore failed' }
+    $ErrorActionPreference = 'Continue'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\scripts\restore-db.ps1" -Archive $archive -NewDatabase aegis_drill_01 *> $null
+    $ErrorActionPreference = 'Stop'
+    if ($LASTEXITCODE -eq 0) { throw 'restore reused an existing database name' }
+    Write-Output 'repeat restore name refused as expected'
+
+    Step 'compare source and restore'
+    $q = "SELECT string_agg(t || '=' || n, ' ' ORDER BY t) FROM (SELECT 'users' t, count(*) n FROM account_users UNION ALL SELECT 'requests', count(*) FROM coach_requests UNION ALL SELECT 'messages', count(*) FROM session_messages UNION ALL SELECT 'reports', count(*) FROM reports UNION ALL SELECT 'held_names', count(*) FROM deleted_usernames UNION ALL SELECT 'migrations', count(*) FROM _sqlx_migrations WHERE success UNION ALL SELECT 'functions', count(*) FROM pg_proc WHERE proname = 'close_market_account') c"
+    $a = & psql -X -h 127.0.0.1 -p $port -U drill_admin -d $db -tAc $q
+    $b = & psql -X -h 127.0.0.1 -p $port -U drill_admin -d aegis_drill_01 -tAc $q
+    Write-Output "source:   $a"; Write-Output "restored: $b"
+    if ($a -ne $b) { throw 'Restored counts differ.' }
+    $excl = & psql -X -h 127.0.0.1 -p $port -U drill_admin -d aegis_drill_01 -tAc "SELECT count(*) FROM pg_constraint WHERE contype = 'x'"
+    Write-Output "exclusion constraints in restore: $excl"
+    if ([int]$excl -lt 1) { throw 'Booking exclusion constraint missing after restore.' }
+    Write-Output 'DRILL PASSED'
+} finally {
+    Stop-Server $server
+    if (Test-Path "$work\data\PG_VERSION") { & pg_ctl -D "$work\data" -m fast -w stop *> $null }
+    Remove-Item Env:PGPASSWORD, Env:DATABASE_URL, Env:AEGIS_APP_PASSWORD -ErrorAction SilentlyContinue
+    Start-Sleep 1
+    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path $work) { Write-Output 'WARNING: drill directory not removed' } else { Write-Output 'drill cluster removed' }
+}
