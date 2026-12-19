@@ -1,4 +1,6 @@
 # Run after cargo build. Creates a disposable DB in Aegis's isolated local cluster only.
+# -Test picks tests/<name>.mjs. Each run gets a fresh database and server.
+param([ValidatePattern('^[a-z-]+$')][string]$Test = 'market')
 $ErrorActionPreference = "Stop"
 . "$PSScriptRoot\local-postgres.ps1"
 $dbName = 'aegis_check_' + [guid]::NewGuid().ToString('N')
@@ -20,7 +22,7 @@ try {
             break
         } catch { Start-Sleep -Milliseconds 200 }
     }
-    node "$PSScriptRoot\..\tests\market.mjs"
+    node "$PSScriptRoot\..\tests\$Test.mjs"
     if ($LASTEXITCODE -ne 0) {throw 'Marketplace check failed.'}
 } finally {
     if ($server -and !$server.HasExited -and $server.Path -eq $binPath) {

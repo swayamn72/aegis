@@ -18,6 +18,11 @@ const COOLDOWN_SECS: i64 = 15 * 60;
 
 const FAILED: (u16, &str) = (500, "Something went wrong. Please try again.");
 const WRONG_LOGIN: (u16, &str) = (401, "Wrong username or password.");
+const SIGN_IN: (u16, &str) = (401, "Sign in to continue.");
+
+fn name_hash(key: &str) -> Vec<u8> {
+    Sha256::digest(key.to_ascii_lowercase()).to_vec()
+}
 
 pub async fn register(db: &PgPool, username: &str, password: &str, now: i64) -> Outcome {
     let username = username.trim();
@@ -29,6 +34,7 @@ pub async fn register(db: &PgPool, username: &str, password: &str, now: i64) -> 
     }
     let hash = hash_password(password).await?;
     let id = Uuid::new_v4().to_string();
+    let mut tx = db.begin().await.map_err(|_| FAILED)?;
     let added = sqlx::query(
         "INSERT INTO account_users (id, username, username_key, password_hash, created_at)
          VALUES ($1, $2, $3, $4, $5) ON CONFLICT (username_key) DO NOTHING",
@@ -38,13 +44,23 @@ pub async fn register(db: &PgPool, username: &str, password: &str, now: i64) -> 
     .bind(username.to_ascii_lowercase())
     .bind(&hash)
     .bind(now)
-    .execute(db)
+    .execute(&mut *tx)
     .await
     .map_err(|_| FAILED)?
     .rows_affected();
-    if added == 0 {
+    // Check in a fresh snapshot after the unique insert waits for any racing deletion.
+    let held: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM deleted_usernames WHERE name_hash=$1 AND release_at>$2)",
+    )
+    .bind(name_hash(username))
+    .bind(now)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| FAILED)?;
+    if added == 0 || held {
         return Err((409, "That username is taken."));
     }
+    tx.commit().await.map_err(|_| FAILED)?;
     session(db, id, username.to_owned(), now).await
 }
 
@@ -60,13 +76,7 @@ pub async fn login(
     }
     let key = username.to_ascii_lowercase();
     // Charge the attempt before hashing so parallel guesses cannot slip past the lock.
-    let until = charge_attempt(db, &key, now).await?;
-    if until > now {
-        return Err(ActionError::Limited(
-            (until - now) as u64,
-            "Too many attempts. Try again in a few minutes.",
-        ));
-    }
+    check_attempt(db, &key, now).await?;
 
     let account: Option<(String, String, String)> = sqlx::query_as(
         "SELECT id, username, password_hash FROM account_users WHERE username_key = $1",
@@ -122,6 +132,161 @@ pub async fn logout(db: &PgPool, token: &str) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
+const PAGE: usize = 128;
+const BAD_CURSOR: (u16, &str) = (400, "Invalid export cursor.");
+
+// Keep bigint cursors as strings across JavaScript round trips.
+fn export_cursor<'a>(
+    after: &'a Value,
+    id: &str,
+    field: &str,
+) -> Result<Option<&'a str>, (u16, &'static str)> {
+    let numeric = matches!(field, "messages" | "reports");
+    if after.is_null() {
+        return Ok(Some(if numeric { "0" } else { "" }));
+    }
+    if after["account"] != id {
+        return Err(BAD_CURSOR);
+    }
+    if after[field].is_null() {
+        return Ok(None);
+    }
+    let s = after[field].as_str().ok_or(BAD_CURSOR)?;
+    let valid = if numeric {
+        s.parse::<i64>().is_ok_and(|n| n > 0 && n.to_string() == s)
+    } else {
+        Uuid::parse_str(s).is_ok_and(|u| u.to_string() == s)
+    };
+    valid.then_some(Some(s)).ok_or(BAD_CURSOR)
+}
+
+fn export_page(mut rows: Vec<(String, Value)>, field: &str, next: &mut Value) -> Value {
+    if rows.len() > PAGE {
+        rows.truncate(PAGE);
+        next[field] = Value::String(rows[PAGE - 1].0.clone());
+    }
+    Value::Array(rows.into_iter().map(|(_, data)| data).collect())
+}
+
+pub async fn export(db: &PgPool, id: &str, body: &Value) -> Outcome {
+    let after = &body["after"];
+    let mut data = sqlx::query_scalar::<_, Value>(
+        "SELECT jsonb_build_object(
+            'account', jsonb_build_object('id',u.id,'username',u.username,'verified',u.verified,'created_at',u.created_at),
+            'coach', (SELECT to_jsonb(p) FROM coach_profiles p WHERE p.account_id=u.id),
+            'usage', (SELECT jsonb_build_object('day',day,'calls',calls,'threads',threads) FROM ai_usage WHERE actor=u.id))
+         FROM account_users u WHERE u.id=$1 AND u.username_key IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await
+    .map_err(|_| FAILED)?
+    .ok_or(SIGN_IN)?;
+    if body
+        .get("username")
+        .is_some_and(|s| s != &data["account"]["username"])
+    {
+        return Err(SIGN_IN);
+    }
+    let mut next = Value::Null;
+    // Each seek has its own index. Limit before joining public participant names.
+    for (field, query) in [
+        ("requests",
+         "SELECT r.id, jsonb_build_object('id',r.id,'coach',c.username,'player',p.username,
+                 'slot',r.slot,'kind',r.kind,'price',r.price,'status',r.status,'created',r.created)
+          FROM (
+            (SELECT * FROM coach_requests WHERE coach_id=$1 AND id>$2 ORDER BY id LIMIT $3)
+            UNION ALL
+            (SELECT * FROM coach_requests WHERE player_id=$1 AND id>$2 ORDER BY id LIMIT $3)
+            ORDER BY id LIMIT $3
+          ) r JOIN account_users c ON c.id=r.coach_id JOIN account_users p ON p.id=r.player_id
+          ORDER BY r.id"),
+        ("messages",
+         "SELECT seq::text, jsonb_build_object('room',room,'body',body,'sent_at',sent_at)
+          FROM session_messages WHERE sender=$1 AND seq>$2::text::bigint ORDER BY session_messages.seq LIMIT $3"),
+        ("reports",
+         "SELECT r.id::text, jsonb_build_object('id',r.id::text,'target',u.username,'request_id',r.request_id,
+                 'reason',r.reason,'note',r.note,'created',r.created,'status',r.status)
+          FROM reports r JOIN account_users u ON u.id=r.target
+          WHERE r.reporter=$1 AND r.id>$2::text::bigint ORDER BY r.id LIMIT $3"),
+        ("reviews",
+         "SELECT r.request_id, jsonb_build_object('request_id',r.request_id,'coach',u.username,
+                 'rating',r.rating,'text',r.text,'created',r.created)
+          FROM reviews r JOIN account_users u ON u.id=r.coach
+          WHERE r.player=$1 AND r.request_id>$2 ORDER BY r.request_id LIMIT $3"),
+        ("blocks",
+         "SELECT b.blocked, jsonb_build_object('username',u.username,'created',b.created)
+          FROM blocks b JOIN account_users u ON u.id=b.blocked
+          WHERE b.blocker=$1 AND b.blocked>$2 ORDER BY b.blocked LIMIT $3"),
+    ] {
+        let rows = if let Some(cursor) = export_cursor(after, id, field)? {
+            sqlx::query_as(query)
+                .bind(id)
+                .bind(cursor)
+                .bind((PAGE + 1) as i64)
+                .fetch_all(db)
+                .await
+                .map_err(|_| FAILED)?
+        } else {
+            Vec::new()
+        };
+        data[field] = export_page(rows, field, &mut next);
+    }
+    if !next.is_null() {
+        next["account"] = Value::String(id.to_owned());
+    }
+    data["next"] = next;
+    Ok(data)
+}
+
+fn deletion_password<'a>(body: &'a Value, username: &str) -> Result<&'a str, (u16, &'static str)> {
+    // A different tab may have replaced the session since the form opened.
+    if body.get("username").is_some_and(|s| s != username) {
+        return Err(SIGN_IN);
+    }
+    body["password"]
+        .as_str()
+        .filter(|p| (10..=128).contains(&p.chars().count()))
+        .ok_or((400, "Enter your current password."))
+}
+
+pub async fn delete_account(
+    db: &PgPool,
+    id: &str,
+    username: &str,
+    token: &str,
+    body: &Value,
+    now: i64,
+) -> Result<Value, ActionError> {
+    let pass = deletion_password(body, username)?;
+    let key = username.to_ascii_lowercase();
+    check_attempt(db, &key, now).await?;
+    // Don't occupy a connection or hold row locks while hashing.
+    let hash: String = sqlx::query_scalar("SELECT password_hash FROM account_users WHERE id=$1")
+        .bind(id)
+        .fetch_optional(db)
+        .await
+        .map_err(|_| FAILED)?
+        .ok_or(SIGN_IN)?;
+    if !verify_password(pass, Some(hash.clone())).await? {
+        return Err((403, "Incorrect current password.").into());
+    }
+
+    // One PostgreSQL transaction. Recheck the session and unchanged password
+    // under lock before anonymising history, reserving the name and deleting.
+    let deleted: bool = sqlx::query_scalar("SELECT close_market_account($1,$2,$3)")
+        .bind(id)
+        .bind(token_hash(token))
+        .bind(hash)
+        .fetch_one(db)
+        .await
+        .map_err(|_| FAILED)?;
+    if !deleted {
+        return Err(SIGN_IN.into());
+    }
+    Ok(json!({"deleted":true,"token":""}))
+}
+
 async fn session(db: &PgPool, account: String, username: String, now: i64) -> Outcome {
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     sqlx::query("DELETE FROM account_sessions WHERE expires_at <= $1")
@@ -139,6 +304,17 @@ async fn session(db: &PgPool, account: String, username: String, now: i64) -> Ou
     .await
     .map_err(|_| FAILED)?;
     Ok(json!({ "account": account, "username": username, "token": token }))
+}
+
+async fn check_attempt(db: &PgPool, key: &str, now: i64) -> Result<(), ActionError> {
+    let until = charge_attempt(db, key, now).await?;
+    if until > now {
+        return Err(ActionError::Limited(
+            (until - now) as u64,
+            "Too many attempts. Try again in a few minutes.",
+        ));
+    }
+    Ok(())
 }
 
 /// Records one login attempt and returns the lock expiry (0 when unlocked).
@@ -251,6 +427,79 @@ mod tests {
     use super::*;
 
     const PASSWORD: &str = "correct horse battery";
+
+    #[test]
+    fn deletion_requires_current_password_and_matching_form() {
+        for bad in [
+            Value::Null,
+            json!(1),
+            json!(""),
+            json!("123456789"),
+            json!("x".repeat(129)),
+        ] {
+            assert_eq!(
+                deletion_password(&json!({"password":bad}), "Ace")
+                    .unwrap_err()
+                    .0,
+                400
+            );
+        }
+        let form = json!({"password":" 12345678 ", "username":"Ace"});
+        assert_eq!(deletion_password(&form, "Ace"), Ok(" 12345678 "));
+        assert_eq!(deletion_password(&form, "Bob"), Err(SIGN_IN));
+        let long = "é".repeat(128);
+        assert_eq!(
+            deletion_password(&json!({"password":long}), "Ace"),
+            Ok(long.as_str())
+        );
+    }
+
+    #[test]
+    fn names_are_reserved_across_case_changes() {
+        assert_eq!(name_hash("Ace_01"), name_hash("ace_01"));
+        assert_ne!(name_hash("Ace_01"), name_hash("Ace_02"));
+        assert!(!valid_username("Deleted account"));
+    }
+
+    #[test]
+    fn export_cursors_are_typed_and_bound_to_account() {
+        let uid = Uuid::new_v4().to_string();
+        let after = json!({"account":"me","requests":uid,"messages":"9223372036854775807"});
+        assert_eq!(
+            export_cursor(&after, "me", "requests"),
+            Ok(Some(uid.as_str()))
+        );
+        assert_eq!(
+            export_cursor(&after, "me", "messages"),
+            Ok(Some("9223372036854775807"))
+        );
+        assert_eq!(export_cursor(&after, "me", "blocks"), Ok(None));
+        assert_eq!(export_cursor(&after, "other", "requests"), Err(BAD_CURSOR));
+        assert_eq!(export_cursor(&Value::Null, "me", "reports"), Ok(Some("0")));
+        for bad in [
+            json!("0"),
+            json!("-1"),
+            json!("9223372036854775808"),
+            json!(3),
+            json!("x"),
+        ] {
+            let after = json!({"account":"me","reports":bad,"blocks":bad});
+            assert_eq!(export_cursor(&after, "me", "reports"), Err(BAD_CURSOR));
+            assert_eq!(export_cursor(&after, "me", "blocks"), Err(BAD_CURSOR));
+        }
+    }
+
+    #[test]
+    fn export_seeks_after_last_included_row_only_when_more_exist() {
+        let rows: Vec<_> = (1..=PAGE + 1).map(|i| (i.to_string(), json!(i))).collect();
+        let mut next = Value::Null;
+        export_page(rows[..PAGE].to_vec(), "messages", &mut next);
+        assert!(next.is_null());
+        let page = export_page(rows, "messages", &mut next);
+        assert_eq!(page.as_array().unwrap().len(), PAGE);
+        assert_eq!(page[PAGE - 1], PAGE);
+        assert_eq!(next["messages"], PAGE.to_string());
+    }
 
     #[test]
     fn usernames_are_validated() {

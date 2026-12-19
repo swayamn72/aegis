@@ -77,20 +77,26 @@ pwsh -NoProfile -File scripts/restore-db.ps1 -Archive /private/drill.dump -NewDa
 
 ## Privacy and retention
 
-Proposed limits for owner review. Most purges need separate jobs. Publish the policy, provide verified export/deletion and test bounded batch cleanup before launch. Restrict operator access, document exceptions and keep payment data and identity documents out of chat.
+Signed-in users can download marketplace JSON under Account. The export includes account details, their own application and evidence, requests in both roles, messages they sent, reports they filed, outgoing blocks and account AI counters. It excludes authentication secrets, other people's private data and device records. The browser follows `export` pages of up to 128 rows per collection using `next` as `after`. Concurrent changes can appear between pages. Resume a rate-limited download in the same panel. Large exports use numbered JSON files of roughly 16 MiB each. Downloads stay with the user.
+
+Account deletion requires the current password. The UI also asks users to type DELETE. Closure changes below happen in one transaction. Other retention periods are proposed limits for owner review and need scheduled cleanup unless noted. Publish the policy, restrict operator access, document exceptions and test bounded batch cleanup before launch.
 
 | Stored data | Access and proposed deletion |
 | --- | --- |
-| Accounts (`account_users`) | Tag and badge visible where displayed. Restrict Argon2id hashes and IDs. Delete within 30 days of verified closure. |
-| Sessions and login failures | SHA-256 token hashes expire after 30 days or are removed on logout. Sweep expired rows daily. Prune unlocked username counters after 15 quiet minutes. Current cleanup depends on traffic. |
-| Listings (`coach_profiles`) | Approved directory fields public, evidence private to applicant and review staff. Remove rejected or withdrawn applications after 30 days. |
-| Requests and reservations | Participants, slot, price and decision. Release declined holds immediately. Purge requests and remaining holds 90 days after slot. |
-| Messages (`session_messages`) | Accepted participants only. Last 100 displayed. Delete 90 days after slot. Live tickets are single-use for 30 seconds in memory. |
+| Accounts (`account_users`, `deleted_usernames`) | Delete the original row, password and badge at closure. Shared history and reports use a fresh ID labelled “Deleted account” without login details or creation date. Purge unused placeholders with history. A separate SHA-256 digest of the lowercase tag prevents reuse for 90 days. Treat it as sensitive. Each closure sweeps up to 32 expired holds. Expired holds allow registration even before cleanup. |
+| Sessions and login failures | Revoke every session and clear the username counter at closure. Otherwise token hashes expire after 30 days or are removed on logout. Sweep expired rows daily. Prune unlocked counters after 15 quiet minutes. Current cleanup depends on traffic. |
+| Listings (`coach_profiles`) | Approved directory fields public, evidence private to applicant and review staff. Closure removes the application, evidence and all offered times. Remove rejected or withdrawn applications after 30 days. The UI tries to clear the current device's coach draft. Other local copies can remain. |
+| Requests and reservations | At closure cancel all pending and future accepted requests and release both holds. Keep participant history with a replacement name. Release declined holds immediately. Purge requests and remaining holds 90 days after slot, subject to report review. |
+| Messages (`session_messages`) | Participants can read the last 100 messages. At closure replace the sender name with “Deleted account” and their text with “[Message removed]”. The other participant retains their own text and read-only access, including cancelled sessions. Delete 90 days after slot. Live tickets expire after 30 seconds. |
+| Reviews (`reviews`) | Public tag, rating and comment on the coach's listing. When a player closes, keep the rating under “Deleted account” and remove the comment. When a coach closes, their listing and its reviews go. Export includes reviews the user wrote. |
+| Reports and blocks | Remove incoming and outgoing blocks at closure. Retain report reason, status, time, request link and pseudonymous participant references for review. Clear free-text notes when either party closes. Restrict review to operators and remove resolved reports before purging linked requests. Set a review deadline before launch. |
 | Device data (`player_devices`) | Browser UUID, profile, training, homework and companion history. Purge after 365 days without writes or on verified reset. Separate from account. Native Preferences stay on device. |
-| Verification log | Operator-only badge changes and timestamps. Keep 12 months or until account erasure, whichever comes first. |
-| AI usage | Account/thread counters and global totals. Purge stale days after 7 days. Review provider retention of opted-in messages and context separately. |
+| Verification log | Operator-only badge changes and timestamps. Unlink the account at closure. Purge events after 12 months. |
+| AI usage | Remove account and thread counters at closure. Global totals remain. Purge stale days after 7 days. Review provider retention of opted-in messages and context separately. |
 
-Handle message sender and verification foreign keys before account deletion. Review cascades on shared bookings and remove separate AI usage rows. Clearing a browser cookie leaves server data behind. Track deletions through backup expiry.
+Clearing a browser cookie leaves server data behind. Track deletions through backup expiry and reapply them before restoring service. Keep payment data and identity documents out of chat.
+
+Migration 0007 restricts the owner-run `close_market_account` function to the owner and app role. After a restore without privileges, reapply the final `REVOKE` and grant block from 0007 as `aegis_owner` before opening access. Test that the app can export and delete through the API and cannot directly rewrite chat history.
 
 ## Monitoring and go/no-go
 

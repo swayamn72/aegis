@@ -475,7 +475,7 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
   };
 }
 
-const REQUEST_STATUS = { pending: 'Pending', accepted: 'Accepted', declined: 'Declined' };
+const REQUEST_STATUS = { pending: 'Pending', accepted: 'Accepted', declined: 'Declined', cancelled: 'Cancelled' };
 
 export function mountRequests(root, { api, user, openDirectory, openApplication, openChat }) {
   let requests = [];

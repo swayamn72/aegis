@@ -287,6 +287,7 @@ async fn leave_review(db: &PgPool, (me, _): (&str, &str), input: &Value, now: i6
              SELECT id, coach_id, player_id FROM coach_requests
              WHERE id = $1 AND player_id = $2 AND coach_id <> $2 AND status = 'accepted'
                AND slot >= $3 AND slot < $4
+               AND EXISTS (SELECT 1 FROM coach_profiles WHERE account_id = coach_id)
          ), added AS (
              INSERT INTO reviews (request_id, coach, player, rating, text, created)
              SELECT id, coach_id, player_id, $5, $6, $7 FROM eligible
@@ -379,7 +380,8 @@ async fn mine(db: &PgPool, (me, _): (&str, &str), now: i64) -> Res {
     let rows: Vec<RequestRow> = sqlx::query_as(
         "SELECT r.id, pu.username, pu.verified, cu.username, cu.verified,
                 r.slot, r.kind, r.price, r.status, r.coach_id = $1,
-                EXISTS (SELECT 1 FROM reviews WHERE request_id = r.id)
+                (EXISTS (SELECT 1 FROM reviews WHERE request_id = r.id)
+                 OR NOT EXISTS (SELECT 1 FROM coach_profiles WHERE account_id = r.coach_id))
          FROM coach_requests r
          JOIN account_users pu ON pu.id = r.player_id
          JOIN account_users cu ON cu.id = r.coach_id

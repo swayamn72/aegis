@@ -14,7 +14,7 @@ BEGIN;
   SET LOCAL search_path = public;
 
   -- Registration cannot set verified. Only the operator can change it.
-  GRANT SELECT (id, username, username_key, password_hash, verified),
+  GRANT SELECT (id, username, username_key, password_hash, verified, created_at),
         INSERT (id, username, username_key, password_hash, created_at)
     ON account_users TO aegis_app;
   GRANT SELECT, INSERT, DELETE ON account_sessions TO aegis_app;
@@ -23,8 +23,8 @@ BEGIN;
 
   -- Reapplication sets status back to pending. Grants cannot constrain its value.
   GRANT SELECT, INSERT, UPDATE (username, game, language, specialty, bio, achievement,
-        evidence, solo, team, slots, status, updated) ON coach_profiles TO aegis_app;
-  GRANT SELECT (id, coach_id, player_id, slot, kind, price, status), INSERT, UPDATE (status)
+        evidence, solo, team, slots, status, updated, review_count, rating_sum) ON coach_profiles TO aegis_app;
+  GRANT SELECT (id, coach_id, player_id, slot, kind, price, status, created), INSERT, UPDATE (status)
     ON coach_requests TO aegis_app;
   GRANT SELECT (account_id, request_id, during), INSERT (account_id, request_id, slot), DELETE
     ON reserved_slots TO aegis_app;
@@ -35,8 +35,16 @@ BEGIN;
         UPDATE (profile, training, revision, updated_at) ON player_devices TO aegis_app;
   GRANT SELECT, INSERT, UPDATE (day, calls, threads) ON ai_usage TO aegis_app;
 
+  -- 0005-0007. Account closure runs as the owner through one locked function.
+  GRANT SELECT, INSERT (reporter, target, request_id, reason, note, created) ON reports TO aegis_app;
+  GRANT SELECT, INSERT, DELETE ON blocks TO aegis_app;
+  GRANT SELECT, INSERT ON reviews TO aegis_app;
+  GRANT SELECT ON deleted_usernames TO aegis_app;
+  GRANT EXECUTE ON FUNCTION close_market_account(TEXT, BYTEA, TEXT) TO aegis_app;
+
   GRANT SELECT, UPDATE (status) ON coach_profiles TO aegis_operator;
-  GRANT SELECT (id, username_key), UPDATE (verified) ON account_users TO aegis_operator;
+  GRANT SELECT (id, username, username_key), UPDATE (verified) ON account_users TO aegis_operator;
+  GRANT SELECT, UPDATE (status) ON reports TO aegis_operator;
   GRANT INSERT (account_id, verified) ON verification_log TO aegis_operator;
 \else
   -- Supply app_password privately as a psql variable or via the bootstrap environment.
