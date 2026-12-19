@@ -1,0 +1,315 @@
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+const DAY: i64 = 86_400;
+const BATCH: i64 = 1000;
+
+pub fn dry_run(args: &[String]) -> Result<bool, &'static str> {
+    match args {
+        [] => Ok(false),
+        [flag] if flag == "--dry-run" => Ok(true),
+        _ => Err("Usage: aegis purge [--dry-run]"),
+    }
+}
+
+struct Cutoffs {
+    now: i64,
+    rejected: i64,
+    history: i64,
+    usage: i64,
+    devices: i64,
+}
+
+impl Cutoffs {
+    fn new(now: i64) -> Self {
+        Self {
+            now,
+            rejected: now - 30 * DAY,
+            history: now - 90 * DAY,
+            usage: now.div_euclid(DAY) - 7,
+            devices: now - 365 * DAY,
+        }
+    }
+}
+
+// Identifiers and predicates are fixed here. Bind only the cutoff and batch size.
+// verification_log has no primary key. Its ctid is used within one statement.
+const SESSIONS: &str = "expires_at <= $1";
+const FAILURES: &str = "locked_until <= $1 AND updated_at < $1::bigint - 15 * 60";
+const HOLDS: &str = "release_at <= $1";
+const PROFILES: &str = "status = 'rejected' AND updated < $1";
+const REPORTS: &str = "status = 'resolved' AND coalesce(resolved_at, created) < $1";
+const USAGE: &str = "day < $1";
+const DEVICES: &str = "updated_at < to_timestamp($1::bigint)";
+const LOG: &str = "changed_at < ((to_timestamp($1::bigint) AT TIME ZONE 'UTC'
+                   - interval '12 months') AT TIME ZONE 'UTC')";
+
+async fn sweep(
+    db: &PgPool,
+    preview: bool,
+    table: &str,
+    key: &str,
+    order: &str,
+    filter: &str,
+    cutoff: i64,
+) -> Result<i64, sqlx::Error> {
+    if preview {
+        return sqlx::query_scalar(&format!("SELECT count(*) FROM {table} WHERE {filter}"))
+            .bind(cutoff)
+            .fetch_one(db)
+            .await;
+    }
+    let sql = format!(
+        "WITH batch AS MATERIALIZED (
+             SELECT {key} FROM {table} WHERE {filter}
+             ORDER BY {order} LIMIT $2 FOR UPDATE SKIP LOCKED)
+         DELETE FROM {table} t USING batch b WHERE t.{key} = b.{key}"
+    );
+    let mut total = 0;
+    loop {
+        // A single statement in autocommit gives each batch its own transaction.
+        let n = sqlx::query(&sql)
+            .bind(cutoff)
+            .bind(BATCH)
+            .execute(db)
+            .await?
+            .rows_affected() as i64;
+        total += n;
+        if n < BATCH {
+            return Ok(total);
+        }
+    }
+}
+
+// Seek past retained requests. Lock parents first to exclude new FK references,
+// then check reports in a fresh READ COMMITTED snapshot before touching chat.
+const ROOMS: &str = "SELECT id, slot FROM coach_requests r
+    WHERE (slot, id) > ($1, $2) AND slot <= $3
+    AND NOT EXISTS (SELECT 1 FROM reports WHERE request_id = r.id AND status = 'open')
+    AND (EXISTS (SELECT 1 FROM session_messages WHERE room = r.id)
+         OR EXISTS (SELECT 1 FROM reserved_slots WHERE request_id = r.id)
+         OR (NOT EXISTS (SELECT 1 FROM reviews WHERE request_id = r.id)
+             AND NOT EXISTS (SELECT 1 FROM reports WHERE request_id = r.id)))
+    ORDER BY slot, id LIMIT 500 FOR UPDATE SKIP LOCKED";
+const CHILDREN: &str = "WITH eligible AS (
+        SELECT id FROM coach_requests r WHERE id = ANY($1)
+        AND NOT EXISTS (SELECT 1 FROM reports WHERE request_id = r.id AND status = 'open')
+    ), chat AS MATERIALIZED (
+        SELECT seq FROM session_messages WHERE room IN (SELECT id FROM eligible)
+        LIMIT $2 FOR UPDATE SKIP LOCKED
+    ), holds AS MATERIALIZED (
+        SELECT request_id, account_id FROM reserved_slots
+        WHERE request_id IN (SELECT id FROM eligible) LIMIT $2 FOR UPDATE SKIP LOCKED
+    ), messages AS (
+        DELETE FROM session_messages m USING chat c WHERE m.seq = c.seq RETURNING 1
+    ), slots AS (
+        DELETE FROM reserved_slots s USING holds h
+        WHERE s.request_id = h.request_id AND s.account_id = h.account_id RETURNING 1
+    ) SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM slots)";
+
+// Never rely on cascades for a large room or for children skipped under lock.
+const REQUESTS: &str = "DELETE FROM coach_requests r WHERE id = ANY($1)
+    AND NOT EXISTS (SELECT 1 FROM reports WHERE request_id = r.id)
+    AND NOT EXISTS (SELECT 1 FROM reviews WHERE request_id = r.id)
+    AND NOT EXISTS (SELECT 1 FROM session_messages WHERE room = r.id)
+    AND NOT EXISTS (SELECT 1 FROM reserved_slots WHERE request_id = r.id)";
+
+async fn history(db: &PgPool, cutoff: i64) -> Result<(i64, i64, i64), sqlx::Error> {
+    let mut totals = (0, 0, 0);
+    let mut cursor = (i64::MIN, String::new());
+    loop {
+        let mut tx = db.begin().await?;
+        let rows: Vec<(String, i64)> = sqlx::query_as(ROOMS)
+            .bind(cursor.0)
+            .bind(&cursor.1)
+            .bind(cutoff)
+            .fetch_all(&mut *tx)
+            .await?;
+        let Some((id, slot)) = rows.last() else {
+            tx.commit().await?;
+            return Ok(totals);
+        };
+        let ids: Vec<_> = rows.iter().map(|(id, _)| id.as_str()).collect();
+        let (messages, slots): (i64, i64) = sqlx::query_as(CHILDREN)
+            .bind(&ids)
+            .bind(BATCH)
+            .fetch_one(&mut *tx)
+            .await?;
+        let requests = sqlx::query(REQUESTS).bind(&ids).execute(&mut *tx).await?;
+        tx.commit().await?;
+        totals.0 += requests.rows_affected() as i64;
+        totals.1 += messages;
+        totals.2 += slots;
+        if messages < BATCH && slots < BATCH {
+            cursor = (*slot, id.clone());
+        }
+    }
+}
+
+const PLACEHOLDERS: &str = "SELECT id FROM account_users
+    WHERE username_key IS NULL AND id > $1 ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED";
+const UNUSED: &str = "u.username_key IS NULL AND u.username = 'Deleted account'
+    AND NOT EXISTS (SELECT 1 FROM coach_requests WHERE coach_id = u.id OR player_id = u.id)
+    AND NOT EXISTS (SELECT 1 FROM reports WHERE reporter = u.id OR target = u.id)
+    AND NOT EXISTS (SELECT 1 FROM reviews WHERE player = u.id OR coach = u.id)
+    AND NOT EXISTS (SELECT 1 FROM session_messages WHERE sender = u.id)
+    AND NOT EXISTS (SELECT 1 FROM reserved_slots WHERE account_id = u.id)
+    AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker = u.id OR blocked = u.id)
+    AND NOT EXISTS (SELECT 1 FROM coach_profiles WHERE account_id = u.id)
+    AND NOT EXISTS (SELECT 1 FROM account_sessions WHERE account_id = u.id)
+    AND NOT EXISTS (SELECT 1 FROM verification_log WHERE account_id = u.id)
+    AND NOT EXISTS (SELECT 1 FROM ai_usage WHERE account_id = u.id)";
+
+async fn placeholders(db: &PgPool) -> Result<i64, sqlx::Error> {
+    let sql = format!("DELETE FROM account_users u WHERE id = ANY($1) AND {UNUSED}");
+    let mut after = String::new();
+    let mut total = 0;
+    loop {
+        let mut tx = db.begin().await?;
+        let ids: Vec<String> = sqlx::query_scalar(PLACEHOLDERS)
+            .bind(&after)
+            .bind(BATCH)
+            .fetch_all(&mut *tx)
+            .await?;
+        if let Some(last) = ids.last() {
+            after.clone_from(last);
+            total += sqlx::query(&sql)
+                .bind(&ids)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected() as i64;
+        }
+        tx.commit().await?;
+        if ids.len() < BATCH as usize {
+            return Ok(total);
+        }
+    }
+}
+
+// Project the rows left by earlier sweeps. Counting only today's orphans would
+// miss placeholders freed by this run. Inline the filters for indexed probes.
+const PREVIEW: &str = "WITH
+    reports AS NOT MATERIALIZED (
+        SELECT reporter, target, request_id, status FROM public.reports
+        WHERE status = 'open' OR coalesce(resolved_at, created) >= $1),
+    expired AS NOT MATERIALIZED (
+        SELECT id FROM public.coach_requests r WHERE slot <= $1
+        AND NOT EXISTS (SELECT 1 FROM reports WHERE request_id = r.id AND status = 'open')),
+    coach_requests AS NOT MATERIALIZED (
+        SELECT coach_id, player_id FROM public.coach_requests r WHERE slot > $1
+        OR EXISTS (SELECT 1 FROM reports WHERE request_id = r.id)
+        OR EXISTS (SELECT 1 FROM reviews WHERE request_id = r.id)),
+    session_messages AS NOT MATERIALIZED (
+        SELECT sender FROM public.session_messages m
+        WHERE NOT EXISTS (SELECT 1 FROM expired WHERE id = m.room)),
+    reserved_slots AS NOT MATERIALIZED (
+        SELECT account_id FROM public.reserved_slots s
+        WHERE NOT EXISTS (SELECT 1 FROM expired WHERE id = s.request_id)),
+    account_sessions AS NOT MATERIALIZED (
+        SELECT account_id FROM public.account_sessions WHERE expires_at > $2),
+    coach_profiles AS NOT MATERIALIZED (
+        SELECT account_id FROM public.coach_profiles WHERE status <> 'rejected' OR updated >= $3),
+    ai_usage AS NOT MATERIALIZED (SELECT account_id FROM public.ai_usage WHERE day >= $4),
+    verification_log AS NOT MATERIALIZED (
+        SELECT account_id FROM public.verification_log WHERE changed_at >=
+            ((to_timestamp($2::bigint) AT TIME ZONE 'UTC' - interval '12 months') AT TIME ZONE 'UTC'))
+    SELECT
+        (SELECT count(*) FROM expired e
+         WHERE NOT EXISTS (SELECT 1 FROM reports WHERE request_id = e.id)
+           AND NOT EXISTS (SELECT 1 FROM reviews WHERE request_id = e.id)),
+        (SELECT count(*) FROM public.session_messages WHERE room IN (SELECT id FROM expired)),
+        (SELECT count(*) FROM public.reserved_slots WHERE request_id IN (SELECT id FROM expired)),";
+
+pub async fn purge(db: &PgPool, preview: bool) -> Result<Value, sqlx::Error> {
+    let now = sqlx::query_scalar("SELECT floor(extract(epoch FROM now()))::bigint")
+        .fetch_one(db)
+        .await?;
+    let c = Cutoffs::new(now);
+    let mut counts = json!({});
+    for (table, key, order, filter, cutoff) in [
+        (
+            "account_sessions",
+            "token_hash",
+            "expires_at",
+            SESSIONS,
+            c.now,
+        ),
+        (
+            "account_login_failures",
+            "username_key",
+            "updated_at",
+            FAILURES,
+            c.now,
+        ),
+        ("deleted_usernames", "name_hash", "release_at", HOLDS, c.now),
+        (
+            "coach_profiles",
+            "account_id",
+            "updated",
+            PROFILES,
+            c.rejected,
+        ),
+        (
+            "reports",
+            "id",
+            "coalesce(resolved_at, created)",
+            REPORTS,
+            c.history,
+        ),
+        ("verification_log", "ctid", "changed_at", LOG, c.now),
+        ("ai_usage", "actor", "day", USAGE, c.usage),
+        ("player_devices", "id", "updated_at", DEVICES, c.devices),
+    ] {
+        counts[table] = sweep(db, preview, table, key, order, filter, cutoff)
+            .await?
+            .into();
+    }
+    let (requests, messages, slots, users) = if preview {
+        let sql = format!("{PREVIEW} (SELECT count(*) FROM account_users u WHERE {UNUSED})");
+        sqlx::query_as(&sql)
+            .bind(c.history)
+            .bind(c.now)
+            .bind(c.rejected)
+            .bind(c.usage)
+            .fetch_one(db)
+            .await?
+    } else {
+        let (requests, messages, slots) = history(db, c.history).await?;
+        (requests, messages, slots, placeholders(db).await?)
+    };
+    counts["coach_requests"] = requests.into();
+    counts["session_messages"] = messages.into();
+    counts["reserved_slots"] = slots.into();
+    counts["account_users"] = users.into();
+    Ok(counts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn purge_accepts_only_one_optional_flag() {
+        assert_eq!(dry_run(&[]), Ok(false));
+        assert_eq!(dry_run(&["--dry-run".into()]), Ok(true));
+        for arg in ["", "dry-run", "--dry_run", "--help"] {
+            assert!(dry_run(&[arg.into()]).is_err());
+        }
+        assert!(dry_run(&["--dry-run".into(), "--dry-run".into()]).is_err());
+        assert!(dry_run(&["--dry-run".into(), "extra".into()]).is_err());
+    }
+
+    #[test]
+    fn elapsed_days_preserve_time_of_day() {
+        let c = Cutoffs::new(400 * DAY + 123);
+        assert_eq!(c.rejected, 370 * DAY + 123);
+        assert_eq!(c.history, 310 * DAY + 123);
+        assert_eq!(c.devices, 35 * DAY + 123);
+    }
+
+    #[test]
+    fn usage_cutoff_changes_at_utc_midnight() {
+        assert_eq!(Cutoffs::new(20 * DAY - 1).usage, 12);
+        assert_eq!(Cutoffs::new(20 * DAY).usage, 13);
+    }
+}

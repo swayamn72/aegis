@@ -6,6 +6,7 @@ mod live;
 mod market;
 mod profile;
 mod reports;
+mod retention;
 mod training;
 
 use hyper::{
@@ -32,6 +33,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         market::migrate().await?;
         println!("Migrations up to date.");
+        return Ok(());
+    }
+    if args.first().is_some_and(|cmd| cmd == "purge") {
+        let dry_run = retention::dry_run(&args[1..])?;
+        market::init().await?;
+        let db = market::pool().ok_or("Database unavailable.")?;
+        let counts = retention::purge(db, dry_run).await?;
+        println!("{}", serde_json::to_string_pretty(&counts)?);
         return Ok(());
     }
     market::init().await?;
