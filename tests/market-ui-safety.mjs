@@ -32,7 +32,10 @@ function admin(command) {
   let output;
   try { output=execSync(`${adminCmd} "${command}"`,{stdio:'pipe',encoding:'utf8'}); }
   catch { throw new Error('Operator command failed: '+command); }
-  return JSON.parse(output.trim());
+  // Wrappers may print a banner first. The CLI's JSON starts on its own line.
+  const start=output.search(/^[[{]/m);
+  if (start<0) throw new Error('Operator command printed no JSON: '+command);
+  return JSON.parse(output.slice(start).trim());
 }
 
 async function profile(goal,handle) {
