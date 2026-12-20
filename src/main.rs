@@ -157,7 +157,7 @@ async fn serve_asset(path: &str) -> io::Result<Response<Body>> {
     Ok(res)
 }
 
-// A browser gets its own local profile. The handle is a display preference, never a lookup key.
+// The cookie always identifies the guest, even while an account is signed in.
 fn profile_id(req: &Request<Body>) -> Option<Uuid> {
     req.headers()
         .get(COOKIE)?
@@ -168,10 +168,11 @@ fn profile_id(req: &Request<Body>) -> Option<Uuid> {
 }
 
 async fn handle_profile(mut req: Request<Body>) -> io::Result<Response<Body>> {
-    let id = profile_id(&req).unwrap_or_else(Uuid::new_v4);
+    let browser = profile_id(&req);
+    let id = browser.unwrap_or_else(Uuid::new_v4);
     let path = Path::new(".aegis").join(format!("{id}.json"));
     let mut result = match *req.method() {
-        Method::GET => match read_profile(id, &path).await {
+        Method::GET => match read_profile(browser, &path, training::account(&req).await?).await {
             // Re-serialize so profiles saved before newer fields existed get their defaults.
             Ok(bytes) => {
                 let profile: Profile = serde_json::from_slice(&bytes)?;
@@ -215,22 +216,40 @@ async fn handle_profile(mut req: Request<Body>) -> io::Result<Response<Body>> {
                 }
             };
             let data = serde_json::to_vec(&profile)?;
-            // Publish one complete revision even if the browser retries a save.
-            let temp = path.with_extension(Uuid::new_v4().to_string());
-            let write = if let Some(pool) = market::pool() {
-                sqlx::query("INSERT INTO player_devices(id,profile) VALUES ($1,$2) ON CONFLICT(id) DO UPDATE SET profile=excluded.profile,updated_at=now()")
-                    .bind(id.to_string()).bind(serde_json::to_value(&profile)?)
-                    .execute(pool).await.map(|_|()).map_err(io::Error::other)
+            if let Some(pool) = market::pool() {
+                let account = training::account(&req).await?;
+                let value = serde_json::to_value(&profile)?;
+                training::device_query(pool, account.as_deref(), browser, || async {
+                    let query = if let Some(account) = &account {
+                        sqlx::query_scalar::<_, String>(
+                            "UPDATE player_devices SET profile=$2,updated_at=now()
+                             WHERE account_id=$1 RETURNING id",
+                        )
+                        .bind(account)
+                    } else {
+                        sqlx::query_scalar(
+                            "INSERT INTO player_devices(id,profile) VALUES ($1,$2)
+                             ON CONFLICT(id) DO UPDATE SET profile=excluded.profile,updated_at=now()
+                             WHERE player_devices.account_id IS NULL RETURNING id",
+                        )
+                        .bind(id.to_string())
+                    };
+                    query.bind(&value).fetch_optional(pool).await
+                })
+                .await?
+                .ok_or_else(|| io::Error::other("Profile unavailable"))?;
             } else {
-                async {
+                // Publish one complete revision even if the browser retries a save.
+                let temp = path.with_extension(Uuid::new_v4().to_string());
+                let write = async {
                     fs::write(&temp, &data).await?;
                     fs::rename(&temp, &path).await
                 }
-                .await
-            };
-            if let Err(err) = write {
-                let _ = fs::remove_file(temp).await;
-                return Err(err);
+                .await;
+                if let Err(err) = write {
+                    let _ = fs::remove_file(temp).await;
+                    return Err(err);
+                }
             }
             response(StatusCode::OK, JSON, data)
         }
@@ -263,19 +282,31 @@ async fn handle_profile(mut req: Request<Body>) -> io::Result<Response<Body>> {
     Ok(result)
 }
 
-async fn read_profile(id: Uuid, path: &Path) -> io::Result<Vec<u8>> {
+async fn read_profile(
+    browser: Option<Uuid>,
+    path: &Path,
+    account: Option<String>,
+) -> io::Result<Vec<u8>> {
     if let Some(pool) = market::pool() {
-        if let Some(profile) = sqlx::query_scalar::<_, serde_json::Value>(
-            "SELECT profile FROM player_devices WHERE id=$1 AND profile IS NOT NULL",
-        )
-        .bind(id.to_string())
-        .fetch_optional(pool)
-        .await
-        .map_err(io::Error::other)?
-        {
+        let account = account.as_deref();
+        let profile = training::device_query(pool, account, browser, || async {
+            sqlx::query_scalar::<_, Option<serde_json::Value>>(
+                "SELECT profile FROM player_devices
+                 WHERE account_id=$1 OR ($1 IS NULL AND id=$2 AND account_id IS NULL)",
+            )
+            .bind(account)
+            .bind(browser.map(|id| id.to_string()))
+            .fetch_optional(pool)
+            .await
+        })
+        .await?;
+        if let Some(profile) = profile.flatten() {
             return Ok(serde_json::to_vec(&profile)?);
         }
         // Migrate existing local cookies in the development environment only.
+        let Some(id) = browser.filter(|_| account.is_none()) else {
+            return Err(io::ErrorKind::NotFound.into());
+        };
         if std::env::var("AEGIS_LOCAL_HTTP").as_deref() != Ok("1") {
             return Err(io::ErrorKind::NotFound.into());
         }

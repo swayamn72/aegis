@@ -53,6 +53,45 @@ function birthField() {
     <p id="birth-hint">You must be 18 or older. We only keep confirmation that you are, not your birth date.</p>`;
 }
 
+function accountChanged() {
+  const event=new CustomEvent('aegis-account',{detail:{}});
+  document.dispatchEvent(event);
+  return event.detail.reload;
+}
+
+function accountErrors(form) {
+  const alert=form.querySelector('[role=alert]');
+  alert.id='account-error';
+  function show(message='',field) {
+    for (const input of form.querySelectorAll('[aria-invalid]')) {
+      input.removeAttribute('aria-invalid');
+      input.removeAttribute('aria-errormessage');
+    }
+    alert.textContent=message;
+    if (!message) return;
+    const fields=field?[field]:[
+      /birth|18 and older/i.test(message) && form.elements.birthDate,
+      /username/i.test(message) && form.elements.username,
+      /password/i.test(message) && form.elements.password,
+    ].filter(Boolean);
+    for (const input of fields) {
+      input.setAttribute('aria-invalid','true');
+      input.setAttribute('aria-errormessage',alert.id);
+    }
+    fields[0]?.focus();
+    alert.scrollIntoView({block:'nearest'});
+  }
+  form.oninput=()=>show();
+  form.addEventListener('invalid',event=>{
+    event.preventDefault();
+    const field=event.target;
+    if (field!==form.querySelector(':invalid')) return;
+    const hint=field.name==='username'?'Use 3–20 letters, numbers or underscores.':'Type DELETE to confirm.';
+    show(field.validity.patternMismatch?hint:field.validationMessage,field);
+  },true);
+  return show;
+}
+
 export function mountMarket(root,profile,{start}={}) {
   let user=null, leave, closed=false;
   const bar=document.createElement('div');
@@ -90,8 +129,18 @@ export function mountMarket(root,profile,{start}={}) {
     sign.onclick=async ()=>{
       if (!user) return openAccount();
       sign.disabled=true;
-      try { await api('logout');user=null;openDirectory(); }
-      catch (error) {sign.textContent='Retry sign out';sign.disabled=false;}
+      try { await api('logout');user=null;await accountChanged();openDirectory(); }
+      catch (error) {
+        sign.textContent='Retry sign out';
+        sign.disabled=false;
+        let alert=bar.querySelector('[role=alert]');
+        if (!alert) {
+          alert=document.createElement('p');
+          alert.setAttribute('role','alert');
+          bar.append(alert);
+        }
+        alert.textContent=error.message;
+      }
     };
     bar.append(sign);
     if (user?.adult===false && mount!==settings) {
@@ -172,7 +221,7 @@ export function mountMarket(root,profile,{start}={}) {
   }
   function confirmAge(target,next) {
     target.className='tile account-form';
-    target.innerHTML=`<form>
+    target.innerHTML=`<div class="account-sky"><img src="./aegi-think.webp" alt=""></div><form>
       <h2 tabindex="-1">Confirm your age</h2>
       ${birthField()}
       <p role="alert"></p>
@@ -180,7 +229,7 @@ export function mountMarket(root,profile,{start}={}) {
       <button type="button" class="text-link" hidden>Delete my account</button>
     </form>`;
     const form=target.querySelector('form');
-    const alert=form.querySelector('[role=alert]');
+    const errorMessage=accountErrors(form);
     const [confirm,remove]=form.querySelectorAll('button');
     form.querySelector('h2').focus();
     remove.onclick=()=>show(settings,'delete');
@@ -189,14 +238,14 @@ export function mountMarket(root,profile,{start}={}) {
       if (confirm.disabled) return;
       confirm.disabled=true;
       remove.hidden=true;
-      alert.textContent='';
+      errorMessage();
       try {
         await api('confirm_age',{birthDate:form.elements.birthDate.value});
         if (!target.isConnected) return;
         user.adult=true;
         next();
       } catch (error) {
-        alert.textContent=error.message;
+        errorMessage(error.message);
         remove.hidden=error.message!=='Aegis accounts are for players 18 and older.';
         confirm.disabled=false;
       }
@@ -208,6 +257,7 @@ export function mountMarket(root,profile,{start}={}) {
       <p>Your download includes private marketplace data, including any coach evidence.</p>
       <button class="primary">Download my data</button>
       <p role="status"></p>
+      <p role="alert"></p>
       <button class="text-link" aria-expanded="false" aria-controls="delete-account">Delete account</button>
       <form id="delete-account" hidden>
         <p id="delete-warning">This permanently deletes your marketplace account and listing, signs you out everywhere,
@@ -222,24 +272,28 @@ export function mountMarket(root,profile,{start}={}) {
       </form>`;
     const [download,remove,submit,cancel]=target.querySelectorAll('button');
     const status=target.querySelector('[role=status]');
-    const alert=target.querySelector('[role=alert]');
+    const downloadError=target.querySelector('[role=alert]');
     const form=target.querySelector('form');
+    const errorMessage=accountErrors(form);
     target.querySelector('h2').focus();
     let part=downloadPart();
     download.onclick=async ()=>{
+      downloadError.textContent='';
       download.disabled=remove.disabled=true;
       try {
         part=await downloadData(username,status,part);
         if (part) download.textContent=part.after?'Download next part':'Download my data';
       } catch (error) {
-        status.textContent=error.message;
+        status.textContent='';
+        downloadError.textContent=error.message;
         if (part.after) download.textContent='Resume download';
       }
       finally { download.disabled=remove.disabled=false; }
     };
     remove.onclick=()=>{
       form.reset();
-      alert.textContent='';
+      downloadError.textContent='';
+      errorMessage();
       form.hidden=!form.hidden;
       remove.setAttribute('aria-expanded',String(!form.hidden));
       download.disabled=!form.hidden;
@@ -253,11 +307,11 @@ export function mountMarket(root,profile,{start}={}) {
       submit.disabled=cancel.disabled=remove.disabled=true;
       for (const button of bar.querySelectorAll('button')) button.disabled=true;
       status.textContent='Deleting account…';
-      alert.textContent='';
+      errorMessage();
       try {
         await api('delete_account',{username,password:form.elements.password.value});
       } catch (error) {
-        alert.textContent=error.message;
+        errorMessage(error.message);
         status.textContent='';
         submit.disabled=cancel.disabled=remove.disabled=false;
         for (const button of bar.querySelectorAll('button')) button.disabled=false;
@@ -265,13 +319,20 @@ export function mountMarket(root,profile,{start}={}) {
         return;
       } finally { form.elements.password.value=''; }
       user=null;
-      let notice='Marketplace account deleted.';
+      await accountChanged();
+      let draftError=false;
       try { await coachDrafts.remove('aegis.coach.'+username.toLowerCase()); }
-      catch { notice+=' Could not clear the coach draft on this device.'; }
+      catch { draftError=true; }
       show(done=>{
-        done.className='tile';
+        done.className='tile account-form';
         done.tabIndex=-1;
-        done.textContent=notice;
+        done.textContent='Marketplace account deleted.';
+        if (draftError) {
+          const alert=document.createElement('p');
+          alert.setAttribute('role','alert');
+          alert.textContent='Could not clear the coach draft on this device.';
+          done.append(alert);
+        }
         done.focus();
       });
     };
@@ -280,9 +341,10 @@ export function mountMarket(root,profile,{start}={}) {
     show(target=>{
       let register=false;
       target.className='tile account-form';
-      target.innerHTML=`<form>
+      target.innerHTML=`<div class="account-sky"><img src="./aegi-play.webp" alt=""></div><form>
         <h2>Sign in</h2>
-        <p>One account for playing and coaching. Training progress stays on this device.</p>
+        <p>One account for playing and coaching. Your training progress follows you on the web.</p>
+        <p class="account-hint" hidden>Use 3–20 letters, numbers or underscores and a password of at least 10 characters.</p>
         <label>Username<input name="username" required pattern="[a-zA-Z0-9_]{3,20}" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
         <label>Password<input type="password" name="password" required minlength="10" maxlength="128" autocomplete="current-password"></label>
         <div hidden></div>
@@ -293,7 +355,7 @@ export function mountMarket(root,profile,{start}={}) {
       const form=target.querySelector('form');
       const button=form.querySelector('.primary');
       const swap=form.querySelector('.text-link');
-      const alert=form.querySelector('[role=alert]');
+      const errorMessage=accountErrors(form);
       const password=form.elements.password;
       const birth=form.querySelector('div');
       form.elements.username.value=profile.handle;
@@ -305,18 +367,20 @@ export function mountMarket(root,profile,{start}={}) {
         password.autocomplete=register?'new-password':'current-password';
         birth.hidden=!register;
         birth.innerHTML=register?birthField():'';
-        alert.textContent=register?'Use 3–20 letters, numbers or underscores and a password of at least 10 characters.':'';
+        form.querySelector('.account-hint').hidden=!register;
+        errorMessage();
       };
       form.onsubmit=async event=>{
         event.preventDefault();
         button.disabled=swap.disabled=true;
-        alert.textContent='';
+        errorMessage();
         try {
           user=await api(register?'register':'login',Object.fromEntries(new FormData(form)));
           password.value='';
+          await accountChanged();
           next();
         } catch(error) {
-          alert.textContent=error.message;
+          errorMessage(error.message);
           button.disabled=swap.disabled=false;
         }
       };
@@ -328,7 +392,8 @@ export function mountMarket(root,profile,{start}={}) {
     else if (start==='teammates') openTeammates();
     else openDirectory();
   }).catch(error=>{
-    panel.className='tile';
+    panel.className='tile account-form';
+    panel.setAttribute('role','alert');
     panel.textContent=error.message;
   });
   return ()=>{closed=true;leave?.();root.remove();};
