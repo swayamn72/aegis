@@ -19,6 +19,7 @@ struct Cutoffs {
     usage: i64,
     devices: i64,
     team_invites: i64,
+    team_posts: i64,
     team_messages: i64,
 }
 
@@ -31,6 +32,7 @@ impl Cutoffs {
             usage: now.div_euclid(DAY) - 7,
             devices: now - 365 * DAY,
             team_invites: now - 30 * DAY,
+            team_posts: now - 30 * DAY,
             team_messages: now - 365 * DAY,
         }
     }
@@ -270,6 +272,7 @@ pub async fn purge(db: &PgPool, preview: bool) -> Result<Value, sqlx::Error> {
         ("ai_usage", "actor", "day", USAGE, c.usage),
         ("player_devices", "id", "updated_at", DEVICES, c.devices),
         ("team_invites", "id", TEAM_END, &ended, c.team_invites),
+        ("team_posts", "id", "expires", "expires < $1", c.team_posts),
         (
             "team_messages",
             "seq",
@@ -329,6 +332,7 @@ mod tests {
     fn team_windows_start_at_decision_or_expiry_and_last_message() {
         let c = Cutoffs::new(400 * DAY + 123);
         assert_eq!(c.team_invites, 370 * DAY + 123);
+        assert_eq!(c.team_posts, 370 * DAY + 123);
         assert_eq!(c.team_invites - 14 * DAY, 356 * DAY + 123);
         assert_eq!(c.team_messages, 35 * DAY + 123);
     }

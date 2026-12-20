@@ -115,7 +115,7 @@ export function mountSessionChat(root,{api,user,request,openRequests,socketURL,t
   const wrap=make('section','session-chat');
   wrap.setAttribute('aria-label',(team?'Teammate':'Session')+' chat with '+other);
 
-  const back=make('button','back',team?'‹ Back to invites':'‹ Back to sessions');
+  const back=make('button','back',team?'‹ Back to chats':'‹ Back to sessions');
   back.type='button';
   back.onclick=()=>openRequests();
   const title=make('h2','','Chat with '+other);
@@ -192,6 +192,8 @@ export function mountSessionChat(root,{api,user,request,openRequests,socketURL,t
   }
 
   async function load(stick=false) {
+    // team_messages marks the returned messages read.
+    if (team && document.hidden) return;
     const call=++latest;
     const revision=blockRevision;
     try {
@@ -291,12 +293,15 @@ export function mountSessionChat(root,{api,user,request,openRequests,socketURL,t
     }
   };
 
+  const resume=()=>{if (!document.hidden) load();};
+  if (team) document.addEventListener('visibilitychange',resume);
   load(true);
   connect();
 
   return function cleanup() {
     if (closed) return;
     closed=true;
+    if (team) document.removeEventListener('visibilitychange',resume);
     clearTimeout(retryTimer);
     stopPolling();
     drop();

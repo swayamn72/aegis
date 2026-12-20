@@ -303,6 +303,9 @@ pub async fn export(db: &PgPool, id: &str, body: &Value) -> Outcome {
          "SELECT b.blocked, jsonb_build_object('username',u.username,'created',b.created)
           FROM blocks b JOIN account_users u ON u.id=b.blocked
           WHERE b.blocker=$1 AND b.blocked>$2 ORDER BY b.blocked LIMIT $3"),
+        ("team_posts",
+         "SELECT id, to_jsonb(p) - 'author' FROM team_posts p
+          WHERE author=$1 AND id>$2 ORDER BY id LIMIT $3"),
         // Silent declines stay "pending" to the sender until they expire after 14 days.
         ("team_invites",
          "SELECT i.id, jsonb_build_object('id',i.id,'player',u.username,'incoming',i.recipient=$1,

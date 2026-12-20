@@ -67,13 +67,21 @@ assert.equal((await reporter('report',{requestId:ids.report,reason:'other'})).st
 psql(`UPDATE coach_requests SET slot=${hour-7200} WHERE id='${ids.review}'`);
 assert.equal((await reviewer('review',{id:ids.review,rating:5,text:'Great'})).status,200);
 
+const card={game:'moba',role:'flex',rankBand:'mid',times:5,vibe:'focused',voice:true,mascot:'blue',visible:true};
+assert.equal((await plain('team_card_save',card)).status,200);
+const post={kind:'need_player',game:card.game,roles:['flex'],rankBand:'mid',times:5};
+const expired=await plain('team_post_create',post);
+assert.equal(expired.status,200);
+assert.equal((await plain('team_post_create',post)).status,200);
+
 // Fresh data: nothing to purge yet.
 const fresh=cli('purge','--dry-run');
-for (const key of ['coach_requests','session_messages','coach_profiles','verification_log'])
+for (const key of ['coach_requests','session_messages','coach_profiles','verification_log','team_posts'])
   assert.equal(fresh[key],0,key+' purged too early');
 
 // Age everything past its retention window.
 const old=(Math.floor(Date.now()/3600000)-100*24)*3600;
+psql(`UPDATE team_posts SET created=${old}-1209600, expires=${old} WHERE id='${expired.body.id}'`);
 psql(`UPDATE coach_requests SET slot=${old}`);
 psql(`UPDATE coach_profiles SET updated=${old} WHERE status='rejected'`);
 psql(`UPDATE verification_log SET changed_at=now()-interval '13 months'`);
@@ -85,6 +93,8 @@ const done=cli('purge');
 console.log('dry run',JSON.stringify(preview));
 console.log('purged ',JSON.stringify(done));
 for (const key of Object.keys(done)) assert.equal(done[key],preview[key],'dry run differs for '+key);
+assert.equal(done.team_posts,1);
+assert.equal(count('FROM team_posts'),1);
 
 // Plain request goes with its chat and holds. Reported one stays whole. Reviewed one keeps its row.
 assert.equal(count(`FROM coach_requests WHERE id='${ids.plain}'`),0);
