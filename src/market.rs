@@ -191,7 +191,8 @@ async fn action(
     let birth = body["birthDate"].as_str().unwrap_or_default();
     // Share the existing per-IP and per-session write budget.
     let bucket = match op {
-        "team_card_save" | "team_invite" | "team_respond" | "team_post" => "post",
+        "team_card_save" | "team_invite" | "team_respond" | "team_post" | "team_post_create"
+        | "team_post_close" => "post",
         "report" | "block" | "unblock" | "review" | "export" | "delete_account" | "confirm_age" => {
             "post"
         }
