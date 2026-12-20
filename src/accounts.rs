@@ -225,7 +225,7 @@ fn export_cursor<'a>(
     id: &str,
     field: &str,
 ) -> Result<Option<&'a str>, (u16, &'static str)> {
-    let numeric = matches!(field, "messages" | "reports");
+    let numeric = matches!(field, "messages" | "reports" | "team_messages");
     if after.is_null() {
         return Ok(Some(if numeric { "0" } else { "" }));
     }
@@ -258,6 +258,7 @@ pub async fn export(db: &PgPool, id: &str, body: &Value) -> Outcome {
         "SELECT jsonb_build_object(
             'account', jsonb_build_object('id',u.id,'username',u.username,'verified',u.verified,'created_at',u.created_at),
             'coach', (SELECT to_jsonb(p) FROM coach_profiles p WHERE p.account_id=u.id),
+            'player_card', (SELECT to_jsonb(c) - 'account_id' FROM player_cards c WHERE c.account_id=u.id),
             'usage', (SELECT jsonb_build_object('day',day,'calls',calls,'threads',threads) FROM ai_usage WHERE actor=u.id))
          FROM account_users u WHERE u.id=$1 AND u.username_key IS NOT NULL",
     )
@@ -302,6 +303,23 @@ pub async fn export(db: &PgPool, id: &str, body: &Value) -> Outcome {
          "SELECT b.blocked, jsonb_build_object('username',u.username,'created',b.created)
           FROM blocks b JOIN account_users u ON u.id=b.blocked
           WHERE b.blocker=$1 AND b.blocked>$2 ORDER BY b.blocked LIMIT $3"),
+        // Silent declines stay "pending" to the sender until they expire after 14 days.
+        ("team_invites",
+         "SELECT i.id, jsonb_build_object('id',i.id,'player',u.username,'incoming',i.recipient=$1,
+                 'note',CASE WHEN i.sender=$1 THEN i.note END,'created',i.created,
+                 'status',CASE WHEN i.status='accepted' OR (i.recipient=$1 AND i.status='declined') THEN i.status
+                     WHEN i.created < floor(extract(epoch FROM now()))::bigint - 1209600 THEN 'expired'
+                     ELSE 'pending' END)
+          FROM (
+            (SELECT * FROM team_invites WHERE sender=$1 AND id>$2 ORDER BY id LIMIT $3)
+            UNION ALL
+            (SELECT * FROM team_invites WHERE recipient=$1 AND id>$2 ORDER BY id LIMIT $3)
+            ORDER BY id LIMIT $3
+          ) i JOIN account_users u ON u.id=CASE WHEN i.sender=$1 THEN i.recipient ELSE i.sender END
+          ORDER BY i.id"),
+        ("team_messages",
+         "SELECT seq::text, jsonb_build_object('invite',invite,'body',body,'sent_at',sent_at)
+          FROM team_messages WHERE sender=$1 AND seq>$2::text::bigint ORDER BY team_messages.seq LIMIT $3"),
     ] {
         let rows = if let Some(cursor) = export_cursor(after, id, field)? {
             sqlx::query_as(query)

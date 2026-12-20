@@ -104,6 +104,21 @@ export function mountMarket(root,profile,{start}={}) {
   }
   const openDirectory=()=>show(mountDirectory);
   const openApplication=()=>user?show(mountApplication):openAccount(openApplication);
+  const openTeammates=()=>user?show(teammates):openAccount(openTeammates);
+  function teammates(target,options) {
+    let leave,closed=false;
+    if (!document.querySelector('link[href="./teammates.css"]')) {
+      const link=document.createElement('link');
+      link.rel='stylesheet';
+      link.href='./teammates.css';
+      document.head.append(link);
+    }
+    target.textContent='Opening teammates…';
+    import('./teammates.js').then(({mountTeammates})=>{
+      if (!closed) leave=mountTeammates(target,{...options,mascot:profile.mascot});
+    }).catch(error=>{target.textContent=error.message;});
+    return ()=>{closed=true;leave?.();};
+  }
   const openRequests=()=>user?show(requests):openAccount(openRequests);
   function requests(target,options) {
     // The shared list only offers chat on accepted sessions. It replaces its
@@ -310,6 +325,7 @@ export function mountMarket(root,profile,{start}={}) {
   api('me').then(me=>{
     user=me;
     if (start==='apply') openApplication();
+    else if (start==='teammates') openTeammates();
     else openDirectory();
   }).catch(error=>{
     panel.className='tile';

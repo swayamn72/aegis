@@ -104,20 +104,23 @@ export function reportMenu(api,other,target,onBlock) {
   };
   block.onclick=()=>blocked
     ? ask('unblock','Remove your block on '+other+'?','Unblock')
-    : ask('block','Block '+other+'? Neither of you can send messages or make new requests. Existing sessions stay on your schedule.','Block');
+    : ask('block','Block '+other+'? Neither of you can send messages or make new requests.'+
+        (target.target?' You’ll disappear from each other’s matches and invites.':' Existing sessions stay on your schedule.'),'Block');
   return {menu,setBlocked};
 }
 
-export function mountSessionChat(root,{api,user,request,openRequests,socketURL}) {
-  const other=request.incoming ? request.player : request.coach;
+export function mountSessionChat(root,{api,user,request,openRequests,socketURL,team=false}) {
+  const other=team ? request.tag : request.incoming ? request.player : request.coach;
+  const action=name=>team?'team_'+name:name;
   const wrap=make('section','session-chat');
-  wrap.setAttribute('aria-label','Session chat with '+other);
+  wrap.setAttribute('aria-label',(team?'Teammate':'Session')+' chat with '+other);
 
-  const back=make('button','back','‹ Back to sessions');
+  const back=make('button','back',team?'‹ Back to invites':'‹ Back to sessions');
   back.type='button';
   back.onclick=()=>openRequests();
   const title=make('h2','','Chat with '+other);
-  const detail=make('p','detail',[request.kind,when(request.slot,{dateStyle:'medium',timeStyle:'short'})].filter(Boolean).join(' · '));
+  const detail=make('p','detail',team?'Teammates · Last 100 messages':
+    [request.kind,when(request.slot,{dateStyle:'medium',timeStyle:'short'})].filter(Boolean).join(' · '));
   const status=make('p','status');
   status.setAttribute('role','status');
   const log=make('div','log');
@@ -144,7 +147,8 @@ export function mountSessionChat(root,{api,user,request,openRequests,socketURL})
   notice.hidden=true;
   notice.textContent='You blocked '+other+'. Unblock them under Report or block to send messages.';
   let latest=0, shown=[], sending=false, live=false, blockRevision=0;
-  const safety=reportMenu(api,other,{requestId:request.id},blocked=>{
+  const safety=reportMenu(api,other,team?{target:other}:{requestId:request.id},blocked=>{
+    if (team && blocked && !closed) return openRequests();
     blockRevision++;
     input.disabled=blocked;
     send.disabled=sending || blocked;
@@ -181,7 +185,7 @@ export function mountSessionChat(root,{api,user,request,openRequests,socketURL})
     if (prefix && shown.length===messages.length && log.childElementCount) return;
     if (prefix && shown.length) log.append(...messages.slice(shown.length).map(bubble));
     else if (messages.length) log.replaceChildren(...messages.map(bubble));
-    else log.replaceChildren(make('p','empty','No messages yet. Say hello and plan your session.'));
+    else log.replaceChildren(make('p','empty',team?'Say hello and plan a game together.':'No messages yet. Say hello and plan your session.'));
     const first=!shown.length;
     shown=messages;
     if (stick || near || first) log.scrollTop=log.scrollHeight;
@@ -191,7 +195,7 @@ export function mountSessionChat(root,{api,user,request,openRequests,socketURL})
     const call=++latest;
     const revision=blockRevision;
     try {
-      const {messages,blocked}=await api('messages',{id:request.id});
+      const {messages,blocked}=await api(action('messages'),{id:request.id});
       if (closed || call!==latest) return;
       if (revision===blockRevision) safety.setBlocked(!!blocked);
       render(Array.isArray(messages) ? messages : [],stick);
@@ -235,7 +239,7 @@ export function mountSessionChat(root,{api,user,request,openRequests,socketURL})
     if (closed) return;
     setStatus('connecting','Connecting…');
     let ticket;
-    try {({ticket}=await api('ticket',{id:request.id}));}
+    try {({ticket}=await api(action('ticket'),{id:request.id}));}
     catch {retry();return;}
     if (closed) return;
     let ws;
@@ -274,7 +278,7 @@ export function mountSessionChat(root,{api,user,request,openRequests,socketURL})
     send.disabled=true;
     error.textContent='';
     try {
-      await api('post',{id:request.id,text});
+      await api(action('post'),{id:request.id,text});
       if (closed) return;
       input.value='';
       await load(true);

@@ -98,7 +98,7 @@ try {
     Step 'marketplace flow as aegis_app, CLI as aegis_operator'
     $env:AEGIS_TEST_SQL_USER = 'drill_admin'
     $env:AEGIS_TEST_PURGE_URL = Url 'drill_purge' 'aegis_retention'
-    foreach ($t in 'market', 'account-delete', 'purge') {
+    foreach ($t in 'market', 'account-delete', 'purge', 'teammates') {
         $server = Start-Server
         $env:DATABASE_URL = Url 'drill_cli' 'aegis_operator'
         Push-Location $root

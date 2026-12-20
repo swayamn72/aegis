@@ -7,6 +7,7 @@ mod market;
 mod profile;
 mod reports;
 mod retention;
+mod teammates;
 mod training;
 
 use hyper::{
@@ -51,7 +52,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "resolve" => {
                 reports::resolve(market::pool().ok_or("Database unavailable.")?, arg).await
             }
-            _ => market::admin(cmd, arg).await,
+            _ => market::admin(cmd, &args[1..]).await,
         }
         .map_err(|(_, msg)| msg)?;
         println!("{}", serde_json::to_string_pretty(&data)?);
@@ -126,9 +127,11 @@ async fn serve_asset(path: &str) -> io::Result<Response<Body>> {
         "index.html" => "text/html; charset=utf-8",
         "app.js" | "storage.js" | "dashboard.js" | "home.js" | "planner.js" | "assistant.js"
         | "training.js" | "homework.js" | "reminders.js" | "chat.js" | "coaches.js"
-        | "coach-tools.js" | "session-chat.js" | "market.js" => "text/javascript; charset=utf-8",
+        | "coach-tools.js" | "session-chat.js" | "market.js" | "teammates.js" => {
+            "text/javascript; charset=utf-8"
+        }
         "style.css" | "dashboard.css" | "home.css" | "coaches.css" | "coach-tools.css"
-        | "session-chat.css" => "text/css; charset=utf-8",
+        | "session-chat.css" | "teammates.css" => "text/css; charset=utf-8",
         "logo.png" | "aegi.png" | "aegi-orange.png" | "aegi-yellow.png" | "aegi-red.png" => {
             "image/png"
         }

@@ -44,6 +44,14 @@ BEGIN;
   GRANT EXECUTE ON FUNCTION close_market_account(TEXT, BYTEA, TEXT) TO aegis_app;
   -- 0009. Instances claim ticket nonces and sweep expired ones.
   GRANT SELECT (expires), INSERT, DELETE ON live_tickets TO aegis_app;
+  -- 0011. Teammate matching. The write-limit trigger runs as the caller.
+  GRANT SELECT ON games TO aegis_app;
+  GRANT SELECT, INSERT, UPDATE (game, role, rank_band, times, vibe, voice, mascot, visible, updated)
+    ON player_cards TO aegis_app;
+  GRANT SELECT, INSERT, UPDATE (status, decided) ON team_invites TO aegis_app;
+  GRANT SELECT, INSERT (invite, sender, body, sent_at) ON team_messages TO aegis_app;
+  GRANT USAGE ON SEQUENCE team_messages_seq_seq TO aegis_app;
+  GRANT SELECT, INSERT (slug, name), UPDATE (active) ON games TO aegis_operator;
 
   GRANT SELECT, UPDATE (status) ON coach_profiles TO aegis_operator;
   GRANT SELECT (id, username, username_key), UPDATE (verified) ON account_users TO aegis_operator;
@@ -71,6 +79,8 @@ BEGIN;
   GRANT SELECT, UPDATE (changed_at), DELETE ON verification_log TO aegis_retention;
   GRANT SELECT (actor, day, account_id), UPDATE (day), DELETE ON ai_usage TO aegis_retention;
   GRANT SELECT (id, updated_at), UPDATE (updated_at), DELETE ON player_devices TO aegis_retention;
+  GRANT SELECT (id, status, created, decided), UPDATE (decided), DELETE ON team_invites TO aegis_retention;
+  GRANT SELECT (seq, invite, sent_at), UPDATE (sent_at), DELETE ON team_messages TO aegis_retention;
 \else
   -- Supply app_password privately as a psql variable or via the bootstrap environment.
   \if :{?app_password}
