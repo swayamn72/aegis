@@ -1,5 +1,13 @@
 # Aegis engineering handoff
 
+## Session 4 · 20 December 2026
+
+- Owner picked home layout **E** in the bright Sky City + Aegi style (replaces quiet-mobile as the approved look). Home replaces the Today tab; planner stays on Home.
+- **Adults only (18+)** for marketplace accounts (DPDP Act/Rules 2025: under 18 = child). Sign-up takes a date of birth; only `adult_confirmed_at` is stored. Existing accounts confirm once. Lawyer review needed before public launch.
+- **Teammate matching** (migration 0011, src/teammates.rs, web/teammates.*): opt-in cards, operator-editable game list (`aegis games|game-add|game-hide|game-show`), scored matches (≤20, indexed), 5 invites/day, silent declines, chat after acceptance, tag reports limited to players met through matching, purge + export + closure covered. Squad tab deferred; Play with a pro still "coming soon".
+- Verified: cargo/node unit tests, check-market (teammates, market, account-delete, purge, live-multi), drill-roles, market-ui, market-ui-safety, screenshots in previews/ui-flow (home-*, age-*, team-*).
+- Tooling note: if check-market has to start the dev cluster, the call never returns (PostgreSQL holds the output pipe), and stopping it kills PostgreSQL. Start the cluster first and separately.
+
 ## Current checkpoint · 19 December 2026
 
 Onboarding was published at 2cc37c7. The follow-up checkpoint adds the Aegi companion and an integrated marketplace preview. Use git status and git log to identify the current checkout. The local companion is usable. This is a development build, with the remaining public-launch work below.
