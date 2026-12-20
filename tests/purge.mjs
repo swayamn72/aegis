@@ -33,7 +33,7 @@ function client() {
 }
 async function account(name) {
   const api=client();
-  assert.equal((await api('register',{username:name,password:randomUUID()})).status,200);
+  assert.equal((await api('register',{username:name,password:randomUUID(),birthDate:'1995-05-05'})).status,200);
   return api;
 }
 const app={game:'Practice',language:'English',specialty:'Aim',bio:'Drills',achievement:'Club finalist',

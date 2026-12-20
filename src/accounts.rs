@@ -19,12 +19,78 @@ const COOLDOWN_SECS: i64 = 15 * 60;
 const FAILED: (u16, &str) = (500, "Something went wrong. Please try again.");
 const WRONG_LOGIN: (u16, &str) = (401, "Wrong username or password.");
 const SIGN_IN: (u16, &str) = (401, "Sign in to continue.");
+const BAD_BIRTH_DATE: (u16, &str) = (400, "Enter a valid date of birth.");
+const UNDERAGE: (u16, &str) = (403, "Aegis accounts are for players 18 and older.");
+
+#[derive(serde::Serialize)]
+pub struct User {
+    pub username: String,
+    verified: bool,
+    pub adult: bool,
+}
+
+fn user_info(username: String, verified: bool, adult: bool) -> User {
+    User {
+        username,
+        verified,
+        adult,
+    }
+}
+
+fn days_before_year(year: i64) -> i64 {
+    let y = year - 1;
+    365 * y + y / 4 - y / 100 + y / 400
+}
+
+fn month_lengths(year: i64) -> [i64; 12] {
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let feb = if leap { 29 } else { 28 };
+    [31, feb, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+}
+
+fn require_adult(birth: &str, now: i64) -> Result<(), (u16, &'static str)> {
+    if birth.len() != 10
+        || !birth.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b'-',
+            _ => b.is_ascii_digit(),
+        })
+    {
+        return Err(BAD_BIRTH_DATE);
+    }
+    let year: i64 = birth[..4].parse().map_err(|_| BAD_BIRTH_DATE)?;
+    let month: usize = birth[5..7].parse().map_err(|_| BAD_BIRTH_DATE)?;
+    let day: i64 = birth[8..].parse().map_err(|_| BAD_BIRTH_DATE)?;
+    if year < 1900
+        || !(1..=12).contains(&month)
+        || !(1..=month_lengths(year)[month - 1]).contains(&day)
+    {
+        return Err(BAD_BIRTH_DATE);
+    }
+    // Count from the start of the month so Feb 29 rolls to Mar 1 in non-leap years.
+    let birthday =
+        |y| days_before_year(y) + month_lengths(y)[..month - 1].iter().sum::<i64>() + day - 1;
+    let today = days_before_year(1970) + now.div_euclid(86_400);
+    if birthday(year) > today {
+        return Err(BAD_BIRTH_DATE);
+    }
+    if birthday(year + 18) > today {
+        return Err(UNDERAGE);
+    }
+    Ok(())
+}
 
 fn name_hash(key: &str) -> Vec<u8> {
     Sha256::digest(key.to_ascii_lowercase()).to_vec()
 }
 
-pub async fn register(db: &PgPool, username: &str, password: &str, now: i64) -> Outcome {
+pub async fn register(
+    db: &PgPool,
+    username: &str,
+    password: &str,
+    birth: &str,
+    now: i64,
+) -> Outcome {
+    require_adult(birth, now)?;
     let username = username.trim();
     if !valid_username(username) {
         return Err((400, "Usernames are 3-20 letters, numbers or underscores."));
@@ -36,8 +102,8 @@ pub async fn register(db: &PgPool, username: &str, password: &str, now: i64) -> 
     let id = Uuid::new_v4().to_string();
     let mut tx = db.begin().await.map_err(|_| FAILED)?;
     let added = sqlx::query(
-        "INSERT INTO account_users (id, username, username_key, password_hash, created_at)
-         VALUES ($1, $2, $3, $4, $5) ON CONFLICT (username_key) DO NOTHING",
+        "INSERT INTO account_users (id, username, username_key, password_hash, created_at, adult_confirmed_at)
+         VALUES ($1, $2, $3, $4, $5, $5) ON CONFLICT (username_key) DO NOTHING",
     )
     .bind(&id)
     .bind(username)
@@ -61,7 +127,21 @@ pub async fn register(db: &PgPool, username: &str, password: &str, now: i64) -> 
         return Err((409, "That username is taken."));
     }
     tx.commit().await.map_err(|_| FAILED)?;
-    session(db, id, username.to_owned(), now).await
+    let user = user_info(username.to_owned(), false, true);
+    session(db, id, user, now).await
+}
+
+pub async fn confirm_age(db: &PgPool, id: &str, birth: &str, now: i64) -> Outcome {
+    require_adult(birth, now)?;
+    sqlx::query(
+        "UPDATE account_users SET adult_confirmed_at=$2 WHERE id=$1 AND adult_confirmed_at IS NULL",
+    )
+    .bind(id)
+    .bind(now)
+    .execute(db)
+    .await
+    .map_err(|_| FAILED)?;
+    Ok(json!({"adult":true}))
 }
 
 pub async fn login(
@@ -78,28 +158,31 @@ pub async fn login(
     // Charge the attempt before hashing so parallel guesses cannot slip past the lock.
     check_attempt(db, &key, now).await?;
 
-    let account: Option<(String, String, String)> = sqlx::query_as(
-        "SELECT id, username, password_hash FROM account_users WHERE username_key = $1",
+    let account: Option<(String, String, String, bool, bool)> = sqlx::query_as(
+        "SELECT id, username, password_hash, verified, adult_confirmed_at IS NOT NULL
+         FROM account_users WHERE username_key = $1",
     )
     .bind(&key)
     .fetch_optional(db)
     .await
     .map_err(|_| FAILED)?;
     let (account, stored) = match account {
-        Some((id, name, hash)) => (Some((id, name)), Some(hash)),
+        Some((id, name, hash, verified, adult)) => {
+            (Some((id, user_info(name, verified, adult))), Some(hash))
+        }
         None => (None, None),
     };
     // Unknown usernames still pay for a verify so timing does not reveal which accounts exist.
     let verified = verify_password(password, stored).await?;
 
     match account {
-        Some((id, name)) if verified => {
+        Some((id, user)) if verified => {
             sqlx::query("DELETE FROM account_login_failures WHERE username_key = $1")
                 .bind(&key)
                 .execute(db)
                 .await
                 .map_err(|_| FAILED)?;
-            Ok(session(db, id, name, now).await?)
+            Ok(session(db, id, user, now).await?)
         }
         _ => {
             prune_failures(db, now).await?;
@@ -112,16 +195,17 @@ pub async fn resolve(
     db: &PgPool,
     token: &str,
     now: i64,
-) -> Result<Option<(String, String)>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT u.id, u.username FROM account_sessions s
+) -> Result<Option<(String, User)>, sqlx::Error> {
+    let row: Option<(String, String, bool, bool)> = sqlx::query_as(
+        "SELECT u.id, u.username, u.verified, u.adult_confirmed_at IS NOT NULL FROM account_sessions s
          JOIN account_users u ON u.id = s.account_id
          WHERE s.token_hash = $1 AND s.expires_at > $2",
     )
     .bind(token_hash(token))
     .bind(now)
     .fetch_optional(db)
-    .await
+    .await?;
+    Ok(row.map(|(id, name, verified, adult)| (id, user_info(name, verified, adult))))
 }
 
 pub async fn logout(db: &PgPool, token: &str) -> Result<(), sqlx::Error> {
@@ -287,7 +371,7 @@ pub async fn delete_account(
     Ok(json!({"deleted":true,"token":""}))
 }
 
-async fn session(db: &PgPool, account: String, username: String, now: i64) -> Outcome {
+async fn session(db: &PgPool, account: String, user: User, now: i64) -> Outcome {
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     sqlx::query("DELETE FROM account_sessions WHERE expires_at <= $1")
         .bind(now)
@@ -303,7 +387,9 @@ async fn session(db: &PgPool, account: String, username: String, now: i64) -> Ou
     .execute(db)
     .await
     .map_err(|_| FAILED)?;
-    Ok(json!({ "account": account, "username": username, "token": token }))
+    let mut data = json!(user);
+    data["token"] = Value::String(token);
+    Ok(data)
 }
 
 async fn check_attempt(db: &PgPool, key: &str, now: i64) -> Result<(), ActionError> {
@@ -427,6 +513,49 @@ mod tests {
     use super::*;
 
     const PASSWORD: &str = "correct horse battery";
+
+    #[test]
+    fn birth_dates_are_strict_and_real() {
+        let now = 1_777_939_200; // 2026-05-05 UTC
+        for bad in [
+            "",
+            "2000-5-05",
+            "2000-05-5",
+            "2000/05/05",
+            "2000-05-05 ",
+            "2000-+5-05",
+            "2000-05-é",
+            "1899-12-31",
+            "1900-02-29",
+            "2001-02-29",
+            "2000-04-31",
+            "2000-00-10",
+            "2000-13-01",
+            "2000-01-00",
+            "2000-01-32",
+            "2026-05-06",
+        ] {
+            assert_eq!(require_adult(bad, now), Err(BAD_BIRTH_DATE), "{bad}");
+        }
+        assert_eq!(require_adult("1900-01-01", now), Ok(()));
+        assert_eq!(require_adult("2026-05-05", now), Err(UNDERAGE));
+    }
+
+    #[test]
+    fn adult_at_midnight_utc_on_eighteenth_birthday() {
+        let midnight = 1_777_939_200; // 2026-05-05 UTC
+        assert_eq!(require_adult("2008-05-05", midnight - 1), Err(UNDERAGE));
+        assert_eq!(require_adult("2008-05-05", midnight), Ok(()));
+        assert_eq!(require_adult("2008-05-06", midnight), Err(UNDERAGE));
+    }
+
+    #[test]
+    fn leap_day_birthdays_wait_for_march_in_non_leap_years() {
+        let march = 1_519_862_400; // 2018-03-01 UTC
+        assert_eq!(require_adult("2000-02-29", march - 1), Err(UNDERAGE));
+        assert_eq!(require_adult("2000-02-29", march), Ok(()));
+        assert_eq!(require_adult("2000-03-01", march), Ok(()));
+    }
 
     #[test]
     fn deletion_requires_current_password_and_matching_form() {

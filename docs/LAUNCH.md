@@ -112,6 +112,10 @@ Clearing a browser cookie leaves server data behind. Track deletions through bac
 
 Migration 0007 restricts the owner-run `close_market_account` function to the owner and app role. After a restore without privileges, reapply the final `REVOKE` and grant block from 0007 as `aegis_owner` before opening access. Test that the app can export and delete through the API and cannot directly rewrite chat history.
 
+### Age
+
+Marketplace accounts are for adults aged 18 and over. The server checks the birth date at sign-up or on the next visit for existing accounts. It stores only the confirmation time (`account_users.adult_confirmed_at`, Unix seconds) and discards the birth date. Have a lawyer review the age check and privacy notice before public launch.
+
 ## Monitoring and go/no-go
 
 Cap journal and database logs by size and time (start at 100 MB each, 7 days). Leave access logging off unless redacted. Exclude credentials, cookies, headers, request bodies, SQL parameters, chat, proof and CLI output. Check HTTPS and a database-backed browse request externally. Alert on downtime, 5xx spikes, repeated 429s, certificate expiry within 14 days, pool timeouts, disk above 80%, memory pressure or off-site backup age over 26 hours. Track p95 latency, connections, slow queries and growth.

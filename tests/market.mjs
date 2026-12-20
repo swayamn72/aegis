@@ -18,7 +18,7 @@ try {
       return {status:res.status(),body:await res.json()};
     };
     const password=randomUUID();
-    const login=await api('register',{username:name,password});
+    const login=await api('register',{username:name,password,birthDate:'1995-05-05'});
     assert.equal(login.status,200,JSON.stringify(login.body));
     assert.equal(login.body.token,undefined);
     assert.equal((await api('me')).body.username,name);
