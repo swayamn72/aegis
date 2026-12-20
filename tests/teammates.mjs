@@ -18,6 +18,8 @@ function client() {
 }
 
 const a=client(), b=client(), outsider=client();
+// The roles drill shares one database across tests: only count this test's players.
+const ours=list=>list.filter(p=>/^Team/.test(p.tag));
 const password=randomUUID();
 assert.deepEqual((await a('games')).games.map(g=>g.name),
   ['Tactical FPS','Battle royale','MOBA','Fighting','Sports','Racing','Card battler','Other']);
@@ -40,15 +42,15 @@ await a('team_matches',{},403);
 await b('team_profile',target,404);
 await a('team_card_save',{...sky,links:{instagram:'https://instagram.com.evil.io/TeamSky'}},400);
 await b('team_card_save',{...card,visible:true});
-assert.deepEqual((await b('team_matches')).matches,[]);
+assert.deepEqual(ours((await b('team_matches')).matches),[]);
 await b('team_invite',{recipient:'TeamSky'},403);
 await a('team_card_save',{...card,visible:true,game:'sports'});
-assert.deepEqual((await a('team_matches')).matches,[]);
+assert.deepEqual(ours((await a('team_matches')).matches),[]);
 await a('team_card_save',{...sky,links:{...links,x:'http://m.twitter.com/TeamSky/'}});
 assert.deepEqual((await a('team_card_get')).card,sky);
 assert.deepEqual((await b('team_profile',target)).profile,profile);
 await a('team_profile',target,404);
-const [first]=(await a('team_matches')).matches;
+const [first]=ours((await a('team_matches')).matches);
 assert.equal(first.score,100);
 assert.equal(first.tag,'TeamNova');
 assert.equal(first.account_id,undefined);
@@ -57,7 +59,7 @@ await a('team_invite',{...invite,note:'bad\n'},400);
 await a('team_invite',{...invite,note:'🎮'.repeat(141)},400);
 const {id}=await a('team_invite',invite);
 await b('team_invite',{recipient:'TeamSky'},409);
-assert.deepEqual((await a('team_matches')).matches,[]);
+assert.deepEqual(ours((await a('team_matches')).matches),[]);
 const [incoming]=(await b('team_invites')).incoming;
 assert.deepEqual(incoming,{id,tag:'TeamSky',status:'pending',note:invite.note,role:card.role,
   rankBand:card.rankBand,times:card.times,vibe:card.vibe,voice:card.voice,mascot:card.mascot});
@@ -72,7 +74,7 @@ await b('team_profile',target,404);
 await a('team_card_save',sky);
 await b('team_respond',{id,status:'accepted'},403);
 assert.equal((await a('team_invites')).outgoing[0].status,'pending');
-assert.deepEqual((await a('team_matches')).matches,[]);
+assert.deepEqual(ours((await a('team_matches')).matches),[]);
 assert.deepEqual((await b('team_invites')).incoming,[]);
 await a('team_messages',{id},403);
 
@@ -95,25 +97,25 @@ const secondPost=attempts.find(p=>p.id);
 const mine=(await a('team_my_posts')).posts;
 assert.equal(mine.length,2);
 assert.ok(mine.every(p=>p.expires-p.created===14*86400));
-assert.deepEqual((await a('team_posts',filter)).posts,[]);
+assert.deepEqual(ours((await a('team_posts',filter)).posts),[]);
 const page=await b('team_posts',{...filter,role:'support'});
 assert.equal(page.next,null);
-assert.equal(page.posts.length,1);
-const [listing]=page.posts;
+assert.equal(ours(page.posts).length,1);
+const [listing]=ours(page.posts);
 assert.equal(listing.id,firstPost.id);
 assert.equal(listing.tag,'TeamSky');
 assert.equal(listing.author,undefined);
 assert.equal(listing.note,post.note);
-assert.deepEqual((await b('team_posts',{...filter,after:{created:listing.created,id:listing.id}})).posts,[]);
+assert.deepEqual(ours((await b('team_posts',{...filter,after:{created:listing.created,id:listing.id}})).posts),[]);
 for (const extra of [{role:'entry'},{game:'sports'}]) {
-  assert.deepEqual((await b('team_posts',{...filter,...extra})).posts,[]);
+  assert.deepEqual(ours((await b('team_posts',{...filter,...extra})).posts),[]);
 }
 await b('team_posts',{...filter,role:'tank'},400);
-assert.equal((await b('team_posts',{...filter,kind:'need_team'})).posts[0].id,secondPost.id);
+assert.equal(ours((await b('team_posts',{...filter,kind:'need_team'})).posts)[0].id,secondPost.id);
 await b('team_post_close',secondPost,403);
 await a('team_post_close',secondPost);
 assert.equal((await a('team_my_posts')).posts.length,1);
-assert.deepEqual((await b('team_posts',{...filter,kind:'need_team'})).posts,[]);
+assert.deepEqual(ours((await b('team_posts',{...filter,kind:'need_team'})).posts),[]);
 const exported=await a('export');
 assert.equal(exported.team_posts.length,2);
 assert.deepEqual(exported.player_card.achievements,sky.achievements);
@@ -138,7 +140,7 @@ for (const api of [a,b]) {
 assert.deepEqual((await outsider('team_chats')).chats,[]);
 await a('team_card_save',{...sky,visible:false});
 assert.deepEqual((await b('team_profile',target)).profile,profile);
-assert.deepEqual((await b('team_posts',filter)).posts,[]);
+assert.deepEqual(ours((await b('team_posts',filter)).posts),[]);
 await a('team_card_save',sky);
 for (const op of ['team_post','team_ticket','team_messages']) await outsider(op,{...accepted,text:'no'},403);
 await a('team_post',{...accepted,text:'hello <b>'});
@@ -171,12 +173,12 @@ for (const api of [a,b]) {
 await b('team_invite',{recipient:'TeamSky'},403);
 await b('team_profile',target,404);
 await a('team_profile',{tag:'TeamNova'},404);
-assert.deepEqual((await b('team_posts',filter)).posts,[]);
-assert.equal((await outsider('team_posts',filter)).posts.length,1);
+assert.deepEqual(ours((await b('team_posts',filter)).posts),[]);
+assert.equal(ours((await outsider('team_posts',filter)).posts).length,1);
 assert.ok(!(await b('team_matches')).matches.some(p=>p.tag==='TeamMira'));
 assert.ok(!(await outsider('team_matches')).matches.some(p=>p.tag==='TeamNova'));
 assert.equal((await a('delete_account',{username:'TeamSky',password})).deleted,true);
-assert.deepEqual((await outsider('team_posts',filter)).posts,[]);
+assert.deepEqual(ours((await outsider('team_posts',filter)).posts),[]);
 assert.deepEqual((await b('export')).team_messages,[]);
 await outsider('team_profile',target,404);
 console.log('Passed profiles, matching, recruitment, exports, invite limits, silent declines, private chats, unread, reports and blocks.');

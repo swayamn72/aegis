@@ -63,13 +63,15 @@ fn fail(_: sqlx::Error) -> Fail {
 }
 
 /// Exclusion (23P01) or unique (23505) violations mean someone already holds that time.
+/// Racing inserts against an exclusion constraint can also end in a deadlock (40P01);
+/// PostgreSQL has rolled the loser back, so it is the same answer.
 fn booked(e: sqlx::Error) -> Fail {
     let code = e
         .as_database_error()
         .and_then(|d| d.code())
         .map(|c| c.into_owned());
     match code.as_deref() {
-        Some("23P01" | "23505") => (409, "That time is already booked."),
+        Some("23P01" | "23505" | "40P01") => (409, "That time is already booked."),
         _ => fail(e),
     }
 }
