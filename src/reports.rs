@@ -89,7 +89,29 @@ pub async fn handle(db: &PgPool, op: &str, me: &str, input: &Value, now: i64) ->
     let account = id(&input["targetId"])?;
     let request = id(&input["requestId"])?;
     let report = (op == "report").then(|| details(input)).transpose()?;
-    let other = target(db, me, account, request).await?;
+    let other = if let Some(tag) = input.get("target") {
+        let tag = tag
+            .as_str()
+            .filter(|s| {
+                crate::accounts::valid_username(s) && account.is_none() && request.is_none()
+            })
+            .ok_or((400, "Choose one player tag."))?;
+        // Tag reports cover teammate matching only: a visible card or an invite between the pair.
+        sqlx::query_scalar(
+            "SELECT u.id FROM account_users u WHERE u.username_key=$1 AND u.id<>$2
+             AND (EXISTS (SELECT 1 FROM player_cards c WHERE c.account_id=u.id AND c.visible)
+               OR EXISTS (SELECT 1 FROM team_invites t WHERE least(t.sender,t.recipient)=least(u.id,$2)
+                          AND greatest(t.sender,t.recipient)=greatest(u.id,$2)))",
+        )
+            .bind(tag.to_ascii_lowercase())
+            .bind(me)
+            .fetch_optional(db)
+            .await
+            .map_err(|_| DB_ERROR)?
+            .ok_or((404, "Player not found."))?
+    } else {
+        target(db, me, account, request).await?
+    };
     if let Some((reason, note)) = report {
         let result = sqlx::query(
             "INSERT INTO reports (reporter, target, request_id, reason, note, created)
@@ -209,6 +231,8 @@ mod tests {
                 json!({"reason":"other","targetId":me.to_uppercase()}),
                 json!({"reason":"other","requestId":"invalid"}),
                 json!({"reason":"other","targetId":42}),
+                json!({"reason":"other","target":"bad tag"}),
+                json!({"reason":"other","target":"Valid","requestId":me}),
             ] {
                 assert_eq!(handle(&db, op, me, &input, 0).await.unwrap_err().0, 400);
             }

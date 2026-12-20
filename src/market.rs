@@ -142,8 +142,12 @@ pub async fn init() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 // Restricted to local operators with access to the database. Never served over HTTP.
-pub async fn admin(cmd: &str, tag: &str) -> Outcome {
+pub async fn admin(cmd: &str, args: &[String]) -> Outcome {
     let db = pool().ok_or(DB_ERROR)?;
+    if matches!(cmd, "games" | "game-add" | "game-hide" | "game-show") {
+        return crate::teammates::admin(db, cmd, args).await;
+    }
+    let tag = args.first().map(String::as_str).unwrap_or_default();
     if cmd == "pending" {
         let pending:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c) FROM coach_profiles c WHERE status='pending' ORDER BY updated LIMIT 100")
             .fetch_all(db).await.map_err(|_|DB_ERROR)?;
@@ -155,7 +159,7 @@ pub async fn admin(cmd: &str, tag: &str) -> Outcome {
     if !matches!(cmd, "verify" | "unverify") {
         return Err((
             400,
-            "Use pending, approve, reject, verify, unverify, reports or resolve.",
+            "Use pending, approve, reject, verify, unverify, reports, resolve, games, game-add, game-hide or game-show.",
         ));
     }
     let verified = cmd == "verify";
@@ -196,6 +200,7 @@ async fn action(
     let name = body["username"].as_str().unwrap_or_default().trim();
     // Share the existing per-IP and per-session write budget.
     let bucket = match op {
+        "team_card_save" | "team_invite" | "team_respond" | "team_post" => "post",
         "report" | "block" | "unblock" | "review" | "export" | "delete_account" => "post",
         _ => op,
     };
@@ -238,6 +243,9 @@ async fn action(
             Some((_, name)) => Ok(user_info(db, &name).await?),
             None => Ok(Value::Null),
         };
+    }
+    if op == "games" {
+        return Ok(crate::teammates::games(db).await?);
     }
     let (id, name) = actor.ok_or((401, "Sign in to continue."))?;
     if op == "export" {
@@ -309,6 +317,9 @@ async fn action(
             .bind(room).fetch_all(db).await.map_err(|_|DB_ERROR)?;
         rows.reverse();
         return Ok(json!({"messages":rows,"blocked":blocked,"readOnly":read_only}));
+    }
+    if op.starts_with("team_") {
+        return crate::teammates::handle(db, op, &id, &body, now).await;
     }
     Ok(coaches::handle(db, op, Some((&id, &name)), &body, now).await?)
 }

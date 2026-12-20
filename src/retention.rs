@@ -18,6 +18,8 @@ struct Cutoffs {
     history: i64,
     usage: i64,
     devices: i64,
+    team_invites: i64,
+    team_messages: i64,
 }
 
 impl Cutoffs {
@@ -28,6 +30,8 @@ impl Cutoffs {
             history: now - 90 * DAY,
             usage: now.div_euclid(DAY) - 7,
             devices: now - 365 * DAY,
+            team_invites: now - 30 * DAY,
+            team_messages: now - 365 * DAY,
         }
     }
 }
@@ -41,6 +45,11 @@ const PROFILES: &str = "status = 'rejected' AND updated < $1";
 const REPORTS: &str = "status = 'resolved' AND coalesce(resolved_at, created) < $1";
 const USAGE: &str = "day < $1";
 const DEVICES: &str = "updated_at < to_timestamp($1::bigint)";
+// Expiry is created + 14 days. Account closure cascades immediately.
+const TEAM_END: &str = "coalesce(decided, created + 1209600)";
+const TEAM_IDLE: &str = "sent_at < $1 AND NOT EXISTS (
+    SELECT 1 FROM team_messages recent WHERE recent.invite = team_messages.invite
+    AND recent.sent_at >= $1)";
 const LOG: &str = "changed_at < ((to_timestamp($1::bigint) AT TIME ZONE 'UTC'
                    - interval '12 months') AT TIME ZONE 'UTC')";
 
@@ -226,6 +235,7 @@ pub async fn purge(db: &PgPool, preview: bool) -> Result<Value, sqlx::Error> {
         .await?;
     let c = Cutoffs::new(now);
     let mut counts = json!({});
+    let ended = format!("status <> 'accepted' AND {TEAM_END} < $1");
     for (table, key, order, filter, cutoff) in [
         (
             "account_sessions",
@@ -259,6 +269,14 @@ pub async fn purge(db: &PgPool, preview: bool) -> Result<Value, sqlx::Error> {
         ("verification_log", "ctid", "changed_at", LOG, c.now),
         ("ai_usage", "actor", "day", USAGE, c.usage),
         ("player_devices", "id", "updated_at", DEVICES, c.devices),
+        ("team_invites", "id", TEAM_END, &ended, c.team_invites),
+        (
+            "team_messages",
+            "seq",
+            "sent_at",
+            TEAM_IDLE,
+            c.team_messages,
+        ),
     ] {
         counts[table] = sweep(db, preview, table, key, order, filter, cutoff)
             .await?
@@ -305,6 +323,14 @@ mod tests {
         assert_eq!(c.rejected, 370 * DAY + 123);
         assert_eq!(c.history, 310 * DAY + 123);
         assert_eq!(c.devices, 35 * DAY + 123);
+    }
+
+    #[test]
+    fn team_windows_start_at_decision_or_expiry_and_last_message() {
+        let c = Cutoffs::new(400 * DAY + 123);
+        assert_eq!(c.team_invites, 370 * DAY + 123);
+        assert_eq!(c.team_invites - 14 * DAY, 356 * DAY + 123);
+        assert_eq!(c.team_messages, 35 * DAY + 123);
     }
 
     #[test]

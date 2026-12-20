@@ -193,12 +193,12 @@ function drawWork({homework}) {
 function chooseGoal(value) {
   if (value==='coach') return go('coaches');
   if (value==='teach') return go('coaches',{start:'apply'});
+  if (value==='teammates') return go('coaches',{start:'teammates'});
   const body=modal('Coming soon');
   const image=node('img','','thinking');
   image.src='./aegi-think.webp';
   image.alt='Aegi';
-  const feature=value==='pro'?'practice with a pro':'teammate matching';
-  body.append(image,node('p','Aegi is still building '+feature+'. It’s coming soon.'),
+  body.append(image,node('p','Aegi is still building practice with a pro. It’s coming soon.'),
     action('OK',()=>sheet.close(),'primary'));
 }
 
