@@ -235,6 +235,18 @@ function training() {
   return openHome(saved, showProfile);
 }
 
+document.addEventListener('aegis-account', event => {
+  event.detail.reload = openHome(saved, showProfile, async () => {
+    const profile = readProfile(await loadProfile());
+    if (!profile) {
+      location.reload();
+      return;
+    }
+    // The open marketplace also holds this profile.
+    return Object.assign(saved, profile);
+  });
+});
+
 $('return-home').addEventListener('click', training);
 document.addEventListener('aegis-back', event => {
   if (!$('onboarding').hidden && !$('complete').hidden) {

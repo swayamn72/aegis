@@ -111,3 +111,40 @@ html:has(#home:not([hidden])) { background:#16113a; }
   #goals button:hover,#previews button:hover { outline:2px solid white; outline-offset:2px; }
   #home nav button:hover { color:white; }
 }
+
+#market .account-form {
+  --pad:clamp(16px,5vw,28px);
+  display:grid; gap:14px; max-width:448px; margin:16px auto; padding:var(--pad);
+  background:var(--surface); border:1px solid var(--edge); border-radius:26px;
+  box-shadow:inset 0 1px #ffffff26,0 12px 30px #09052245;
+}
+.account-sky {
+  margin:calc(-1 * var(--pad)) calc(-1 * var(--pad)) 0; border-radius:25px 25px 0 0;
+  background:linear-gradient(transparent 55%,var(--card2)),url('./sky.webp') center 45% / cover;
+}
+.account-sky img { display:block; margin:auto; width:clamp(76px,22vw,102px); aspect-ratio:1; object-fit:contain; }
+.account-form h2 { text-align:center; font-size:clamp(24px,6vw,29px); }
+.account-form h2 + p { text-align:center; }
+.account-form label { font-size:15px; font-weight:700; min-width:0; }
+.account-form :is(#birth-hint,.account-hint) { font-size:14px; color:var(--faint); margin-top:6px; }
+#market .account-form input { min-width:0; min-height:48px; font-size:16px; font-weight:500; border-radius:14px; }
+#market .account-form input:focus { border-color:var(--mint); outline:2px solid var(--mint); outline-offset:2px; }
+#market .account-form input[aria-invalid] { border-color:var(--coral); outline-color:var(--coral); }
+#market .account-form .primary {
+  min-height:50px; border-radius:16px; background:var(--candy);
+  box-shadow:inset 0 2px 1px #ffffff57,0 4px 0 #10093566;
+}
+.account-form .text-link { color:var(--mint); font-size:15px; }
+.account-form [aria-controls=delete-account] { color:var(--coral); }
+.account-form #delete-account { padding-top:14px; border-top:1px solid var(--edge); }
+#market #delete-account .primary { background:linear-gradient(115deg,var(--coral),var(--pink)); }
+#market :is(.account-form,.market-bar) [role=alert]:not(:empty),#market .account-form[role=alert] {
+  display:flex; align-items:flex-start; gap:9px; color:var(--coral); background:var(--page);
+  font-size:15px; font-weight:700; line-height:1.45; padding:12px; border-radius:14px;
+  scroll-margin-block:12px calc(98px + var(--bottom));
+}
+#market :is(.account-form,.market-bar) [role=alert]:not(:empty)::before,#market .account-form[role=alert]::before {
+  content:'!'; flex:none; width:18px; line-height:18px; margin-top:2px; text-align:center;
+  color:var(--page); background:var(--coral); font-weight:850; border-radius:50%;
+}
+.account-form :is([role=status],[role=alert]):empty { display:none; }

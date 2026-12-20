@@ -1,4 +1,4 @@
-//! Per-installation training data and a bounded, opt-in Claude relay.
+//! Browser and account training data and a bounded, opt-in Claude relay.
 use super::{JSON, PLAIN, claude, profile_id, response};
 use hyper::{Body, Method, Request, Response, StatusCode, body::HttpBody, header::CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,84 @@ use uuid::Uuid;
 
 // Serialize short read/replace sections only. No lock is held during inference.
 static WRITE: Mutex<()> = Mutex::const_new(());
+
+pub async fn account(req: &Request<Body>) -> io::Result<Option<String>> {
+    let token = crate::market::session_token(req.headers());
+    let Some(db) = crate::market::pool().filter(|_| !token.is_empty()) else {
+        return Ok(None);
+    };
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_secs() as i64;
+    Ok(crate::accounts::resolve(db, token, now)
+        .await
+        .map_err(io::Error::other)?
+        .map(|(id, _)| id))
+}
+
+#[derive(Debug, PartialEq)]
+enum FirstUse {
+    Link(Uuid),
+    Create,
+}
+
+fn first_use(signed_in: bool, found: bool, browser: Option<Uuid>) -> Option<FirstUse> {
+    if !signed_in || found {
+        return None;
+    }
+    Some(browser.map_or(FirstUse::Create, FirstUse::Link))
+}
+
+// Query by account_id directly on the hot path. Only a miss needs to try linking.
+pub async fn device_query<T, F: Future<Output = Result<Option<T>, sqlx::Error>>>(
+    db: &sqlx::PgPool,
+    account: Option<&str>,
+    browser: Option<Uuid>,
+    query: impl Fn() -> F,
+) -> io::Result<Option<T>> {
+    let result = query().await.map_err(io::Error::other)?;
+    let Some(action) = first_use(account.is_some(), result.is_some(), browser) else {
+        return Ok(result);
+    };
+    let id = Uuid::new_v4().to_string();
+    let mut linked = false;
+    if let FirstUse::Link(browser) = action {
+        // Move the claimed row off the browser key and leave its pre-login snapshot
+        // there atomically. The cookie never grants access to later account writes.
+        let claim = sqlx::query(
+            "WITH claimed AS (
+               UPDATE player_devices SET account_id=$1,id=$3
+               WHERE id=$2 AND account_id IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM player_devices WHERE account_id=$1)
+               RETURNING profile,training,revision,updated_at
+             )
+             INSERT INTO player_devices(id,profile,training,revision,updated_at)
+             SELECT $2,profile,training,revision,updated_at FROM claimed",
+        )
+        .bind(account)
+        .bind(browser.to_string())
+        .bind(&id)
+        .execute(db)
+        .await;
+        match claim {
+            Ok(done) => linked = done.rows_affected() == 1,
+            Err(e)
+                if e.as_database_error()
+                    .is_some_and(|e| e.is_unique_violation()) =>
+            {
+                // A different browser won. Read its record in a fresh snapshot.
+                return query().await.map_err(io::Error::other);
+            }
+            Err(e) => return Err(io::Error::other(e)),
+        }
+    }
+    if !linked {
+        sqlx::query("INSERT INTO player_devices(id,account_id) VALUES ($1,$2) ON CONFLICT(account_id) DO NOTHING")
+            .bind(id).bind(account).execute(db).await.map_err(io::Error::other)?;
+    }
+    query().await.map_err(io::Error::other)
+}
 
 async fn replace(path: &Path, value: &impl Serialize) -> io::Result<()> {
     let temp = path.with_extension(Uuid::new_v4().to_string());
@@ -67,16 +145,8 @@ pub async fn route(mut req: Request<Body>) -> io::Result<Response<Body>> {
     let browser = profile_id(&req);
     if chat && req.method() == Method::POST {
         // Native clients carry a random installation id. It can only access chat.
-        let actor = if let Some(db) = crate::market::pool() {
-            let token = crate::market::session_token(req.headers());
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_err(io::Error::other)?
-                .as_secs() as i64;
-            let Some((id, _)) = crate::accounts::resolve(db, token, now)
-                .await
-                .map_err(io::Error::other)?
-            else {
+        let actor = if crate::market::pool().is_some() {
+            let Some(id) = account(&req).await? else {
                 return Ok(error(StatusCode::UNAUTHORIZED));
             };
             id
@@ -96,11 +166,12 @@ pub async fn route(mut req: Request<Body>) -> io::Result<Response<Body>> {
         };
         return send(actor, body).await;
     }
-    let Some(id) = browser else {
-        return Ok(error(StatusCode::UNAUTHORIZED));
-    };
     if chat || !matches!(*req.method(), Method::GET | Method::PUT) {
         return Ok(error(StatusCode::METHOD_NOT_ALLOWED));
+    }
+    let account = account(&req).await?;
+    if browser.is_none() && account.is_none() {
+        return Ok(error(StatusCode::UNAUTHORIZED));
     }
     let update = if req.method() == Method::PUT {
         match read_body(&mut req, 512 * 1024).await {
@@ -111,33 +182,44 @@ pub async fn route(mut req: Request<Body>) -> io::Result<Response<Body>> {
     } else {
         None
     };
-    let path = format!(".aegis/{id}.training.json");
     if let Some(pool) = crate::market::pool() {
-        let id = id.to_string();
+        let id = browser.map(|id| id.to_string());
+        let account = account.as_deref();
         let mut doc = if let Some(update) = update {
             let rev = Uuid::new_v4().to_string();
-            let changed = sqlx::query(
-                "UPDATE player_devices SET training=$2,revision=$3,updated_at=now()
-              WHERE id=$1 AND revision IS NOT DISTINCT FROM $4",
-            )
-            .bind(id)
-            .bind(&update["data"])
-            .bind(&rev)
-            .bind(update["revision"].as_str())
-            .execute(pool)
-            .await
-            .map_err(io::Error::other)?;
-            if changed.rows_affected() != 1 {
+            let changed = device_query(pool, account, browser, || async {
+                sqlx::query_scalar::<_, String>(
+                    "UPDATE player_devices SET training=$3,revision=$4,updated_at=now()
+                     WHERE (account_id=$1 OR ($1 IS NULL AND id=$2 AND account_id IS NULL))
+                       AND revision IS NOT DISTINCT FROM $5 RETURNING id",
+                )
+                .bind(account)
+                .bind(&id)
+                .bind(&update["data"])
+                .bind(&rev)
+                .bind(update["revision"].as_str())
+                .fetch_optional(pool)
+                .await
+            })
+            .await?;
+            if changed.is_none() {
                 return Ok(error(StatusCode::CONFLICT));
             }
             json!({"revision":rev})
         } else {
-            let record:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('revision',revision,'data',training) FROM player_devices WHERE id=$1")
-                .bind(&id).fetch_optional(pool).await.map_err(io::Error::other)?;
+            let record = device_query(pool, account, browser, || async {
+                sqlx::query_scalar::<_,Value>(
+                    "SELECT jsonb_build_object('revision',revision,'data',training) FROM player_devices
+                     WHERE account_id=$1 OR ($1 IS NULL AND id=$2 AND account_id IS NULL)",
+                )
+                .bind(account).bind(&id).fetch_optional(pool).await
+            }).await?;
             let mut current = record.unwrap_or(json!({"revision":null,"data":null}));
             if current["revision"].is_null()
+                && account.is_none()
+                && let Some(id) = browser
                 && std::env::var("AEGIS_LOCAL_HTTP").as_deref() == Ok("1")
-                && let Ok(old) = fs::read(&path).await
+                && let Ok(old) = fs::read(format!(".aegis/{id}.training.json")).await
             {
                 let old: Value = serde_json::from_slice(&old)?;
                 current["data"] = old["data"].clone();
@@ -147,6 +229,10 @@ pub async fn route(mut req: Request<Body>) -> io::Result<Response<Body>> {
         doc["cloud"] = json!(claude::configured());
         return Ok(response(StatusCode::OK, JSON, serde_json::to_vec(&doc)?));
     }
+    let Some(id) = browser else {
+        return Ok(error(StatusCode::UNAUTHORIZED));
+    };
+    let path = format!(".aegis/{id}.training.json");
     let _guard = WRITE.lock().await;
     let mut doc: Value = match fs::read(&path).await {
         Ok(bytes) => serde_json::from_slice(&bytes)?,
@@ -336,6 +422,22 @@ async fn reserve_pg(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn guests_and_existing_accounts_never_claim_a_browser() {
+        let browser = Some(Uuid::new_v4());
+        assert_eq!(first_use(false, false, browser), None);
+        assert_eq!(first_use(false, true, browser), None);
+        assert_eq!(first_use(true, true, browser), None);
+        assert_eq!(first_use(true, true, None), None);
+    }
+
+    #[test]
+    fn new_accounts_claim_guest_progress_or_start_empty() {
+        let id = Uuid::new_v4();
+        assert_eq!(first_use(true, false, Some(id)), Some(FirstUse::Link(id)));
+        assert_eq!(first_use(true, false, None), Some(FirstUse::Create));
+    }
+
     #[test]
     fn quota_survives_restart_and_resets_at_local_midnight() {
         let mut u = Usage::default();

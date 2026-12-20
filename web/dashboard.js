@@ -343,7 +343,7 @@ document.addEventListener('aegis-back',event=>{
   event.preventDefault();
 });
 
-export async function openHome(saved, onProfile) {
+export async function openHome(saved, onProfile, reloadProfile) {
   profile=saved;
   $('onboarding').hidden=true;
   $('home').hidden=false;
@@ -351,6 +351,7 @@ export async function openHome(saved, onProfile) {
   $('notice').textContent='Opening Aegis…';
   $('profile').onclick=()=>{leaveHome?.();leaveMarket?.();onProfile();};
   try {
+    if (reloadProfile && !await reloadProfile()) return;
     const doc=await loadTraining();
     cloud=doc.cloud;
     state=openTraining(doc.data,profile);
@@ -358,8 +359,11 @@ export async function openHome(saved, onProfile) {
     $('home').removeAttribute('aria-busy');
     $('home').classList.remove('failed');
     showGoals($('goals'),goals,profile.goal,chooseGoal);
-    go('home');
-    $('welcome').focus({preventScroll:true});
+    if (reloadProfile && view==='coaches') draw();
+    else {
+      go('home');
+      $('welcome').focus({preventScroll:true});
+    }
     try {await setReminder(state.reminder);}
     catch (error) {warn(error);}
   } catch (error) {
@@ -367,6 +371,6 @@ export async function openHome(saved, onProfile) {
     $('home').removeAttribute('aria-busy');
     $('home').classList.add('failed');
     $('notice').replaceChildren(node('p','Could not load training. Your saved progress is untouched.'),
-      action('Try again',()=>openHome(saved,onProfile),'outline'));
+      action('Try again',()=>openHome(saved,onProfile,reloadProfile),'outline'));
   }
 }
