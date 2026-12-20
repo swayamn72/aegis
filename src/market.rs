@@ -174,16 +174,6 @@ pub async fn admin(cmd: &str, tag: &str) -> Outcome {
     Ok(json!({"username":tag,"verified":verified}))
 }
 
-async fn user_info(db: &PgPool, name: &str) -> Outcome {
-    let verified: bool =
-        sqlx::query_scalar("SELECT verified FROM account_users WHERE username_key=$1")
-            .bind(name.to_ascii_lowercase())
-            .fetch_one(db)
-            .await
-            .map_err(|_| DB_ERROR)?;
-    Ok(json!({"username":name,"verified":verified}))
-}
-
 async fn action(
     db: &PgPool,
     body: Value,
@@ -194,9 +184,12 @@ async fn action(
     let op = body["action"].as_str().unwrap_or_default();
     let token = session_token(headers);
     let name = body["username"].as_str().unwrap_or_default().trim();
+    let birth = body["birthDate"].as_str().unwrap_or_default();
     // Share the existing per-IP and per-session write budget.
     let bucket = match op {
-        "report" | "block" | "unblock" | "review" | "export" | "delete_account" => "post",
+        "report" | "block" | "unblock" | "review" | "export" | "delete_account" | "confirm_age" => {
+            "post"
+        }
         _ => op,
     };
     limits::check(bucket, peer, headers, name, token).map_err(|seconds| {
@@ -207,14 +200,10 @@ async fn action(
             .try_acquire()
             .map_err(|_| ActionError::Limited(1, "Please retry in a moment."))?;
         let pass = body["password"].as_str().unwrap_or_default();
-        let data = if op == "register" {
-            accounts::register(db, name, pass, now).await?
-        } else {
-            accounts::login(db, name, pass, now).await?
-        };
-        let mut user = user_info(db, data["username"].as_str().ok_or(DB_ERROR)?).await?;
-        user["token"] = data["token"].clone();
-        return Ok(user);
+        if op == "register" {
+            return Ok(accounts::register(db, name, pass, birth, now).await?);
+        }
+        return accounts::login(db, name, pass, now).await;
     }
     if op == "logout" {
         accounts::logout(db, token).await.map_err(|_| DB_ERROR)?;
@@ -227,19 +216,20 @@ async fn action(
             .await
             .map_err(|_| DB_ERROR)?
     };
-    if matches!(op, "browse" | "detail") {
-        let viewer = actor
-            .as_ref()
-            .map(|(id, name)| (id.as_str(), name.as_str()));
-        return Ok(coaches::handle(db, op, viewer, &body, now).await?);
+    if actor.is_none() && matches!(op, "browse" | "detail") {
+        return Ok(coaches::handle(db, op, None, &body, now).await?);
     }
     if op == "me" {
-        return match actor {
-            Some((_, name)) => Ok(user_info(db, &name).await?),
-            None => Ok(Value::Null),
-        };
+        return Ok(json!(actor.map(|(_, user)| user)));
     }
-    let (id, name) = actor.ok_or((401, "Sign in to continue."))?;
+    let (id, user) = actor.ok_or((401, "Sign in to continue."))?;
+    if !user.adult && !matches!(op, "export" | "delete_account" | "confirm_age") {
+        return Err((403, "Confirm your age to continue.").into());
+    }
+    if op == "confirm_age" {
+        return Ok(accounts::confirm_age(db, &id, birth, now).await?);
+    }
+    let name = user.username;
     if op == "export" {
         return Ok(accounts::export(db, &id, &body).await?);
     }

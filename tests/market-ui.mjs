@@ -36,6 +36,7 @@ async function profile(goal,handle) {
   await p.getByRole('button',{name:'Create an account'}).click();
   await p.fill('input[name=username]',handle);
   await p.fill('input[name=password]',randomUUID());
+  await p.fill('input[name=birthDate]','1995-05-05');
   await p.getByRole('button',{name:'Create account'}).click();
   await p.getByText('@'+handle).waitFor();
   const api=async(action,params={})=>{const r=await p.request.post(base+'/api/market',{data:{action,...params}});return {status:r.status(),body:await r.json().catch(()=>null)};};

@@ -49,7 +49,7 @@ async function profile(goal,handle) {
   await p.fill('#handle',handle);
   await p.click('#submit');
   await p.locator('nav [data-view=coaches]').waitFor();
-  await api(p.request,'register',{username:handle,password:randomUUID()});
+  await api(p.request,'register',{username:handle,password:randomUUID(),birthDate:'1995-05-05'});
   await p.click('nav [data-view=coaches]');
   await p.getByText('@'+handle,{exact:true}).waitFor();
   return p;
@@ -60,7 +60,7 @@ async function registrationLimit() {
   const client=await request.newContext();
   try {
     for (let i=3;i<=6;i++) {
-      const body=await api(client,'register',{username:'Limit'+run+i,password:randomUUID()},i===6?429:200);
+      const body=await api(client,'register',{username:'Limit'+run+i,password:randomUUID(),birthDate:'1995-05-05'},i===6?429:200);
       if (i===6) assert.equal(body.error,'Too many requests. Please try again later.');
     }
   } finally { await client.dispose(); }

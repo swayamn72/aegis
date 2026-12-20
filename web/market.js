@@ -47,6 +47,12 @@ async function downloadData(username,status,part) {
   return part.after?downloadPart(part.after,number+1):downloadPart();
 }
 
+function birthField() {
+  const today=new Date().toISOString().slice(0,10);
+  return `<label>Date of birth<input name="birthDate" type="date" required min="1900-01-01" max="${today}" autocomplete="off" aria-describedby="birth-hint"></label>
+    <p id="birth-hint">You must be 18 or older. We only keep confirmation that you are, not your birth date.</p>`;
+}
+
 export function mountMarket(root,profile,{start}={}) {
   let user=null, leave, closed=false;
   const bar=document.createElement('div');
@@ -88,6 +94,10 @@ export function mountMarket(root,profile,{start}={}) {
       catch (error) {sign.textContent='Retry sign out';sign.disabled=false;}
     };
     bar.append(sign);
+    if (user?.adult===false && mount!==settings) {
+      leave=null;
+      return confirmAge(panel,()=>show(mount,request));
+    }
     const cleanup=mount(panel,{api,user,openDirectory,openApplication,openRequests,openAccount,
       openChat:r=>show(chat,r),socketURL,request});
     leave=typeof cleanup==='function'?cleanup:null;
@@ -145,7 +155,39 @@ export function mountMarket(root,profile,{start}={}) {
       }
     }).catch(error=>{status.textContent=error.message;});
   }
-  function settings(target,{user:{username}}) {
+  function confirmAge(target,next) {
+    target.className='tile account-form';
+    target.innerHTML=`<form>
+      <h2 tabindex="-1">Confirm your age</h2>
+      ${birthField()}
+      <p role="alert"></p>
+      <button class="primary">Confirm</button>
+      <button type="button" class="text-link" hidden>Delete my account</button>
+    </form>`;
+    const form=target.querySelector('form');
+    const alert=form.querySelector('[role=alert]');
+    const [confirm,remove]=form.querySelectorAll('button');
+    form.querySelector('h2').focus();
+    remove.onclick=()=>show(settings,'delete');
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if (confirm.disabled) return;
+      confirm.disabled=true;
+      remove.hidden=true;
+      alert.textContent='';
+      try {
+        await api('confirm_age',{birthDate:form.elements.birthDate.value});
+        if (!target.isConnected) return;
+        user.adult=true;
+        next();
+      } catch (error) {
+        alert.textContent=error.message;
+        remove.hidden=error.message!=='Aegis accounts are for players 18 and older.';
+        confirm.disabled=false;
+      }
+    };
+  }
+  function settings(target,{user:{username},request}) {
     target.className='tile account-form';
     target.innerHTML=`<h2 tabindex="-1">Account</h2>
       <p>Your download includes private marketplace data, including any coach evidence.</p>
@@ -189,6 +231,7 @@ export function mountMarket(root,profile,{start}={}) {
       (form.hidden?remove:form.elements.password).focus();
     };
     cancel.onclick=remove.onclick;
+    if (request==='delete') remove.click();
     form.onsubmit=async event=>{
       event.preventDefault();
       if (submit.disabled || form.elements.confirm.value!=='DELETE') return;
@@ -227,6 +270,7 @@ export function mountMarket(root,profile,{start}={}) {
         <p>One account for playing and coaching. Training progress stays on this device.</p>
         <label>Username<input name="username" required pattern="[a-zA-Z0-9_]{3,20}" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
         <label>Password<input type="password" name="password" required minlength="10" maxlength="128" autocomplete="current-password"></label>
+        <div hidden></div>
         <p role="alert"></p>
         <button class="primary">Sign in</button>
         <button type="button" class="text-link">Create an account</button>
@@ -236,6 +280,7 @@ export function mountMarket(root,profile,{start}={}) {
       const swap=form.querySelector('.text-link');
       const alert=form.querySelector('[role=alert]');
       const password=form.elements.password;
+      const birth=form.querySelector('div');
       form.elements.username.value=profile.handle;
       swap.onclick=()=>{
         register=!register;
@@ -243,6 +288,8 @@ export function mountMarket(root,profile,{start}={}) {
         form.querySelector('h2').textContent=button.textContent;
         swap.textContent=register?'I already have an account':'Create an account';
         password.autocomplete=register?'new-password':'current-password';
+        birth.hidden=!register;
+        birth.innerHTML=register?birthField():'';
         alert.textContent=register?'Use 3–20 letters, numbers or underscores and a password of at least 10 characters.':'';
       };
       form.onsubmit=async event=>{
