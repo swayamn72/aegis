@@ -74,7 +74,7 @@ try {
   await p.getByText('My sessions',{exact:true}).click();
   await p.getByText('Open session chat',{exact:true}).click();
   await p.getByText('Practice at 8',{exact:true}).waitFor();
-  await p.click('nav [data-view=today]');
+  await p.click('nav [data-view=home]');
   admin('unverify',coach.name);
   assert.equal((await a.api('browse')).body.coaches[0].verified,false);
   await winner.api('logout');
