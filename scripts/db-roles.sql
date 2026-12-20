@@ -41,6 +41,8 @@ BEGIN;
   GRANT SELECT, INSERT ON reviews TO aegis_app;
   GRANT SELECT ON deleted_usernames TO aegis_app;
   GRANT EXECUTE ON FUNCTION close_market_account(TEXT, BYTEA, TEXT) TO aegis_app;
+  -- 0009. Instances claim ticket nonces and sweep expired ones.
+  GRANT SELECT (expires), INSERT, DELETE ON live_tickets TO aegis_app;
 
   GRANT SELECT, UPDATE (status) ON coach_profiles TO aegis_operator;
   GRANT SELECT (id, username, username_key), UPDATE (verified) ON account_users TO aegis_operator;

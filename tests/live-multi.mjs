@@ -63,7 +63,7 @@ const texts=(await client(A)('messages',{id})).status;
 assert.equal(texts,401);
 assert.deepEqual((await player('messages',{id})).body.messages.map(m=>m.text),['from A','from B']);
 
-// Tickets are single-use per instance; a replay on the minting instance fails.
+// Tickets are single-use across instances; a replay on either instance fails.
 const ticket=(await player('ticket',{id})).body.ticket;
 (await socket(B,ticket)).close();
 const replay=new WebSocket(B.replace('http','ws')+'/api/live');
@@ -72,11 +72,11 @@ replay.send(ticket);
 const [first]=await Promise.race([once(replay,'message'),once(replay,'close')]);
 assert.notEqual(first?.data,'ready','replayed ticket accepted on the same instance');
 replay.close();
-// Report (don't fail) whether the same used ticket still opens a socket on the other instance.
+// The other instance refuses it too: the used nonce is recorded in the shared database.
 const cross=new WebSocket(A.replace('http','ws')+'/api/live');
 await once(cross,'open',{signal:AbortSignal.timeout(7000)});
 cross.send(ticket);
 const [other]=await Promise.race([once(cross,'message'),once(cross,'close')]);
-console.log('Cross-instance replay of a used ticket within 30 s:',other?.data==='ready'?'ACCEPTED':'refused');
+assert.notEqual(other?.data,'ready','used ticket accepted on the other instance');
 cross.close(); playerSocket.close(); coachSocket.close();
-console.log('Passed two-instance chat: shared sessions, cross-instance tickets, LISTEN/NOTIFY fan-out both ways, replay refused.');
+console.log('Passed two-instance chat: shared sessions, cross-instance tickets, LISTEN/NOTIFY fan-out both ways, replay refused on both instances.');

@@ -47,6 +47,7 @@ const PING_EVERY: Duration = Duration::from_secs(25);
 const IDLE_LIMIT: Duration = Duration::from_secs(60);
 const SEND_WAIT: Duration = Duration::from_secs(10);
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
+const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
 static TICKETS: LazyLock<Tickets> = LazyLock::new(|| {
     let key = match std::env::var("AEGIS_TICKET_SECRET") {
@@ -95,7 +96,14 @@ impl Tickets {
         format!("{body}.{}", hex::encode(tag))
     }
 
+    #[cfg(test)]
     fn redeem(&self, ticket: &str, now: u64) -> Option<String> {
+        self.check(ticket, now).map(|claim| claim.room)
+    }
+
+    /// Verifies the ticket and burns its nonce on this instance.
+    /// `claim_shared` then burns it for every instance.
+    fn check(&self, ticket: &str, now: u64) -> Option<Claim> {
         let (body, signature) = ticket.rsplit_once('.')?;
         let mut tag = [0; 32];
         hex::decode_to_slice(signature, &mut tag).ok()?;
@@ -116,7 +124,49 @@ impl Tickets {
         if redeemed.len() >= MAX_TICKETS || !redeemed.insert((expires, nonce)) {
             return None;
         }
-        Some(room.to_owned())
+        Some(Claim {
+            room: room.to_owned(),
+            nonce,
+            expires,
+        })
+    }
+}
+
+struct Claim {
+    room: String,
+    nonce: Uuid,
+    expires: u64,
+}
+
+/// One row per redeemed nonce. Fails closed: chat needs the database anyway.
+async fn claim_shared(db: &PgPool, claim: &Claim) -> bool {
+    let Ok(expires) = i64::try_from(claim.expires) else {
+        return false;
+    };
+    sqlx::query(
+        "INSERT INTO live_tickets (nonce, expires) VALUES ($1::uuid, $2) ON CONFLICT DO NOTHING",
+    )
+    .bind(claim.nonce.to_string())
+    .bind(expires)
+    .execute(db)
+    .await
+    .is_ok_and(|done| done.rows_affected() == 1)
+}
+
+async fn sweep(db: &PgPool) {
+    let mut every = interval(SWEEP_EVERY);
+    every.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        every.tick().await;
+        let cutoff = i64::try_from(now()).unwrap_or(i64::MAX);
+        if sqlx::query("DELETE FROM live_tickets WHERE expires <= $1")
+            .bind(cutoff)
+            .execute(db)
+            .await
+            .is_err()
+        {
+            eprintln!("Live ticket sweep failed");
+        }
     }
 }
 
@@ -131,7 +181,7 @@ fn valid_room(room: &str) -> bool {
     !room.is_empty() && room.len() <= MAX_ROOM && !room.contains('\0')
 }
 
-/// Valid for 30 seconds, single-use on each instance.
+/// Valid for 30 seconds and single-use across instances that share the database.
 pub fn ticket(room: &str) -> String {
     TICKETS.issue(room, now())
 }
@@ -145,6 +195,7 @@ pub fn start() {
         let (tx, rx) = mpsc::channel(256);
         tokio::spawn(publish(db, rx));
         tokio::spawn(listen(db));
+        tokio::spawn(sweep(db));
         tx
     });
 }
@@ -306,9 +357,13 @@ async fn serve(websocket: HyperWebsocket) {
     // The handshake and the ticket frame share one deadline so a stalled client can't hold a slot.
     let hello = timeout(HELLO_WAIT, async {
         let mut ws = websocket.await.ok()?;
-        let room = match ws.next().await {
-            Some(Ok(Message::Text(ticket))) => TICKETS.redeem(&ticket, now()),
+        let claim = match ws.next().await {
+            Some(Ok(Message::Text(ticket))) => TICKETS.check(&ticket, now()),
             _ => None,
+        };
+        let room = match (claim, market::pool()) {
+            (Some(claim), Some(db)) => claim_shared(db, &claim).await.then_some(claim.room),
+            (claim, _) => claim.map(|claim| claim.room),
         };
         Some((ws, room))
     });
