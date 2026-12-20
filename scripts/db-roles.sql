@@ -51,6 +51,13 @@ BEGIN;
   GRANT SELECT, INSERT, UPDATE (status, decided) ON team_invites TO aegis_app;
   GRANT SELECT, INSERT (invite, sender, body, sent_at) ON team_messages TO aegis_app;
   GRANT USAGE ON SEQUENCE team_messages_seq_seq TO aegis_app;
+  -- 0012. Profiles, recruitment posts and chat read markers.
+  GRANT UPDATE (achievements, links) ON player_cards TO aegis_app;
+  GRANT SELECT, INSERT, UPDATE (expires) ON team_posts TO aegis_app;
+  GRANT UPDATE (sender_read, recipient_read, last_at, last_seq) ON team_invites TO aegis_app;
+  -- 0013. Training records follow the signed-in account.
+  GRANT SELECT (account_id, updated_at), INSERT (account_id, training, revision, updated_at),
+    UPDATE (id, account_id) ON player_devices TO aegis_app;
   GRANT SELECT, INSERT (slug, name), UPDATE (active) ON games TO aegis_operator;
 
   GRANT SELECT, UPDATE (status) ON coach_profiles TO aegis_operator;
@@ -81,6 +88,7 @@ BEGIN;
   GRANT SELECT (id, updated_at), UPDATE (updated_at), DELETE ON player_devices TO aegis_retention;
   GRANT SELECT (id, status, created, decided), UPDATE (decided), DELETE ON team_invites TO aegis_retention;
   GRANT SELECT (seq, invite, sent_at), UPDATE (sent_at), DELETE ON team_messages TO aegis_retention;
+  GRANT SELECT (id, expires), UPDATE (expires), DELETE ON team_posts TO aegis_retention;
 \else
   -- Supply app_password privately as a psql variable or via the bootstrap environment.
   \if :{?app_password}

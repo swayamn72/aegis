@@ -12,7 +12,7 @@ for (const name of ['coaches','coach-tools','session-chat']) {
 
 // Keep the cursor on a failed page so a write limit doesn't restart a long export.
 function downloadPart(after=null,number=1) {
-  return {after,number,size:0,pages:0,parts:{requests:[],messages:[],reports:[],reviews:[],blocks:[]}};
+  return {after,number,size:0,pages:0,parts:{requests:[],messages:[],reports:[],reviews:[],blocks:[],team_invites:[],team_messages:[],team_posts:[]}};
 }
 
 async function downloadData(username,status,part) {
@@ -21,9 +21,9 @@ async function downloadData(username,status,part) {
     status.textContent='Preparing download · page '+(part.pages+1);
     const page=await api('export',{username,after:part.after});
     if (!status.isConnected) return;
-    if (!part.pages) part.header=JSON.stringify({account:page.account,coach:page.coach,usage:page.usage}).slice(0,-1);
+    if (!part.pages) part.header=JSON.stringify({account:page.account,coach:page.coach,player_card:page.player_card,usage:page.usage}).slice(0,-1);
     for (const [key,chunks] of Object.entries(parts)) {
-      if (!page[key].length) continue;
+      if (!page[key]?.length) continue;
       const chunk=new Blob([chunks.length?',':'',JSON.stringify(page[key]).slice(1,-1)]);
       part.size+=chunk.size;
       chunks.push(chunk);
