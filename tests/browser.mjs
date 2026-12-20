@@ -40,13 +40,14 @@ try {
   await p.fill('#sheet input[name=minutes]','60');
   await submit();
   await wait('60 min');
+  await click('nav [data-view=week]');
   await click('#edit-week');
   await p.fill('#sheet input[name=days]','3');
   await p.fill('#sheet input[name=goal]','Fix one habit');
   await submit();
   await click('#weekly-note button');
   await p.waitForSelector('#weekly-note button[aria-pressed=true]');
-  await click('.aegi-link');
+  await click('nav [data-view=chat]');
   const send=async message=>{
     await p.fill('#composer input',message);
     await click('#composer button');
@@ -62,12 +63,14 @@ try {
   await send('What is my weekly progress?');
   assert(await p.isDisabled('#new-chat'));
   await close();
+  await click('nav [data-view=home]');
   await wait('20 min');
   for (const id of ['warmup','drill','review']) {
     const sel='[data-task='+id+']';
     await click(sel);
     await p.waitForSelector(sel+'[aria-pressed=true]');
   }
+  await click('nav [data-view=week]');
   await wait('1 of 3 days');
   await click('nav [data-view=work]');
   await click('#import-work');
@@ -82,9 +85,11 @@ try {
   await wait('Done 20');
   await p.reload();
   await p.waitForSelector('#welcome');
+  await click('nav [data-view=week]');
   await wait('1 of 3 days');
+  await click('nav [data-view=work]');
   await wait('Done 20');
-  await click('.aegi-link');
+  await click('nav [data-view=chat]');
   assert(await p.isDisabled('#new-chat'));
   assert.equal(await p.locator('#threads option').count(),3);
   await close();

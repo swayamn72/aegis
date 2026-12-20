@@ -49,6 +49,8 @@ const steps = [
   },
 ];
 
+export const goals = steps[0].options;
+
 const $ = id => document.getElementById(id);
 const form = $('setup');
 const handle = $('handle');

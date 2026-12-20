@@ -47,7 +47,7 @@ async function downloadData(username,status,part) {
   return part.after?downloadPart(part.after,number+1):downloadPart();
 }
 
-export function mountMarket(root,profile) {
+export function mountMarket(root,profile,{start}={}) {
   let user=null, leave, closed=false;
   const bar=document.createElement('div');
   bar.className='market-bar';
@@ -260,7 +260,11 @@ export function mountMarket(root,profile) {
       };
     });
   }
-  api('me').then(me=>{user=me;openDirectory();}).catch(error=>{
+  api('me').then(me=>{
+    user=me;
+    if (start==='apply') openApplication();
+    else openDirectory();
+  }).catch(error=>{
     panel.className='tile';
     panel.textContent=error.message;
   });

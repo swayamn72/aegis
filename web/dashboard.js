@@ -1,4 +1,6 @@
-import {loadTraining, saveTraining} from './storage.js';
+import {loadTraining, saveTraining, marketAPI} from './storage.js';
+import {goals} from './app.js';
+import {pose, showGoals, showCoaches} from './home.js';
 import {dayKey, weekDays, greeting} from './planner.js';
 import {setReminder, reminderHint} from './reminders.js';
 import {createAssignment, encodeAssignment, decodeAssignment} from './homework.js';
@@ -7,8 +9,8 @@ import {openChat} from './chat.js';
 
 const $ = id => document.getElementById(id);
 const sheet = $('sheet');
-let state, profile, view = 'today', cloud, saving = false;
-let leaveMarket;
+let state, profile, view = 'home', cloud, saving = false;
+let leaveMarket, leaveHome;
 
 function node(tag, text, cls) {
   const el = document.createElement(tag);
@@ -90,9 +92,10 @@ function drawTasks({settings, tasks}) {
   $('day-meter').value = count;
   $('day-summary').textContent = count + ' of ' + tasks.length + ' done';
   const next = tasks.find(t=>!t.done);
+  $('nudge').hidden=!count;
+  $('nudge').classList.toggle('complete',!next);
   $('nudge').textContent = !next ? 'Training complete. Take a break and enjoy the win.' :
-    count ? 'Up next, ' + next.title.toLowerCase() + ' for ' + next.minutes + ' minutes.' :
-    'Let’s work on ' + settings.focus + ' today. Your ' + settings.minutes + '-minute plan is ready.';
+    'Up next, ' + next.title.toLowerCase() + ' for ' + next.minutes + ' minutes.';
 }
 
 function drawWeek({weekCount, settings}) {
@@ -100,7 +103,6 @@ function drawWeek({weekCount, settings}) {
   const minutes = keys.reduce((sum,k)=>sum+(state.log[k]?.minutes || 0),0);
   $('week-info').textContent = weekCount + ' of ' + settings.days + ' days · ' + minutes + ' min logged';
   const history = $('history');
-  history.hidden = view !== 'week';
   history.replaceChildren(node('h3','Activity this week'));
   $('days').replaceChildren(...keys.map((key,i) => {
     const date = new Date(key+'T12:00:00');
@@ -188,27 +190,46 @@ function drawWork({homework}) {
   }
 }
 
+function chooseGoal(value) {
+  if (value==='coach') return go('coaches');
+  if (value==='teach') return go('coaches',{start:'apply'});
+  const body=modal('Coming soon');
+  const image=node('img','','thinking');
+  image.src='./aegi-think.webp';
+  image.alt='Aegi';
+  const feature=value==='pro'?'practice with a pro':'teammate matching';
+  body.append(image,node('p','Aegi is still building '+feature+'. It’s coming soon.'),
+    action('OK',()=>sheet.close(),'primary'));
+}
+
+function greet() {
+  $('welcome').textContent=greeting(profile);
+  const src=pose(profile.mascot);
+  if ($('buddy').getAttribute('src')!==src) $('buddy').src=src;
+}
+
 function draw() {
   const data = snapshot(state);
-  const today = view==='today';
+  const home = view==='home';
   $('home').dataset.view = view;
   document.querySelectorAll('nav [data-view]').forEach(button=>{
-    if (button.dataset.view===view) button.setAttribute('aria-current','page');
-    else button.removeAttribute('aria-current');
+    if (button.dataset.view===view) {
+      button.setAttribute('aria-current','page');
+      document.title='Aegis · '+button.textContent.trim();
+    } else button.removeAttribute('aria-current');
   });
-  $('today-panel').hidden=!today;
-  $('week-panel').hidden=view==='work';
-  $('work-panel').hidden=view==='week';
-  $('hero').hidden=!today;
-  $('date').textContent=new Date().toLocaleDateString('en',{weekday:'long',day:'numeric',month:'long'});
-  $('welcome').textContent=greeting(profile);
+  $('salute').hidden=$('discovery').hidden=$('today-panel').hidden=!home;
+  $('week-panel').hidden=view!=='week';
+  $('work-panel').hidden=view!=='work';
   $('profile').textContent=profile.handle.slice(0,2).toUpperCase();
   $('profile').title='@'+profile.handle;
-  $('buddy').src=profile.mascot==='blue' ? './aegi.png' : './aegi-'+profile.mascot+'.png';
   $('alerts').classList.toggle('active',!!state.reminder);
-  drawTasks(data);
-  drawWeek(data);
-  drawWork(data);
+  if (home) {
+    greet();
+    drawTasks(data);
+  }
+  if (view==='week') drawWeek(data);
+  if (view==='work') drawWork(data);
 }
 
 function refresh() {
@@ -217,9 +238,9 @@ function refresh() {
     sheet.close();
     roll(state);
     draw();
-  } else $('welcome').textContent=greeting(profile);
+  } else if (view==='home') greet();
 }
-function go(to) {
+function go(to,options) {
   refresh();
   if (to==='chat') {
     openChat({modal, commit, get:()=>state, cloud, warn});
@@ -227,12 +248,15 @@ function go(to) {
   }
   leaveMarket?.();
   leaveMarket=undefined;
+  leaveHome?.();
+  leaveHome=undefined;
+  if (to==='home') leaveHome=showCoaches($('new-coaches'),marketAPI,()=>go('coaches'));
   $('market').hidden=to!=='coaches';
   if(to==='coaches'){
     const root=node('div','Opening coaches…');
     $('market').replaceChildren(root);
     import('./market.js').then(({mountMarket})=>{
-      if (root.isConnected && view==='coaches') leaveMarket=mountMarket(root,profile);
+      if (root.isConnected && view==='coaches' && !$('home').hidden) leaveMarket=mountMarket(root,profile,options);
     }).catch(warn);
   }
   view=to;
@@ -314,7 +338,7 @@ document.addEventListener('visibilitychange',refresh);
 document.addEventListener('aegis-back',event=>{
   if ($('home').hidden) return;
   if (sheet.open) sheet.close();
-  else if (view!=='today') go('today');
+  else if (view!=='home') go('home');
   else return;
   event.preventDefault();
 });
@@ -323,20 +347,24 @@ export async function openHome(saved, onProfile) {
   profile=saved;
   $('onboarding').hidden=true;
   $('home').hidden=false;
-  $('notice').textContent='';
-  $('profile').onclick=()=>{leaveMarket?.();onProfile();};
-  document.title='Aegis · Training';
+  $('home').setAttribute('aria-busy','true');
+  $('notice').textContent='Opening Aegis…';
+  $('profile').onclick=()=>{leaveHome?.();leaveMarket?.();onProfile();};
   try {
     const doc=await loadTraining();
     cloud=doc.cloud;
     state=openTraining(doc.data,profile);
+    $('notice').textContent='';
+    $('home').removeAttribute('aria-busy');
     $('home').classList.remove('failed');
-    go('today');
+    showGoals($('goals'),goals,profile.goal,chooseGoal);
+    go('home');
     $('welcome').focus({preventScroll:true});
     try {await setReminder(state.reminder);}
     catch (error) {warn(error);}
   } catch (error) {
     state=null;
+    $('home').removeAttribute('aria-busy');
     $('home').classList.add('failed');
     $('notice').replaceChildren(node('p','Could not load training. Your saved progress is untouched.'),
       action('Try again',()=>openHome(saved,onProfile),'outline'));

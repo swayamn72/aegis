@@ -124,22 +124,30 @@ async fn serve_asset(path: &str) -> io::Result<Response<Body>> {
     };
     let mime = match name {
         "index.html" => "text/html; charset=utf-8",
-        "app.js" | "storage.js" | "dashboard.js" | "planner.js" | "assistant.js"
+        "app.js" | "storage.js" | "dashboard.js" | "home.js" | "planner.js" | "assistant.js"
         | "training.js" | "homework.js" | "reminders.js" | "chat.js" | "coaches.js"
         | "coach-tools.js" | "session-chat.js" | "market.js" => "text/javascript; charset=utf-8",
-        "style.css" | "dashboard.css" | "coaches.css" | "coach-tools.css" | "session-chat.css" => {
-            "text/css; charset=utf-8"
-        }
+        "style.css" | "dashboard.css" | "home.css" | "coaches.css" | "coach-tools.css"
+        | "session-chat.css" => "text/css; charset=utf-8",
         "logo.png" | "aegi.png" | "aegi-orange.png" | "aegi-yellow.png" | "aegi-red.png" => {
             "image/png"
         }
+        "sky.webp"
+        | "aegi-play.webp"
+        | "aegi-sleep.webp"
+        | "aegi-think.webp"
+        | "aegi-cheer.webp"
+        | "icon-teammates.webp"
+        | "icon-coaching.webp"
+        | "icon-pro.webp"
+        | "icon-teach.webp" => "image/webp",
         "dm-sans.woff2" => "font/woff2",
         "controls.ttf" => "font/ttf",
         _ => return Ok(response(StatusCode::NOT_FOUND, PLAIN, "Not found")),
     };
     let bytes = fs::read(Path::new("web").join(name)).await?;
     let mut res = response(StatusCode::OK, mime, bytes);
-    if matches!(mime, "image/png" | "font/woff2" | "font/ttf") {
+    if matches!(mime, "image/png" | "image/webp" | "font/woff2" | "font/ttf") {
         res.headers_mut()
             .insert(CACHE_CONTROL, "public, max-age=86400".parse().unwrap());
     }
@@ -400,6 +408,37 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         assert_eq!(profile_id(&req), None);
+    }
+
+    #[tokio::test]
+    async fn home_assets_have_their_expected_types_and_cache_policy() {
+        for (path, mime) in [
+            ("/home.js", "text/javascript; charset=utf-8"),
+            ("/home.css", "text/css; charset=utf-8"),
+        ] {
+            let res = serve_asset(path).await.unwrap();
+            assert_eq!(res.headers()[CONTENT_TYPE], mime, "{path}");
+            assert_eq!(res.headers()[CACHE_CONTROL], "no-store", "{path}");
+        }
+        for path in [
+            "/sky.webp",
+            "/aegi-play.webp",
+            "/aegi-sleep.webp",
+            "/aegi-think.webp",
+            "/aegi-cheer.webp",
+            "/icon-teammates.webp",
+            "/icon-coaching.webp",
+            "/icon-pro.webp",
+            "/icon-teach.webp",
+        ] {
+            let res = serve_asset(path).await.unwrap();
+            assert_eq!(res.headers()[CONTENT_TYPE], "image/webp", "{path}");
+            assert_eq!(
+                res.headers()[CACHE_CONTROL],
+                "public, max-age=86400",
+                "{path}"
+            );
+        }
     }
 
     #[tokio::test]
