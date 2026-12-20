@@ -10,6 +10,7 @@
   min-height:100vh; padding:0 var(--gutter) calc(98px + var(--bottom));
 }
 #home::before { content:''; position:fixed; inset:0; z-index:-1; background:var(--page); }
+html:has(#home:not([hidden])) { background:#16113a; }
 #home[aria-busy=true] > :not(#notice) { display:none; }
 #home[aria-busy=true] #notice { margin:0; padding:32px 0; color:var(--muted); }
 #home .primary { color:var(--page); background:var(--candy); font-weight:800; }
