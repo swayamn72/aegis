@@ -1,19 +1,66 @@
 # Payments plan (not built)
 
-Paid bookings with Razorpay Route: the player pays Aegis, the coach's share is
-held until the session and the report window are over, then released. Refunds
-come from the held share, so money is never clawed back from a coach.
+Paid bookings through Razorpay Route. The player pays when booking; the coach's
+share is held until the session and the 3-day report window are over, then
+released. Refunds come from the held share, so money is never clawed back.
 
-Until the owner switches it on, Aegis stays free and no money moves.
-Everything below is built and tested first in **test mode, switched off by default**.
+Until the owner switches it on, Aegis stays free and no money moves. Everything
+below is built and tested first in **test mode, switched off by default**.
+
+## How booking works
+
+### Instant booking (default)
+
+1. The coach publishes offers at fixed prices and, for live sessions, open
+   slots (today: up to 12 in `coach_profiles.slots`). Publishing a slot is the
+   coach's agreement to coach it.
+2. The player picks an offer (and a slot) and goes straight to payment. No
+   request, no acceptance step.
+3. Opening checkout **locks the slot for 10 minutes** for that player. Others
+   see it as "being booked". The lock is a row in `reserved_slots` with
+   `hold_until`; the existing overlap constraint still prevents double booking.
+4. **First to pay wins.** On payment the lock becomes the booking. If checkout
+   is abandoned or fails, the lock expires and the slot reopens.
+5. Late payment (provider confirms after the lock expired and someone else
+   took the slot): full automatic refund, and the player is told why.
+
+Offers without a slot (match packs, weekly and monthly plans, gameplay reviews)
+are paid at purchase; units are scheduled afterwards as today. They count
+against the coach's capacity while active.
+
+### Approve first (optional, per coach)
+
+For coaches who want to vet players (for example team scrims):
+
+- The player pays when sending the request, but the payment is only
+  **authorised, not captured**.
+- Coach accepts → captured and booked. Coach declines, or no reply within
+  24 hours → the authorisation is released and nothing is charged.
+- The slot is not locked while waiting; another player can book it instantly,
+  which auto-declines the waiting request.
+- To confirm with Razorpay: how long an authorisation stays valid, and that no
+  fee is charged when it is released.
+
+### Popular coaches
+
+- **Capacity:** the coach sets a maximum of paid sessions per day and per week
+  (and of active packs or plans). Full → offers show "Fully booked".
+- **One active booking per player per coach**, so nobody hoards slots.
+- **Waitlist:** when fully booked a player can join a waitlist per coach. When a
+  slot opens (cancellation or a new slot), the first 5 people on the list get
+  an in-app notice, and the first to pay wins. Waitlist entries expire after
+  14 days.
+- **Coach cancels after booking:** full refund and a strike.
 
 ## Decisions (owner to confirm)
 
 | Question | Default in this plan |
 |---|---|
+| Model | Escrow (player pays through Aegis); connects as a later, optional module |
 | Provider | Razorpay Route first; Cashfree Easy Split as a second adapter |
 | Fees | 5% player + 15% seller, unchanged |
 | GST on Aegis fees | Included in the fee (player sees one price) |
+| Checkout slot lock | 10 minutes |
 | Player cancels 24h+ before | Refund everything except the 5% player fee |
 | Player cancels under 24h | 50% refund; coach gets the other 50% minus 15% |
 | Coach cancels / upheld no-show | Full refund, coach strike |
@@ -27,83 +74,97 @@ Everything below is built and tested first in **test mode, switched off by defau
 2. One CA consultation: e-commerce operator GST registration, TCS (s.52), TDS (194-O).
 3. GST registration if the CA confirms.
 4. Hosting, domain and HTTPS (owner approves the cost first).
-5. Apply to Razorpay and Cashfree; then request Route / Easy Split activation
-   with the money-flow note from this document.
+5. Website items the providers check: contact page with address and phone,
+   service delivery policy.
+6. Apply to Razorpay and Cashfree; then request Route / Easy Split activation
+   with the money-flow description in this document.
 
 ## Phase 1: foundations
 
 - `AEGIS_PAYMENTS=off|test|live` (default `off`). Keys come from the environment
   or the protected credential store, never from the repo or the client.
-- A `PaymentProvider` trait in `src/payments/`: create order, verify signature,
-  verify webhook, create held transfer, release hold, reverse transfer, refund,
-  create linked account. `razorpay.rs` first; a `fake.rs` provider for tests.
+- A `PaymentProvider` trait in `src/payments/`: create order (capture now or
+  authorise only), capture, void, verify signature, verify webhook, create held
+  transfer, release hold, reverse transfer, refund, create linked account.
+  `razorpay.rs` first; `fake.rs` for tests.
 - All amounts are integer paise. The server computes every amount; the client
   never sends a price.
 - Migration `0019_payments.sql`:
   - `payout_accounts`: coach, provider linked-account id, KYC status, updated.
-  - `payments`: request id, provider order/payment id, amount, player fee,
-    seller fee, GST on fees, status (`created`, `paid`, `failed`, `refunded`,
+  - `payments`: booking, provider order/payment id, amount, player fee,
+    seller fee, GST on fees, mode (`instant`, `approve_first`), status
+    (`created`, `authorised`, `paid`, `voided`, `failed`, `refunded`,
     `partly_refunded`, `disputed`), timestamps.
   - `transfers`: payment, coach, amount, provider transfer id, status
     (`held`, `released`, `reversed`, `partly_reversed`), release_after.
   - `refunds`: payment, amount, reason, provider refund id, status, created by
     (system or staff id).
   - `payment_events`: provider event id (unique, for idempotency), type,
-    received_at, processed_at. Payload not stored beyond what is needed.
-  - `fee_invoices`: sequential number per financial year, request, fee, GST.
-- Grants in `scripts/db-roles.sql` only; drill denies the app UPDATE of amounts
-  and DELETE on every ledger table. Ledger rows are append-mostly: status
-  changes only.
+    received_at, processed_at.
+  - `fee_invoices`: sequential number per financial year, booking, fee, GST.
+  - `reserved_slots.hold_until` (checkout locks), `coach_profiles` capacity
+    and `booking_mode`, `waitlist` (coach, player, joined, notified, expires).
+- Refund maths as one pure, tested function (see Phase 5).
+- Grants in `scripts/db-roles.sql` only; the drill denies the app UPDATE of
+  amounts and DELETE on ledger tables.
 
 ## Phase 2: coach payout setup
 
-- New "Get paid" section in coach tools: creates a Razorpay linked account and
-  sends the coach to Razorpay's hosted KYC (PAN, bank). Aegis stores no PAN or
-  bank details.
+- "Get paid" in coach tools: creates a Razorpay linked account and sends the
+  coach to Razorpay's hosted KYC (PAN, bank). Aegis stores no PAN or bank details.
 - Webhook `account.*` updates KYC status.
-- A coach can publish **paid** offers only with active KYC. Free offers keep working.
+- Paid offers can be published only with active KYC. Free offers keep working.
+- Settings: booking mode (instant / approve first) and capacity.
 
-## Phase 3: checkout
+## Phase 3: instant checkout
 
-- Booking flow: player requests → coach accepts → `awaiting_payment` with a
-  deadline (30 minutes, never after the slot) → paid → `accepted`.
-  Unpaid at the deadline: cancelled and the slot is freed.
-- Server creates the Razorpay order; the page opens Razorpay Checkout (web
-  script; in the apps the same page inside the WebView, or the Capacitor plugin).
-- Success callback: verify the signature server-side, but treat the
-  `payment.captured` webhook as the source of truth. Both paths are idempotent.
-- On capture: create the transfer to the coach's linked account with
-  `on_hold=true` and `release_after = slot end + 3 days` (packs: per unit).
-- Checkout shows the breakdown: price, 5% fee, total, "GST included",
-  cancellation terms, link to the refund policy.
+- Server-side "start checkout": checks capacity, one-booking rule and the slot,
+  creates the 10-minute lock and the Razorpay order in one step.
+- Razorpay Checkout opens on the page (web script; in the apps the same page
+  inside the WebView, or the Capacitor plugin).
+- Success callback: verify the signature server-side, but the
+  `payment.captured` webhook is the source of truth. Both are idempotent.
+- On capture: booking confirmed, lock converted, transfer to the coach created
+  with `on_hold=true` and `release_after` = slot end + 3 days (packs: per unit).
+- Lock expiry and late-payment refund handled by the background loop.
+- Checkout shows: price, 5% fee, total, "GST included", cancellation terms,
+  link to the refund policy.
 
-## Phase 4: release and refunds
+## Phase 4: approve first, capacity and waitlist
+
+- Authorise-only orders; capture on accept; void on decline or after 24 hours;
+  auto-decline when someone books the slot instantly.
+- Capacity counters and "Fully booked" state in the directory and profile.
+- Waitlist join/leave, in-app notices to the first 5, expiry after 14 days.
+
+## Phase 5: release and refunds
 
 - The existing background loop gains a payments step: release holds whose
-  `release_after` has passed and that have no open report; retry failures with
+  `release_after` has passed and that have no open report; retry with
   backoff; never release while a report is open.
-- Refund rules are one pure function `refund_for(event, booking) -> (player
-  refund, coach share, aegis keeps)`, tested on its own:
+- `refund_for(event, booking) -> (player refund, coach share, aegis keeps)`:
   - player cancels 24h+: refund minus the player fee;
   - player cancels under 24h: 50%;
   - coach cancels / report upheld: full refund;
-  - packs: unused units refunded pro rata, done units paid;
+  - late payment for a taken slot: full refund;
+  - packs and plans: unused units refunded pro rata, done units paid;
   - report dismissed: release.
-- Order of operations: reverse the held transfer first, then refund the payment.
-  If either step fails, the booking shows "refund in progress" and staff see it.
+- Order of operations: reverse the held transfer, then refund. If either step
+  fails, the booking shows "refund in progress" and staff see it.
 - Refunds go to the original payment method only. No store credit.
 
-## Phase 5: abuse and disputes
+## Phase 6: abuse and disputes
 
-- Strikes: coach cancellations and upheld no-shows; 3 in 90 days → staff
+- Strikes for coach cancellations and upheld no-shows; 3 in 90 days → staff
   review queue (suspension already exists).
-- Players: more than 3 refunds in 30 days → next refund waits for staff.
+- Players with more than 3 refunds in 30 days: next refund waits for staff.
+- Repeated abandoned checkouts (5 locks in an hour without paying): short
+  cooldown, so nobody can keep a popular slot locked.
 - Chargebacks: `payment.dispute.*` webhooks freeze the related hold, open a
   staff case and attach the booking chat and session record as evidence.
-- Alert in the staff Overview when the provider balance needed for disputes
-  runs low.
+- Staff Overview alert when the balance needed for disputes runs low.
 
-## Phase 6: records and tax
+## Phase 7: records and tax
 
 - One fee invoice per paid booking (Aegis fee + GST), numbered per financial year.
 - Payout records keep TCS and TDS amounts if the CA confirms they apply.
@@ -112,35 +173,45 @@ Everything below is built and tested first in **test mode, switched off by defau
   person but keeps the ledger rows. The privacy notice changes to say so and to
   name Razorpay as a processor.
 
-## Phase 7: screens
+## Phase 8: screens
 
-- Player: payment step, receipt, refund status in "My bookings".
-- Coach: "Get paid" status, earnings (held, released, refunded), payout history.
-- Staff: payments tab with refunds in progress, disputes, failed releases and a
-  daily reconciliation against the provider's settlement report.
+- Player: slot picker with "being booked" and "fully booked" states, payment
+  step, receipt, waitlist, refund status in "My bookings".
+- Coach: "Get paid" status, booking mode and capacity, earnings (held,
+  released, refunded), payout history.
+- Staff: payments tab with refunds in progress, disputes, failed releases and
+  a daily reconciliation against the provider's settlement report.
 
-## Phase 8: tests
+## Phase 9: tests
 
-- Unit: fee and refund maths (rounding to paise), signature and webhook
-  verification, idempotent event handling.
-- Real-DB check `check-market -Test payments` with the fake provider: pay,
-  hold, release, every refund case, dispute, replayed webhooks, expired
-  payment, account deletion with a paid booking.
+- Unit: fee and refund maths (rounding to paise), signatures, webhooks,
+  idempotent event handling.
+- Real-DB check `check-market -Test payments` with the fake provider: two
+  players racing for one slot, abandoned checkout, late payment, approve-first
+  accept / decline / timeout, capacity and waitlist, every refund case,
+  dispute, replayed webhooks, account deletion with a paid booking.
 - Browser test of checkout with the fake provider.
 - Drill: ledger grants.
 - Manual run in Razorpay test mode with the owner's test keys.
 
-## Phase 9: go-live checklist
+## Phase 10: go-live checklist
 
-Business documents approved, Route active, GST settled with the CA, legal
-pages updated (refunds, delivery policy, contact page, privacy), lawyer review,
-live keys stored outside the repo, `AEGIS_PAYMENTS=live`, a first real booking
-of ₹100 refunded end to end.
+Business documents approved, Route active, GST settled with the CA, legal pages
+updated (refunds, delivery policy, contact page, privacy), lawyer review, live
+keys stored outside the repo, `AEGIS_PAYMENTS=live`, a first real booking of
+₹100 refunded end to end.
+
+## Later, optional: connects
+
+Coaches buy connects (Aegis-only credits, never cashed out or sent to other
+users) to answer player requests and recruitment posts or to boost a listing.
+Separate from booking payments; built only if the owner chooses it.
 
 ## Order of work
 
-1. Phase 1 + refund maths (no UI).
-2. Phase 2 + 3 (coach KYC and checkout) with the fake provider.
-3. Phase 4 + 5 (release, refunds, disputes).
-4. Phase 6 + 7 (records, earnings and staff screens).
-5. Razorpay test-mode run; Cashfree adapter if needed.
+1. Phase 1: foundations and refund maths (no UI).
+2. Phases 2 + 3: coach KYC and instant checkout, with the fake provider.
+3. Phase 4: approve first, capacity, waitlist.
+4. Phases 5 + 6: release, refunds, abuse, disputes.
+5. Phases 7 + 8: records and screens.
+6. Razorpay test-mode run; Cashfree adapter if needed.
