@@ -770,7 +770,7 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
       stars.append(el('label',{},radio,mark));
       return {radio,mark};
     });
-    const comment=el('textarea',{name:'text',rows:'3',maxlength:'1200'});
+    const comment=el('textarea',{name:'text',rows:'3',maxlength:'600'});
     const error=el('p',{role:'alert'});
     const save=el('button',{type:'submit',class:'primary',text:'Save'});
     const privacy=request.incoming
@@ -779,7 +779,7 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
     const form=el('form',{'aria-label':'Review '+other},
       el('h3',{text:'Leave a review'}),stars,
       el('label',{text:'Comment (optional, up to 600 characters)'},comment),
-      el('p',{class:'small',text:privacy+' You can review once, until '+formatSlot(request.reviewDeadline)+'.'}),
+      el('p',{class:'small',text:'Reviews stay hidden until you have both written one, or until '+formatSlot(request.reviewDeadline)+'. '+privacy+' You can review once.'}),
       error,save);
     const rating=()=>Number(form.elements.rating.value);
     stars.onchange=()=>{

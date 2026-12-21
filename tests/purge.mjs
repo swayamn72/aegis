@@ -106,7 +106,7 @@ psql(`UPDATE account_sessions SET expires_at=${old} WHERE account_id=(SELECT id 
 
 const preview=cli('purge','--dry-run');
 assert.equal(preview.review_orders,2);
-assert.equal(count('FROM player_reviews WHERE revealed_at IS NOT NULL'),0);
+assert.equal(count(`FROM player_reviews WHERE revealed_at IS NOT NULL AND request_id IN ('${ids.plain}','${ids.report}','${ids.review}','${legacy}')`),0);
 const before=count('FROM coach_requests');
 const done=cli('purge');
 console.log('dry run',JSON.stringify(preview));
@@ -131,7 +131,7 @@ assert.equal(count(`FROM session_messages WHERE room='${ids.report}'`),2);
 assert.equal(count(`FROM coach_requests WHERE id='${ids.review}'`),1);
 assert.equal(count(`FROM session_messages WHERE room='${ids.review}'`),0);
 assert.equal(count('FROM reviews WHERE revealed_at IS NOT NULL'),1);
-assert.equal(count('FROM player_reviews WHERE revealed_at IS NOT NULL'),1);
+assert.equal(count(`FROM player_reviews WHERE revealed_at IS NOT NULL AND request_id IN ('${ids.plain}','${ids.report}','${ids.review}','${legacy}')`),1);
 assert.equal(count(`FROM coach_requests WHERE id='${legacy}'`),1);
 assert.equal(count("FROM account_users WHERE username='PurgeReview' AND player_review_count=1 AND player_rating_sum=4"),1);
 assert.equal(before-count('FROM coach_requests'),done.coach_requests);

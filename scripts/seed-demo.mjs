@@ -165,6 +165,18 @@ for (const [who, text] of [[demo, 'Hey! Free tonight for match 3?'], [accounts.N
 }
 const miraId = (await accounts.MiraMacro('mine')).application.id;
 await demo('request', {coachId: miraId, offerId: offerIds.MiraMacro[0].id, slot: mira.own.pop()});
+// A finished session where the coach already reviewed the player: the player sees the blind-review state.
+{
+  const juno = sellers.find(s => s.name === 'JunoFight');
+  const junoId = (await accounts.JunoFight('mine')).application.id;
+  const session = offerIds.JunoFight.find(o => o.kind === 'session');
+  const {id} = await demo('request', {coachId: junoId, offerId: session.id, slot: juno.own.pop()});
+  await accounts.JunoFight('respond', {id, status: 'accepted'});
+  psql(`UPDATE coach_requests SET slot=${Math.floor(now / HOUR) * HOUR - DAY} WHERE id='${id}'`);
+  await demo('unit', {id, op: 'done'});
+  await accounts.JunoFight('unit', {id, op: 'done'});
+  await accounts.JunoFight('review', {id, rating: 5, text: 'Focused and quick to apply feedback. Great student.'});
+}
 
 // Teammates: visible cards, recruitment posts, an accepted chat and a waiting request.
 const cards = [

@@ -73,6 +73,14 @@ BEGIN;
   GRANT UPDATE (status) ON reports TO aegis_app;
   GRANT INSERT (account_id, verified) ON verification_log TO aegis_app;
   GRANT SELECT (fingerprint, expires) ON suspended_refresh TO aegis_app;
+  -- 0017. Two-way blind reviews, booking problem reports and reliability.
+  GRANT SELECT (player_review_count, player_rating_sum, archived_units),
+    UPDATE (player_review_count, player_rating_sum) ON account_users TO aegis_app;
+  GRANT UPDATE (units_completed) ON coach_profiles TO aegis_app;
+  GRANT UPDATE (review_pending) ON coach_requests TO aegis_app;
+  GRANT SELECT, INSERT ON player_reviews TO aegis_app;
+  GRANT UPDATE (revealed_at) ON reviews, player_reviews TO aegis_app;
+  GRANT INSERT (problem), UPDATE (response, responded_at, outcome) ON reports TO aegis_app;
   -- 0012. Profiles, recruitment posts and chat read markers.
   GRANT UPDATE (achievements, links) ON player_cards TO aegis_app;
   GRANT SELECT, INSERT, UPDATE (expires) ON team_posts TO aegis_app;
@@ -91,12 +99,19 @@ BEGIN;
   GRANT SELECT, INSERT, DELETE ON staff TO aegis_operator;
   GRANT INSERT ON staff_actions TO aegis_operator;
   GRANT SELECT (suspended_at) ON account_users TO aegis_operator;
+  GRANT UPDATE (outcome) ON reports TO aegis_operator;
 
   -- Daily purge runs as aegis_retention, a cron-only role. Staff logins keep
   -- aegis_operator, which cannot delete chat, accounts or reports.
   -- FOR UPDATE needs UPDATE on one column per locked table: use inert columns.
   GRANT SELECT (id, at), UPDATE (at), DELETE ON staff_actions TO aegis_retention;
   GRANT SELECT (fingerprint, expires), UPDATE (expires), DELETE ON suspended_refresh TO aegis_retention;
+  GRANT SELECT (player_review_count, player_rating_sum, archived_units),
+    UPDATE (player_review_count, player_rating_sum, archived_units) ON account_users TO aegis_retention;
+  GRANT SELECT (review_pending, review_deadline, units_done), UPDATE (review_pending) ON coach_requests TO aegis_retention;
+  GRANT SELECT (rating, revealed_at), UPDATE (revealed_at) ON reviews TO aegis_retention;
+  GRANT SELECT (request_id, seller, player, rating, revealed_at), UPDATE (revealed_at) ON player_reviews TO aegis_retention;
+  GRANT SELECT (review_count, rating_sum), UPDATE (review_count, rating_sum) ON coach_profiles TO aegis_retention;
   GRANT SELECT (id, username, username_key), UPDATE (created_at), DELETE ON account_users TO aegis_retention;
   GRANT SELECT (account_id, status, updated), UPDATE (updated), DELETE ON coach_profiles TO aegis_retention;
   GRANT SELECT, UPDATE (resolved_at), DELETE ON reports TO aegis_retention;
