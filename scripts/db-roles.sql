@@ -117,6 +117,14 @@ BEGIN;
   GRANT INSERT (coach, request_id, reason, created) ON coach_strikes TO aegis_app;
   GRANT SELECT ON coach_review TO aegis_app;
   GRANT UPDATE (refund_choice) ON reports TO aegis_app;
+  -- 0023. Coach earnings, receipts, reconciliation and the monthly export.
+  GRANT SELECT (coach, checkout_env, created, updated) ON transfers TO aegis_app;
+  GRANT SELECT (issued, fee, gst) ON fee_invoices TO aegis_app;
+  GRANT SELECT ON earnings_totals, money_events TO aegis_app;
+  GRANT SELECT ON payment_export TO aegis_app, aegis_operator;
+  GRANT SELECT, INSERT (env, day, status, checked_at, counts, scheduled, attempt),
+    UPDATE (status, checked_at, counts, scheduled, attempt) ON recon_runs TO aegis_app;
+  GRANT SELECT, INSERT ON recon_items TO aegis_app;
   -- 0012. Profiles, recruitment posts and chat read markers.
   GRANT UPDATE (achievements, links) ON player_cards TO aegis_app;
   GRANT SELECT, INSERT, UPDATE (expires) ON team_posts TO aegis_app;
@@ -152,6 +160,7 @@ BEGIN;
   GRANT SELECT (id, created), UPDATE (created), DELETE ON notices TO aegis_retention;
   GRANT SELECT ON unsettled_bookings TO aegis_retention;
   GRANT SELECT (id, created), UPDATE (created), DELETE ON coach_strikes TO aegis_retention;
+  GRANT SELECT (id, checked_at), UPDATE (checked_at), DELETE ON recon_runs TO aegis_retention;
   GRANT SELECT (review_count, rating_sum), UPDATE (review_count, rating_sum) ON coach_profiles TO aegis_retention;
   GRANT SELECT (id, username, username_key), UPDATE (created_at), DELETE ON account_users TO aegis_retention;
   GRANT SELECT (account_id, status, updated), UPDATE (updated), DELETE ON coach_profiles TO aegis_retention;
