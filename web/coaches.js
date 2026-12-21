@@ -79,8 +79,8 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
     action('Seller tools',()=>openApplication(),'text-link'),switchMode);
   top.append(heading,links);
 
-  const query=Object.assign(node('input',null,'ds-input'),{type:'search',placeholder:'Search loaded coaches'});
-  query.setAttribute('aria-label','Search loaded coaches by name, game or specialty');
+  const query=Object.assign(node('input',null,'ds-input'),{type:'search',placeholder:'Search coaches'});
+  query.setAttribute('aria-label','Search coaches by name, game or specialty');
   query.addEventListener('input',()=>renderResults());
   const searchBox=node('div',null,'dir-search');
   searchBox.append(icon('search'),query);
