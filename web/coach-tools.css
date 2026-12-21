@@ -7,18 +7,19 @@
 }
 .coach-tools :is(.coach-form,.status-card,.preview,.order-body,.requests:has(.order-body),.errors,.review-warning),
 .coach-tools > .ds-stack:has(.ds-badge):not(:has(.seller-offers)) {
-  width:100%; max-width:var(--reading); margin-inline:auto;
+  width:100%; max-width:var(--reading);
 }
+#market .coach-tools:has(> .requests > .request > .order-body) { max-width:var(--reading); }
 .coach-tools :is(.heading,.actions,.label-row,.status-line,.pair,.request-top,.slots li,.open-times,.seller-tabs) {
   display:flex; align-items:center; gap:var(--s2); flex-wrap:wrap;
 }
 .coach-tools :is(.heading,.label-row,.status-line,.request-top) { justify-content:space-between; }
 .coach-tools .actions { padding:0; margin:0; }
 #market .coach-tools .outline { color:var(--text); border-color:var(--border); }
-.coach-tools .heading h2 { margin-right:auto; }
+#market .coach-tools .heading h2 { margin-right:auto; }
 #market .coach-tools .heading .ds-btn { font-size:var(--fs-sm); }
 .coach-tools :is(.pair,.actions) > * { flex:1; }
-.coach-tools .seller-tabs { flex-wrap:nowrap; overflow-x:auto; padding-block:var(--s1); scrollbar-width:thin; }
+#market .coach-tools .seller-tabs { flex-wrap:nowrap; overflow-x:auto; padding-block:var(--s1); scrollbar-width:thin; }
 #market .seller-tabs button { flex:none; }
 #market .seller-tabs button:focus-visible { outline-offset:-2px; }
 .seller-metrics,.seller-offers,.coach-tools .requests:not(:has(.order-body)) {
@@ -53,9 +54,8 @@
 .coach-tools .preview div { padding-block:var(--s2); border-bottom:1px solid var(--border); }
 .coach-tools :is(.requests,.slots,.open-times) { list-style:none; }
 .coach-tools .open-times li { padding:var(--s2); background:var(--surface); border-radius:var(--r-sm); }
-.coach-tools .request-top { align-items:flex-start; }
+#market .coach-tools .request-top { align-items:flex-start; }
 .coach-tools .request-top strong { flex:1; min-width:0; }
-.coach-tools .request-top .verified { margin-inline-start:var(--s2); }
 .coach-tools .order-body { border-top:1px solid var(--border); padding-top:var(--s4); }
 .coach-tools .order-segments { display:flex; gap:var(--s1); }
 .coach-tools .order-segments .ds-progress { flex:1; }
@@ -84,6 +84,7 @@
 .coach-tools .session-review input:focus-visible + span { outline:2px solid var(--accent-soft); outline-offset:2px; }
 @media (min-width:768px) {
   .coach-tools .coach-form:not([novalidate]) { grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--s4); }
+  .coach-tools .booking-settings > button { justify-self:start; align-self:flex-start; }
   .coach-form :is(.earnings,.focus-picks,label:has(textarea),.active-pick,button[type=submit]) { grid-column:1/-1; }
 }
 

@@ -150,14 +150,13 @@
   width: var(--tap);
   aspect-ratio: 1;
   border-radius: var(--r-full);
-  background: var(--accent-tint);
-  color: var(--accent-soft);
-  display: grid;
-  place-items: center;
+  background: var(--raised);
+  object-fit: contain;
 }
 #previews strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #previews small, #previews .fee { color: var(--text-2); font-size: var(--fs-sm); font-weight: 500; }
 #previews .verified { color: var(--success); }
+#previews .pro { color: var(--gold); }
 #previews .stars { color: var(--gold); font-size: var(--fs-sm); }
 #previews .fee { grid-column: 1/-1; margin-top: var(--s2); }
 #goals button, #previews button { transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease); }

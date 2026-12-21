@@ -33,7 +33,7 @@ test('tiles keep onboarding copy and map icons and highlight by value, independe
 test('coach previews show only offered prices, earned ratings and real badges',()=>{
   const coach={tag:'A_B',verified:true,solo:1400,team:900,reviewCount:12,rating:'4.9'};
   assert.deepEqual(coachPreview(coach),{
-    tag:'A_B',initials:'AB',verified:true,fee:'From ₹900',stars:'★ 4.9',
+    tag:'A_B',verified:true,fee:'From ₹900',stars:'★ 4.9',
   });
   const fresh=coachPreview({...coach,verified:false,reviewCount:0,team:0});
   assert.equal(fresh.verified,false);

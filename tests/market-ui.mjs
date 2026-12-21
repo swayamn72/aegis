@@ -125,7 +125,7 @@ try {
     await p.getByRole('button',{name:'Request booking'}).click();
     await p.getByRole('heading',{name:'Booking request sent!'}).waitFor();
     await p.getByRole('button',{name:'View request'}).click();
-    await p.getByRole('heading',{name:'Order details'}).waitFor();
+    await p.getByRole('heading',{name:'Booking details'}).waitFor();
     await p.locator('.request .pending').waitFor();
     const request=(await player.api('mine')).body.requests.find(r=>r.slot===slot+index*7200);
     assert.equal(await p.locator('.request').getAttribute('id'),'coach-request-'+request.id);
@@ -188,8 +188,8 @@ try {
   await call(coach,'unit',{id,op:'deliver',feedback:'Check positioning'});
   await call(player,'unit',{id,op:'confirm'});
   for (const page of [p,c]) {
-    await page.getByRole('button',{name:'Back to sessions'}).click();
-    await page.locator('#coach-request-'+id).getByRole('button',{name:'View order'}).click();
+    await page.getByRole('button',{name:'Back to bookings'}).click();
+    await page.locator('#coach-request-'+id).getByRole('button',{name:'View booking'}).click();
     await page.getByRole('radiogroup').waitFor();
   }
   const rate=async(page,stars,text)=>{

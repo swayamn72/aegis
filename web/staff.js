@@ -23,7 +23,7 @@ export function confirmation(action,username) {
     case 'Revoke pro':
     case 'Reject': return 'Reject @'+username+' for pro play? Any active match packs will pause.';
     case 'Hide listing': return 'Hide @'+username+' from the coach directory?';
-    case 'Suspend': return 'Suspend @'+username+'? This signs them out everywhere, pauses offers and cancels pending bookings. Accepted orders stay open.';
+    case 'Suspend': return 'Suspend @'+username+'? This signs them out everywhere, pauses offers and cancels pending bookings. Accepted bookings stay open.';
     default: return '';
   }
 }
@@ -61,7 +61,7 @@ const copy=text=>el('div','staff-copy',text);
 function audit(item) {
   return box('staff-event',row(badge(label(item.action.replaceAll('-',' '))),
     el('strong','',item.staff_name+(item.target_name?' → '+item.target_name:'')),muted(when(item.at))),
-    item.detail && copy(item.detail));
+    item.detail && copy(/^[a-z_]+$/.test(item.detail)?'Status: '+label(item.detail.replaceAll('_',' ')):item.detail));
 }
 
 function report(item) {
@@ -214,7 +214,7 @@ export function mountStaff(root,api) {
         heading('Report history'));
       if (!item.reports.length) card.append(muted('No reports.'));
       for (const r of item.reports) card.append(copy([when(r.created),label(r.reason),r.status,r.note,r.response].filter(Boolean).join(' · ')));
-      if (item.requestId) card.append(button('View order chat',()=>run(async()=>{
+      if (item.requestId) card.append(button('View booking chat',()=>run(async()=>{
         const {messages}=await api('staff_dispute_chat',{paymentId});
         chat.replaceChildren(muted(messages.length?'Latest '+messages.length+' messages':'No messages.'),
           ...messages.map(m=>copy(when(m.at)+' · '+m.author+' · '+m.text)));

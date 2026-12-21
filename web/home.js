@@ -1,5 +1,5 @@
-import {fee as service,money} from './offers.js';
-import {dayKey, weekDays} from './planner.js';
+import {fee as service,money,avatarPath} from './offers.js';
+import {dayKey, weekDays, clockLabel} from './planner.js';
 
 export function icon(name) {
   const ns='http://www.w3.org/2000/svg';
@@ -33,18 +33,18 @@ export function nextAction(profile, {tasks, homework}, requests=[], now=new Date
   if (session) {
     const name=session.incoming ? session.player : session.coach;
     return {to:'sessions',label:'Upcoming session',title:(session.title||'Session')+(name?' with '+name:''),
-      detail:new Date(session.slot*1000).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}),button:'My sessions'};
+      detail:new Date(session.slot*1000).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}),button:'My bookings'};
   }
   const next=tasks.find(t=>!t.done);
   if (next) {
-    return {to:'week',label:'Today’s training',title:next.title,detail:next.start+' · '+next.minutes+' min',
+    return {to:'week',label:'Today’s training',title:next.title,detail:clockLabel(next.start)+' · '+next.minutes+' min',
       button:tasks.some(t=>t.done)?'Continue':'View plan'};
   }
   const soon=new Date(now);
   soon.setDate(now.getDate()+2);
   const assignment=homework.find(h=>!h.done && h.due<=dayKey(soon));
   if (assignment) {
-    return {to:'work',label:'Homework',title:assignment.title,detail:'Due '+assignment.due+' · '+assignment.minutes+' min',
+    return {to:'work',label:'Homework',title:assignment.title,detail:'Due '+new Date(assignment.due+'T12:00').toLocaleDateString(undefined,{month:'short',day:'numeric'})+' · '+assignment.minutes+' min',
       button:'View task',assignment};
   }
   return {to:'coaches',label:'Coaching',title:'Find your coach',detail:'Explore coaches for your game.',button:'Browse'};
@@ -65,7 +65,7 @@ export function goalTiles(options, saved) {
 export function coachPreview({tag,verified,reviewCount,rating,solo,team,price:offerPrice}) {
   const price=offerPrice??Math.min(...[solo,team].filter(n=>n>0));
   return {
-    tag, verified, initials:tag.replaceAll('_','').slice(0,2).toUpperCase() || '?',
+    tag, verified,
     stars:reviewCount ? '★ '+rating : '',
     fee:Number.isFinite(price) ? 'From ₹'+price.toLocaleString('en-IN') : '',
   };
@@ -99,17 +99,18 @@ export function showGoals(root,options,saved,choose) {
 }
 
 function card(coach,open,fees) {
-  const {tag,initials,verified,stars,fee}=coachPreview(coach);
+  const {tag,verified,stars,fee}=coachPreview(coach);
   const button=node('button');
   button.className='ds-card';
   button.onclick=open;
-  const avatar=node('span',initials,'avatar');
-  avatar.setAttribute('aria-hidden','true');
+  const avatar=node('img','','avatar');
+  avatar.alt='';
+  avatar.src='./'+avatarPath(coach.mascot);
   button.append(avatar,node('strong',tag));
   if (coach.game) button.append(node('small',coach.game));
   if (verified) button.append(node('small','✓ Verified','verified'));
   if (stars) button.append(node('span',stars,'stars'));
-  if (coach.pro) button.append(node('small','Pro','verified'));
+  if (coach.pro) button.append(node('small','Pro','pro'));
   if (fee) button.append(node('span',fee+(fees && coach.price?' + '+money(service(coach.price,fees.player))+' fee':''),'fee'));
   return button;
 }

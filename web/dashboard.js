@@ -1,7 +1,7 @@
 import {loadTraining, saveTraining, marketAPI} from './storage.js';
 import {goals} from './app.js';
 import {pose, showGoals, showCoaches, icon, nextAction, weekSummary} from './home.js';
-import {dayKey, weekDays, greeting} from './planner.js';
+import {dayKey, weekDays, greeting, clockLabel} from './planner.js';
 import {setReminder, reminderHint} from './reminders.js';
 import {createAssignment, encodeAssignment, decodeAssignment} from './homework.js';
 import {openTraining, roll, snapshot, changePlan, toggleTask, addHomework, focuses} from './training.js';
@@ -101,7 +101,7 @@ function drawTasks({settings, tasks}) {
   $('tasks').replaceChildren(...tasks.map(task => {
     const row = checked(task.title, task.done, () => toggle(row,s => toggleTask(s,task.id)));
     row.dataset.task = task.id;
-    row.append(node('time',task.start),node('small',task.minutes+' min'),node('span',task.detail,'detail'));
+    row.append(node('time',clockLabel(task.start)),node('small',task.minutes+' min'),node('span',task.detail,'detail'));
     return row;
   }));
   $('day-meter').max = tasks.length;

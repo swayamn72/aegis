@@ -24,8 +24,9 @@
 #market button:focus-visible,#market summary:focus-visible { outline:2px solid var(--accent-soft); outline-offset:2px; }
 #market .ds-btn { width:auto; min-width:var(--tap); padding:var(--s2) var(--s4); font:600 var(--fs-md)/var(--lh-tight) var(--font); box-shadow:none; }
 #market .ds-btn.primary,#market .account-form .ds-btn.primary,#market #delete-account .primary {
-  background:var(--accent); color:var(--text); border:1px solid var(--accent); border-radius:var(--r-md);
+  background:var(--accent-fill); color:#fff; border:1px solid var(--accent-fill); border-radius:var(--r-md);
 }
+#market .ds-btn.primary:hover:enabled { background:var(--accent-fill-hover); }
 #market .ds-btn:hover:enabled { border-color:var(--accent-soft); }
 #market .ds-input { min-width:0; max-width:100%; }
 #market textarea { padding-block:var(--s3); resize:vertical; }
@@ -73,7 +74,9 @@
 #market .account-form input.ds-input[aria-invalid] { border-color:var(--error); outline-color:var(--error); }
 #market .account-form :is(.account-safety,#delete-account,.account-safety h3:not(:first-child)) { border-top:1px solid var(--border); padding-top:var(--s4); }
 #market .account-form [aria-controls=delete-account] { color:var(--error); }
-#market #delete-account .ds-btn.primary { color:var(--bg); background:var(--error); border-color:var(--error); }
+#market #delete-account .ds-btn.primary,#market #delete-account .ds-btn.primary:hover:enabled { color:var(--bg); background:var(--error); border-color:var(--error); }
+#market .account-safety .text-link { justify-self:start; }
+#market .account-safety .google-account { display:grid; gap:var(--s3); border-top:1px solid var(--border); padding-top:var(--s4); }
 .recovery-grid,.code-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--s2); }
 .recovery-grid code,.device-list > div { background:var(--bg); border-radius:var(--r-md); padding:var(--s3); }
 .recovery-grid code { text-align:center; font:bold clamp(var(--fs-xs),3.6vw,var(--fs-md)) monospace; user-select:all; padding-inline:var(--s1); }
@@ -133,6 +136,8 @@
 .dir-name { gap:var(--s1) var(--s2); font-size:var(--fs-lg); }
 .dir-rating,.dir-link,.dir-next,.dir-card .ds-muted { display:inline-flex; align-items:center; gap:var(--s1); font-size:var(--fs-sm); font-weight:600; }
 .dir-rating,.dir-achievement svg { color:var(--gold); }
+.dir-rating svg { fill:currentColor; }
+.dir-between > strong small { font-weight:400; }
 .dir-link { color:var(--accent-soft); }
 .dir-next { color:var(--success); }
 .dir-achievement { align-self:flex-start; width:fit-content; max-width:100%; }
@@ -159,8 +164,8 @@
 #market .dir-reliability { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s1); margin-top:0; padding-top:0; }
 .dir-reviews strong { margin-top:var(--s2); }
 .dir-sticky {
-  position:sticky; bottom:var(--dock); z-index:1; display:grid; justify-self:center;
-  width:min(100%,var(--reading)); text-align:center; gap:var(--s2); padding-block:var(--s3);
+  position:sticky; bottom:calc(var(--dock) - var(--s2)); z-index:1; display:grid; justify-self:center; grid-column:1/-1;
+  width:100%; text-align:center; gap:var(--s2); padding-block:var(--s3);
   background:var(--bg); border-top:1px solid var(--border);
 }
 
@@ -214,6 +219,5 @@
 
 .dir-choice input:disabled { cursor:not-allowed; }
 .dir-choice input:disabled + span { color:var(--text-2); border-style:dashed; }
-#market .google-signin { display:grid; gap:.5rem; margin-top:.75rem; text-align:center; }
-#market .google-signin p { margin:0; }
-#market .google-account form { display:grid; gap:.5rem; }
+#market .google-signin { display:grid; gap:var(--s2); text-align:center; }
+#market .google-account form { display:grid; gap:var(--s3); }

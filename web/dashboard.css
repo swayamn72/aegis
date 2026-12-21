@@ -215,7 +215,7 @@ body:has(#sheet[open]) { overflow: hidden; }
   margin-top: var(--s4);
 }
 :where(#market) form { display: flex; flex-direction: column; min-width: 0; }
-:where(#market) .primary { width: 100%; padding-inline: var(--s4); background: var(--accent); color: var(--text); border-radius: var(--r-md); }
+:where(#market) .primary { width: 100%; padding-inline: var(--s4); background: var(--accent-fill); color: var(--text); border-radius: var(--r-md); }
 :where(#market) .tile { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); padding: var(--s4); }
 :where(#market) .pair, .market-bar { display: flex; align-items: center; gap: var(--s3); }
 .market-bar { flex-wrap: wrap; font-size: var(--fs-sm); }

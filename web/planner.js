@@ -9,6 +9,10 @@ const key = (y, m, d) => {
 
 export const dayKey = (date = new Date()) => key(...parts(date));
 
+// Stored plans use 24-hour HH:MM. Show them like every other time in the app.
+export const clockLabel = time => new Date(2000, 0, 1, ...time.split(':').map(Number))
+  .toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+
 export function weekDays(date = new Date()) {
   const [y, m, d] = parts(date);
   const monday = d - ((date.getDay() + 6) % 7);

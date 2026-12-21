@@ -62,7 +62,7 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
   const requested=new Set();
   const host=root.closest?.('[data-directory]');
   let pro=host?.dataset.directory==='pro';
-  let filters={}, games=[], catalog, entries=[];
+  let filters={}, games=[], catalog, entries=[], playerFee=0;
   let load=0, cursor=null, loading=false, failed=false;
   root.classList.add('directory');
 
@@ -241,6 +241,7 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
       const {coaches,next,fees}=await api('browse',cursor?{...filters,cursor}:filters);
       if (token!==load) return;
       if (fees) {
+        playerFee=fees.player;
         catalog??=loadGames();
         await catalog;
         if (token!==load) return;
@@ -315,7 +316,11 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
     const bottom=node('span',null,'dir-between');
     const link=node('span','View profile','dir-link');
     link.append(icon('chevron-right'));
-    if (coach.price) bottom.append(node('strong','From '+money(coach.price)));
+    if (coach.price) {
+      const from=node('strong','From '+money(coach.price));
+      if (playerFee) from.append(node('small',' + '+money(fee(coach.price,playerFee))+' fee'));
+      bottom.append(from);
+    }
     bottom.append(link);
     button.append(availability(coach),bottom);
     item.append(button);
@@ -421,7 +426,7 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
           const chosen=choices.find(({f})=>(f.kind==='match_pack')===pro && f.price===coach.price && f.game===coach.offer_game &&
             (!filters.kind || f.kind===filters.kind) && (!filters.format || f.format===filters.format) &&
             (!filters.focus || f.focus.includes(filters.focus))) || choices[0];
-          footer.append(node('small',chosen.f.title+' · '+money(chosen.f.price)),
+          footer.append(node('small',chosen.f.title+' · '+money(chosen.f.price)+' + '+money(fee(chosen.f.price,detail.fees.player))+' fee'),
             action(paid?bookLabel(chosen.f):'Book a session',chosen.open,'ds-btn primary'));
         }
         reviews.append(node('h3','Player reviews'),ratingSummary(detail));

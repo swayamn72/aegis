@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
 globalThis.location = { origin: 'https://example.test' };
-const { mountApplication } = await import('../web/coach-tools.js');
+const {sortBookings, mountApplication } = await import('../web/coach-tools.js');
 delete globalThis.location;
 
 class Element extends EventTarget {
@@ -195,4 +195,10 @@ coachTest('blocked device storage does not prevent availability edits or submiss
   assert.deepEqual(submitted.slots, [start]);
   assert.ok(form('Sent for review'));
   assert.ok(form('Could not clear the draft on this device.'));
+});
+
+test('bookings that need attention come first, then the latest finished ones',()=>{
+  const list=[{id:'old',status:'completed',slot:10},{id:'review',status:'accepted',slot:null,created:5},
+    {id:'cancelled',status:'cancelled',slot:null,created:30},{id:'later',status:'accepted',slot:90},{id:'soon',status:'pending',slot:50}];
+  assert.deepEqual(sortBookings(list).map(b=>b.id),['soon','later','review','cancelled','old']);
 });

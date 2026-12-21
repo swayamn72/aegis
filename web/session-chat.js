@@ -126,7 +126,7 @@ export function mountSessionChat(root,{api,user,request,openRequests,socketURL,t
   const wrap=make('section','session-chat');
   wrap.setAttribute('aria-label',(team?'Teammate':'Session')+' chat with '+other);
 
-  const back=make('button','back',team?'Back to chats':'Back to sessions');
+  const back=make('button','back',team?'Back to chats':'Back to bookings');
   back.prepend(icon('arrow-left'));
   back.type='button';
   back.onclick=()=>openRequests();

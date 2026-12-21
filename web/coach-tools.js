@@ -472,7 +472,7 @@ export function mountApplication(root, { api, user, openDirectory, openRequests,
     }
     metric('Active offers',data.offers.filter(f=>f.active).length,data.afterOffer);
     metric('Pending requests',requests.filter(r=>r.incoming && r.status==='pending').length,data.next);
-    metric('Active orders',requests.filter(r=>r.incoming && r.status==='accepted').length,data.next);
+    metric('Active bookings',requests.filter(r=>r.incoming && r.status==='accepted').length,data.next);
     const count=application.review_count;
     if (Number.isInteger(count)) {
       metric('Reviews',count);
@@ -520,7 +520,7 @@ export function mountApplication(root, { api, user, openDirectory, openRequests,
     form.append(el('small',{text:'Days and weeks follow India time. Weeks start on Monday. Leave a limit blank for no limit.'}));
     const limits=el('div',{class:'booking-limits'});
     for (const [name,title,max] of [['max_per_day','Sessions per day',20],['max_per_week','Sessions per week',50],
-      ['max_active_orders','Active orders without a time',50]]) {
+      ['max_active_orders','Active bookings without a time',50]]) {
       limits.append(el('label',{text:title},el('input',{type:'number',name,min:'1',max:String(max),
         inputmode:'numeric',value:application[name]??'',placeholder:'No limit'})));
     }
@@ -735,8 +735,7 @@ export function mountApplication(root, { api, user, openDirectory, openRequests,
     const edit = () => root.querySelector('#coach-slot-0')?.focus();
     const status = modern ? el('div',{class:'status-card'},
       el('p',{text:application?.status==='rejected'?'Staff have hidden this profile.':
-        'Coaching offers go live immediately. Add times for live sessions or leave them blank for recording reviews.'}),
-      el('small',{text:'Your profile and availability are published together.'})) : statusBlock(application, user, open, edit);
+        availability?'Add times for live sessions. Leave them blank if you only review recordings.':'This is what players see. Profile and availability are published together.'})) : statusBlock(application, user, open, edit);
     if (application?.status === 'approved' && requests.length >= 200) {
       status.append(el('p', { class: 'small', text: 'Only the latest 200 requests are available here. Some times may already be reserved.' }));
     }
@@ -817,6 +816,17 @@ export function mountApplication(root, { api, user, openDirectory, openRequests,
     flush();
   };
 }
+
+// What needs attention first: open bookings by soonest time, then finished ones, latest first.
+export function sortBookings(list) {
+  const open=r=>r.status==='pending' || r.status==='accepted';
+  return [...list].sort((a,b)=>open(b)-open(a) || (open(a)
+    ?(a.slot??Infinity)-(b.slot??Infinity) || a.created-b.created || 0
+    :(b.slot??b.created??0)-(a.slot??a.created??0)));
+}
+
+// A booking that closed before anything was delivered has no progress to show.
+const showProgress=r=>r.units_done>0 || !['cancelled','declined','expired'].includes(r.status);
 
 const REQUEST_STATUS = { completed:'Completed',expired:'Expired', pending: 'Pending', accepted: 'Accepted', declined: 'Declined', cancelled: 'Cancelled' };
 
@@ -917,7 +927,7 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
 
   function reviews(row,r,other) {
     if (!r.canReview && !r.myReview && !r.theirReview) return;
-    const card=el('section',{class:'session-review ds-stack','aria-label':'Order reviews'});
+    const card=el('section',{class:'session-review ds-stack','aria-label':'Booking reviews'});
     if (r.canReview) card.append(reviewForm(r,other));
     if (r.myReview && r.myReview.revealedAt==null) {
       card.append(el('p',{role:'status',text:reviewNotice(r.reviewDeadline)}));
@@ -1029,13 +1039,13 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
       fill.style.width=i<r.units_done?'100%':'0%';
       segments.append(el('span',{class:'ds-progress'},fill));
     }
-    body.append(el('strong',{text:tracker(r)}),segments);
+    if (showProgress(r)) body.append(el('strong',{text:tracker(r)}),segments);
     if (r.status==='pending') note(seller?'Waiting for your response.':'Waiting for coach approval.');
     if (r.status==='accepted' && !review) {
       body.append(el('h3',{text:r.offer_kind==='match_pack'?'Next match':'Next session'}));
       if (r.slot) body.append(el('strong',{class:'ds-row'},icon('calendar'),formatSlot(r.slot)));
     }
-    if (r.expires) note('Valid until '+formatSlot(r.expires));
+    if (r.expires && ['pending','accepted'].includes(r.status)) note('Valid until '+formatSlot(r.expires));
     if (review && r.units_done && ![r.coach,r.player].includes('Deleted account')) {
       const history=button('Previous feedback',async()=>{
         try {
@@ -1090,7 +1100,7 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
       }
     }
     if (r.cancelQuote) {
-      note(seller?'Cancelling counts as a strike. The player gets a full refund for an unused order or a refund for undelivered units.':
+      note(seller?'Cancelling counts as a strike. The player gets a full refund for an unused booking or a refund for undelivered units.':
         'Cancel at least 24 hours before the start or before scheduling for a refund minus the service fee. Inside 24 hours you get 50% of the offer price. After partial delivery you get a refund for unused units.');
       const box=el('div',{class:'ds-stack'});
       const start=button('Cancel booking',()=>{
@@ -1138,10 +1148,10 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
     if (incoming) li.append(el('small',{class:'ds-muted',text:request.playerReviewCount
       ? '★ '+request.playerRating+' ('+request.playerReviewCount+') as a player':'New player'}));
     if (incoming ? request.playerVerified : request.coachVerified) {
-      li.querySelector('strong').append(el('span',{class:'verified ds-badge success'},icon('verified'),'Verified'));
+      li.querySelector('strong').append(' ',el('span',{class:'verified ds-badge success'},icon('verified'),'Verified'));
     }
     if (request.offer_kind) {
-      if (!selected) li.append(el('strong',{text:tracker(request)}),button('View order',()=>{selected=id;render();}));
+      if (!selected) li.append(showProgress(request)?el('strong',{text:tracker(request)}):'',button('View booking',()=>{selected=id;render();}));
       else {
         li.append(el('p',{text:[kinds[request.offer_kind],gameName(request.game,games),displayLabel(request.kind)].join(' · ')}));
         order(li,request);
@@ -1149,12 +1159,12 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
     }
     if (status === 'accepted') {
       const chat=button('Open session chat',()=>openChat({...request,
-        slot:request.slot||request.created,kind:request.slot?displayLabel(request.kind):'Order placed'}));
+        slot:request.slot||request.created,kind:request.slot?displayLabel(request.kind):'Booking placed'}));
       chat.prepend(icon('message'));
       li.append(chat);
     }
     if (['completed','expired','cancelled'].includes(status) && !request.returnBy) {
-      li.append(button(status==='cancelled'?'View chat history':'Chat history',()=>openHistory(request)));
+      li.append(button('Chat history',()=>openHistory(request)));
     }
     if (!incoming && status==='pending') {
       const cancel=button('Cancel request',()=>respond(request,'cancelled',[cancel]));
@@ -1164,7 +1174,7 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
       reviews(li,request,other);
       problemControls(li,request,other);
     } else if (request.problem && !request.problem.respondedAt) {
-      li.append(el('small',{class:'ds-muted',text:'Problem reported · Open the order to add your side.'}));
+      li.append(el('small',{class:'ds-muted',text:'Problem reported · Open the booking to add your side.'}));
     }
     if (incoming && status === 'pending') {
       const accept = button('Accept', null, 'primary');
@@ -1180,7 +1190,7 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
   }
 
   function group(title, list, empty) {
-    const sorted = [...list].sort((a, b) => (a.slot ?? 0) - (b.slot ?? 0));
+    const sorted = sortBookings(list);
     return el('div', { class: 'request-group' },
       el('h3', { text: title }),
       sorted.length ? el('ul', { class: 'requests' }, ...sorted.map(item)) : el('p', { class: 'small', text: empty }));
@@ -1189,7 +1199,7 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
   function render(focusSelector = null) {
     const current=requests.find(r=>r.id===selected);
     if (current) {
-      shell(root,heading('Order details',button('All orders',()=>{selected=null;render();}),button('Refresh',()=>load())),
+      shell(root,heading('Booking details',button(sellerOnly?'All requests':'All bookings',()=>{selected=null;render();}),button('Refresh',()=>load())),
         current.status==='pending' && selectedId?.confirmation && selected===selectedId.id?
           el('p',{role:'status',text:selectedId.confirmation}):null,
         booked && selected===selectedId.id?el('p',{role:'status',text:'Booked. Receipt '+booked}):null,
@@ -1235,8 +1245,8 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
       heading(pageTitle,button('Refresh',()=>load()), !sellerOnly && button('Seller tools', () => openApplication(), 'text-link')),
       user?.username ? el('p', { class: 'small', text: `Signed in as ${user.username}. Times are in your local time.` }) : null,
       ...body,
-      next?button('Older orders',()=>{cursor=next;load();}):null,
-      cursor?button('Latest orders',()=>{cursor=null;load();}):null,
+      next?button('Older bookings',()=>{cursor=next;load();}):null,
+      cursor?button('Latest bookings',()=>{cursor=null;load();}):null,
     );
     if (focusSelector) root.querySelector(focusSelector)?.focus();
   }

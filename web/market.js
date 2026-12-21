@@ -228,7 +228,7 @@ export function mountMarket(root,profile,{start}={}) {
   }
   function history(target,{request}) {
     target.className='session-chat';
-    target.innerHTML=`<button class="back">Back to sessions</button>
+    target.innerHTML=`<button class="back">Back to bookings</button>
       <h2 tabindex="-1"></h2>
       <p role="status">Loading messages…</p><ol class="log" tabindex="0" aria-label="Messages"></ol>`;
     target.querySelector('button').prepend(icon('arrow-left'));
@@ -527,7 +527,7 @@ export function mountMarket(root,profile,{start}={}) {
     target.innerHTML=`<h2 tabindex="-1">Account</h2>
       <section class="account-safety" hidden></section>
       <p>Your download includes private marketplace data, including any coach evidence.</p>
-      <button class="ds-btn primary">Download my data</button>
+      <button class="ds-btn">Download my data</button>
       <p role="status"></p>
       <p class="ds-error" role="alert"></p>
       <button class="text-link" aria-expanded="false" aria-controls="delete-account">Delete account</button>
