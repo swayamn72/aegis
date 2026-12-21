@@ -1,337 +1,521 @@
-import { reportMenu } from './session-chat.js';
+import {reportMenu} from './session-chat.js';
+import {kinds,kindIcons,formats,focuses,summary,money,fee,icon,label,gameName,timezone,slotDays,avatarPath} from './offers.js';
 
-import {kinds,formats,focuses,summary,money,fee} from './offers.js';
-const when = new Intl.DateTimeFormat(undefined, {
-  weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+const when=new Intl.DateTimeFormat(undefined,{
+  weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit',timeZoneName:'short',
 });
+const time=new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit'});
+const shortDate=new Intl.DateTimeFormat(undefined,{day:'numeric',month:'short'});
 
-function node(tag, text, cls) {
-  const el = document.createElement(tag);
-  if (text != null) el.textContent = text;
-  if (cls) el.className = cls;
+function node(tag,text,cls) {
+  const el=document.createElement(tag);
+  if (text!=null) el.textContent=text;
+  if (cls) el.className=cls;
   return el;
 }
-function action(label, handler, cls) {
-  const el = node('button', label, cls);
-  el.type = 'button';
-  el.addEventListener('click', handler);
-  return el;
+function action(text,handler,cls='ds-btn',symbol) {
+  const button=node('button',symbol?null:text,cls);
+  button.type='button';
+  if (symbol) button.append(icon(symbol),node('span',text));
+  button.addEventListener('click',handler);
+  return button;
 }
-function openSlots(coach) {
-  const now = Date.now() / 1000;
-  return (Array.isArray(coach.slots) ? coach.slots : []).filter(s => Number.isInteger(s) && s > now);
-}
-function avatar(pro) {
-  return Object.assign(node('img',null,'dir-avatar'),{src:pro?'./aegi-play.webp':'./aegi-cheer.webp',alt:''});
+function art(src,cls) {
+  return Object.assign(node('img',null,cls),{src:'./'+src,alt:''});
 }
 function seller(tag,coach) {
-  const name=node(tag,coach.tag);
-  if (coach.pro) name.append(node('span','Pro','dir-badge'));
-  if (coach.verified) name.append(node('span','✓ Verified','verified'));
+  const name=node(tag,coach.tag,'dir-name');
+  if (coach.verified) {
+    const badge=node('span',null,'verified ds-badge success');
+    badge.append(icon('verified'),node('span','Verified'));
+    name.append(badge);
+  }
+  if (coach.pro) name.append(node('span','Pro','ds-badge gold'));
   return name;
 }
-function ratingSummary({ rating, reviewCount }) {
-  if (!reviewCount) return node('small', 'No reviews yet');
-  const summary = node('span', `★ ${rating} (${reviewCount})`, 'dir-rating');
-  summary.setAttribute('role', 'img');
-  summary.setAttribute('aria-label', `${rating} out of 5 stars from ${reviewCount} ${reviewCount === 1 ? 'review' : 'reviews'}`);
-  return summary;
+function ratingSummary({rating,reviewCount}) {
+  if (!reviewCount) return node('small','No reviews yet');
+  const stars=node('span',null,'dir-rating');
+  stars.append(icon('star'),node('span',rating+' ('+reviewCount+')'));
+  stars.setAttribute('role','img');
+  stars.setAttribute('aria-label',rating+' out of 5 stars from '+reviewCount+(reviewCount===1?' review':' reviews'));
+  return stars;
 }
-function field(label, input) {
-  const wrap = node('label', label, 'dir-field');
+function achievement(coach) {
+  const badge=node('span',null,'ds-badge dir-achievement');
+  badge.append(icon('trophy'),node('span',coach.achievement));
+  return badge;
+}
+function field(text,input) {
+  const wrap=node('label',text,'dir-field');
+  input.classList.add('ds-input');
   wrap.append(input);
   return wrap;
 }
+function select(options) {
+  const input=node('select');
+  for (const [value,text] of options) input.append(new Option(text,value));
+  return input;
+}
 
-export function mountDirectory(root, { api, user, openAccount, openApplication, openRequests }) {
-  const requested = new Set();
-  let pro=root.closest?.('[data-directory]')?.dataset.directory==='pro';
-  let filters = {};
-  let rates;
-  let load = 0;
-  let cursor = null;
-  let loading = false;
-
+export function mountDirectory(root,{api,user,mascot,openAccount,openApplication,openRequests,openDirectory}) {
+  const requested=new Set();
+  const host=root.closest?.('[data-directory]');
+  let pro=host?.dataset.directory==='pro';
+  let filters={}, games=[], catalog, entries=[];
+  let load=0, cursor=null, loading=false, failed=false;
   root.classList.add('directory');
 
-  function topBar() {
-    const bar = node('div', null, 'dir-top');
-    const title = node('h2',pro?'Play with a pro':'Get coaching');
-    const sky=node('div',null,'offer-sky');
-    sky.append(avatar(pro),title);
-    const actions = node('div', null, 'dir-actions');
-    actions.append(
-      action('My sessions', () => openRequests(), 'dir-ghost'),
-      action('Seller tools', () => openApplication(), 'dir-soft'),
-    );
-    actions.append(action(pro?'Get coaching':'Play with a pro',()=>{
-      pro=!pro;
-      const host=root.closest?.('[data-directory]');
-      if (host) host.dataset.directory=pro?'pro':'coach';
-      setKinds();
-      form.reset();
-      showList();
-      search();
-    },'dir-ghost'));
-    bar.append(sky,actions);
-    return bar;
-  }
+  const heading=node('h2',null,'ds-title');
+  const top=node('div',null,'dir-top');
+  const links=node('div',null,'dir-actions');
+  const switchMode=action('',()=>{
+    pro=!pro;
+    if (host) host.dataset.directory=pro?'pro':'coach';
+    setMode();
+    clear();
+  },'text-link');
+  links.append(action('My bookings',()=>openRequests(),'text-link','calendar'),
+    action('Seller tools',()=>openApplication(),'text-link'),switchMode);
+  top.append(heading,links);
 
-  // Suggestions come from loaded pages, but any exact value can be entered.
-  function exact(key) {
-    const list = node('datalist');
-    list.id = 'dir-' + key;
-    const input = Object.assign(node('input'), { type: 'text', maxLength: 40, placeholder: 'Any' });
-    input.setAttribute('list', list.id);
-    const seen = new Set();
-    function suggest(value,label=value) {
-      if (seen.size >= 200 || seen.has(value)) return;
-      seen.add(value);
-      list.append(new Option(label, value));
-    }
-    return { input, list, suggest };
-  }
-
-  const game = exact('game');
-  const language = exact('language');
-  const kind = node('select');
-  function setKinds() {
+  const query=Object.assign(node('input',null,'ds-input'),{type:'search',placeholder:'Search loaded coaches'});
+  query.setAttribute('aria-label','Search loaded coaches by name, game or specialty');
+  query.addEventListener('input',()=>renderResults());
+  const searchBox=node('div',null,'dir-search');
+  searchBox.append(icon('search'),query);
+  const searchRow=node('div',null,'dir-search-row');
+  const gamesRow=node('div',null,'dir-games');
+  gamesRow.setAttribute('role','group');
+  gamesRow.setAttribute('aria-label','Game');
+  const game=select([['','All games']]);
+  game.id='dir-game';
+  const kind=node('select');
+  function setMode() {
+    heading.textContent=pro?'Play with a pro':'Find your coach';
+    switchMode.textContent=pro?'Find your coach':'Play with a pro';
     kind.replaceChildren();
     if (!pro) kind.append(new Option('All coaching',''));
-    for (const [value,label] of Object.entries(kinds)) {
-      if (pro===(value==='match_pack')) kind.append(new Option(label,value));
+    for (const [value,text] of Object.entries(kinds)) {
+      if (pro===(value==='match_pack')) kind.append(new Option(text,value));
     }
   }
-  setKinds();
-  let gamesLoaded=false;
-  game.input.addEventListener('focus',async()=>{
-    if (gamesLoaded) return;
+  setMode();
+  function gameChip(slug,name) {
+    const chip=action(name,()=>{
+      game.value=slug;
+      search({...filters,game:slug});
+    },'ds-chip');
+    chip.value=slug;
+    chip.setAttribute('aria-pressed',String(!slug));
+    gamesRow.append(chip);
+  }
+  gameChip('','All games');
+  async function loadGames() {
     try {
-      const {games}=await api('games');
-      games.forEach(g=>game.suggest(g.slug,g.name));
-      gamesLoaded=true;
-    } catch {}
-  });
-  function select(values) {
-    const input=node('select');
-    for (const [key,label] of Object.entries(values)) input.append(new Option(label,key));
-    return input;
+      games=(await api('games')).games;
+      for (const g of games) {
+        game.append(new Option(g.name,g.slug));
+        gameChip(g.slug,g.name);
+      }
+    } catch {
+      const retry=action('Retry games',()=>{
+        retry.remove();
+        catalog=loadGames().then(()=>{
+          for (const entry of entries) entry.item=card(entry.coach);
+          renderResults();
+        });
+      });
+      gamesRow.append(retry);
+    }
   }
-  const any=list=>select({'':'Any',...Object.fromEntries(list.map(x=>[x,x.replaceAll('_',' ')]))});
+  const languages=node('datalist');
+  languages.id='dir-language';
+  const seen=new Set();
+  const language=Object.assign(node('input'),{type:'text',maxLength:40,placeholder:'Any'});
+  language.setAttribute('list',languages.id);
+  const any=values=>select([['','Any'],...values.map(v=>[v,label(v)])]);
   const format=any(formats), focus=any(focuses);
-  const sort=select({'':'Newest',rating:'Top rated',price:'Lowest price'});
-  const min=Object.assign(node('input'),{type:'number',min:'0',max:'100000',placeholder:'Any'});
-  const budget = Object.assign(node('input'), {
-    type: 'number', min: '0', max: '100000', step: '1', inputMode: 'numeric', placeholder: 'Any',
-  });
-  const form = node('form', null, 'dir-filters');
-  form.setAttribute('aria-label', 'Filter coaches');
-  const apply = node('button', 'Apply filters', 'dir-soft');
-  apply.type = 'submit';
-  const actions = node('div', null, 'dir-actions');
-  actions.append(apply, action('Clear filters', () => {
-    form.reset();
-    search();
-    game.input.focus();
-  }, 'dir-ghost'));
-  form.append(
-    field('Game', game.input), field('Offer', kind),
-    field('Language (exact)', language.input), field('Max budget (₹)', budget),
-    field('Format',format),field('Focus',focus),field('Min price (₹)',min),field('Sort by',sort),
-    game.list, language.list, actions,
-  );
-  form.addEventListener('submit', e => { e.preventDefault(); search(); });
+  const sort=select([['','Newest'],['rating','Top rated'],['price','Lowest price']]);
+  const price=()=>Object.assign(node('input'),{type:'number',min:'0',max:'100000',step:'1',inputMode:'numeric',placeholder:'Any'});
+  const min=price(), budget=price();
+  const form=node('form',null,'dir-filters');
+  form.setAttribute('aria-label','Filter coaches');
+  const actions=node('div',null,'dir-actions');
+  const apply=node('button','Apply filters','ds-btn primary');
+  apply.type='submit';
+  actions.append(apply,action('Clear filters',clear,'dir-ghost'));
+  const gameField=field('Game',game);
+  // The chips control the same value as the keyboard-accessible game picker.
+  form.append(gameField,field('Offer kind',kind),field('Language (exact)',language),
+    field('Max price (₹)',budget),field('Format',format),field('Focus',focus),
+    field('Min price (₹)',min),field('Sort by',sort),languages,actions);
 
-  const count = node('p', '', 'dir-count');
-  count.setAttribute('role', 'status');
-  const results = node('ul', null, 'dir-grid');
-  const pager = node('div', null, 'dir-pager');
-  const more = action('Load more', () => { if (!loading) loadPage(); }, 'dir-ghost');
-
-  function showList() {
-    root.replaceChildren(topBar(), form, count, results, pager);
+  const desktop=globalThis.matchMedia?.('(min-width: 1024px)');
+  const column=node('aside',null,'dir-column');
+  const dialog=node('dialog',null,'ds-sheet');
+  dialog.setAttribute('aria-label','Filters');
+  const sheetHead=node('div',null,'dir-between');
+  sheetHead.append(node('h3','Filters'),action('Close',()=>{restore();dialog.close();},'text-link','close'));
+  dialog.append(sheetHead);
+  function placeFilters() {
+    if (desktop?.matches && dialog.open) dialog.close();
+    (desktop?.matches?column:dialog).append(form);
   }
+  placeFilters();
+  desktop?.addEventListener('change',placeFilters);
+  const filterButton=action('Filters',()=>{
+    if (desktop?.matches) kind.focus();
+    else dialog.showModal();
+  },'ds-btn','sliders');
+  searchRow.append(searchBox,filterButton);
+  const inputs={game,kind,language,budget,format,focus,min,sort};
+  function restore() {
+    for (const [key,control] of Object.entries(inputs)) control.value=filters[key]??'';
+  }
+  dialog.addEventListener('cancel',restore);
+  form.addEventListener('submit',event=>{
+    event.preventDefault();
+    const values={};
+    for (const [key,control] of Object.entries(inputs)) {
+      const value=control.value.trim();
+      if (value) values[key]=control===min||control===budget?Number(value):value;
+    }
+    if (dialog.open) dialog.close();
+    search(values);
+  });
 
-  function search() {
-    filters = {};
-    if (game.input.value.trim()) filters.game = game.input.value.trim();
-    if (language.input.value.trim()) filters.language = language.input.value.trim();
-    if (pro || kind.value) filters.kind=pro?'match_pack':kind.value;
-    if (format.value) filters.format=format.value;
-    if (focus.value) filters.focus=focus.value;
-    if (sort.value) filters.sort=sort.value;
-    if (min.value) filters.min=Number(min.value);
-    if (budget.value !== '') filters.budget = Number(budget.value);
-    results.replaceChildren();
+  const count=node('p','','dir-count');
+  count.setAttribute('role','status');
+  const results=node('ul',null,'dir-grid');
+  const pager=node('div',null,'dir-pager');
+  const more=action('Show more',()=>{if (!loading) loadPage();});
+  const right=node('div',null,'dir-results');
+  right.append(count,results,pager);
+  const layout=node('div',null,'dir-layout');
+  layout.append(column,right);
+  function showList() {
+    root.replaceChildren(top,searchRow,gamesRow,layout,dialog);
+  }
+  function clear() {
+    form.reset();
+    query.value='';
+    if (dialog.open) dialog.close();
+    search({});
+    (desktop && !desktop.matches?query:game).focus();
+  }
+  function search(values) {
+    filters=values;
+    if (!filters.game) delete filters.game;
+    if (pro) filters.kind='match_pack';
+    for (const chip of gamesRow.children) chip.setAttribute('aria-pressed',String(chip.value===(filters.game||'')));
+    const active=Object.keys(filters).filter(k=>k!=='game' && !(pro && k==='kind')).length;
+    filterButton.lastElementChild.textContent=active?'Filters ('+active+')':'Filters';
+    entries=[];
+    cursor=null;
+    results.replaceChildren(node('li',null,'ds-skeleton'),node('li',null,'ds-skeleton'));
     pager.replaceChildren();
-    cursor = null;
     loadPage();
   }
-
+  function renderResults() {
+    const term=query.value.trim().toLocaleLowerCase();
+    const visible=entries.filter(({coach:c})=>[c.tag,c.specialty,c.bio,c.language,c.achievement,gameName(c.offer_game||c.game,games)]
+      .some(value=>value?.toLocaleLowerCase().includes(term)));
+    if (!failed && !loading) count.textContent=visible.length+(visible.length===1?' coach':' coaches')+(cursor?' shown':'');
+    results.replaceChildren(...visible.map(entry=>entry.item));
+    if (!visible.length && !loading && !failed) {
+      const empty=node('li',null,'dir-empty');
+      empty.append(art('aegi-think.webp','dir-art'),node('h3','No coaches found'),
+        node('p','Try changing your filters.'),action('Clear filters',clear));
+      results.append(empty);
+    }
+    return visible;
+  }
   async function loadPage() {
-    const token = ++load;
-    loading = true;
-    more.setAttribute('aria-disabled', 'true');
-    count.textContent = 'Finding offers…';
+    const token=++load;
+    loading=true;
+    failed=false;
+    more.setAttribute('aria-disabled','true');
+    count.textContent='Finding coaches…';
     try {
-      const { coaches, next, fees } = await api('browse', cursor ? { ...filters, cursor } : filters);
-      if (token !== load) return;
-      rates=fees;
-      const cards = coaches.map(card);
-      for (const coach of coaches) {
-        game.suggest(coach.offer_game||coach.game);
-        language.suggest(coach.language);
+      const {coaches,next,fees}=await api('browse',cursor?{...filters,cursor}:filters);
+      if (token!==load) return;
+      if (fees) {
+        catalog??=loadGames();
+        await catalog;
+        if (token!==load) return;
       }
-      results.append(...cards);
-      const total = results.childElementCount;
-      count.textContent = `${total} ${total === 1 ? 'seller' : 'sellers'} shown`;
-      if (document.activeElement === more) {
-        const target = cards[0]?.firstElementChild || results.lastElementChild?.firstElementChild || game.input;
-        target.focus();
+      const added=coaches.map(coach=>({coach,item:card(coach)}));
+      for (const c of coaches) {
+        if (seen.size>=200 || seen.has(c.language)) continue;
+        seen.add(c.language);
+        languages.append(new Option(c.language,c.language));
       }
-      cursor = next;
-      more.textContent = 'Load more';
-      if (!total) {
-        const empty = node('li', null, 'dir-empty');
-        if (Object.keys(filters).length) {
-          empty.append(node('p', 'No sellers match these filters.'));
-        } else {
-          empty.append(node('h3', 'No coaches listed yet'),
-            node('p', 'Share your skills with a coaching offer.'),
-            action('Seller tools', () => openApplication(), 'primary dir-cta'));
-        }
-        results.append(empty);
-      }
-      pager.replaceChildren(...(cursor ? [more] : []));
-    } catch (err) {
-      if (token !== load) return;
-      count.textContent = err?.message || 'Could not load coaches.';
-      more.textContent = 'Try again';
-      if (!pager.childElementCount) pager.append(more);
+      entries.push(...added);
+      cursor=next;
+      loading=false;
+      const visible=renderResults();
+      more.textContent=fees?'Show more':'Load more';
+      const moveFocus=document.activeElement===more;
+      pager.replaceChildren(...(next?[more]:[]));
+      if (moveFocus) (added.find(e=>visible.includes(e))?.item.firstElementChild
+        || (next?more:query)).focus();
+    } catch(error) {
+      if (token!==load) return;
+      failed=true;
+      count.textContent=error.message || 'Could not load coaches.';
+      if (!entries.length) results.replaceChildren();
+      more.textContent='Try again';
+      pager.replaceChildren(more);
     } finally {
-      if (token === load) {
-        loading = false;
+      if (token===load) {
+        loading=false;
         more.removeAttribute('aria-disabled');
       }
     }
   }
 
+  function avatar(coach) {
+    const colour=coach.mascot ?? (coach.tag===user?.username?mascot:undefined);
+    return art(avatarPath(colour),'dir-avatar');
+  }
+  function openSlots(coach) {
+    return (coach.slots||[]).filter(s=>Number.isInteger(s) && s>Date.now()/1000 && !requested.has(coach.id+':'+s));
+  }
+  function availability(coach,full=false) {
+    const next=openSlots(coach)[0];
+    const line=node('span',null,next?'dir-next':'ds-muted');
+    line.append(icon('calendar'),node('span',next?(full?'Next available · '+when.format(next*1000):
+      'Available '+shortDate.format(next*1000)):'No open times'));
+    return line;
+  }
+  function identity(coach,tag) {
+    const tagName=tag==='h2'?'div':'span';
+    const head=node(tagName,null,'dir-head');
+    const who=node(tagName,null,'dir-who');
+    who.append(seller(tag,coach),node('small',[gameName(coach.offer_game||coach.game,games),coach.language].filter(Boolean).join(' · ')));
+    if (coach.reviewCount) who.append(ratingSummary(coach));
+    head.append(avatar(coach),who);
+    return head;
+  }
   function card(coach) {
-    const item = node('li');
-    const button = action('', () => showDetail(coach, button), 'dir-card');
-    button.dataset.coach = String(coach.id);
-    const head = node('span', null, 'dir-head');
-    const who=node('span',null,'dir-who');
-    const name=seller('strong',coach);
-    who.append(name, node('small', [coach.offer_game||coach.game, coach.language].filter(Boolean).join(' · ')), ratingSummary(coach));
-    head.append(avatar(coach.pro), who);
-    button.append(head);
-    if (coach.achievement) button.append(node('span', coach.achievement, 'dir-badge'));
-    if (coach.specialty) button.append(node('span', coach.specialty, 'dir-spec'));
-    const fees = node('span', null, 'dir-fees');
-    if (coach.price) fees.append(node('span','From '+money(coach.price)+' + '+money(fee(coach.price,rates.player))+' service fee'));
-    const next = openSlots(coach)[0];
-    button.append(fees, node('span', next ? `Next: ${when.format(next * 1000)}` : 'No open times', 'dir-next'));
+    const item=node('li');
+    const button=action('',()=>showDetail(coach,button),'dir-card ds-card');
+    button.dataset.coach=String(coach.id);
+    button.append(identity(coach,'strong'));
+    if (coach.achievement) button.append(achievement(coach));
+    if (coach.specialty) button.append(node('strong',coach.specialty,'dir-spec'));
+    if (coach.bio) button.append(node('span',coach.bio,'dir-excerpt'));
+    const bottom=node('span',null,'dir-between');
+    const link=node('span','View profile','dir-link');
+    link.append(icon('chevron-right'));
+    if (coach.price) bottom.append(node('strong','From '+money(coach.price)));
+    bottom.append(link);
+    button.append(availability(coach),bottom);
     item.append(button);
     return item;
   }
 
-  function radios(legend, name, options, current, onPick) {
-    const set = node('fieldset', null, 'dir-choices');
-    set.append(node('legend', legend));
-    for (const [value, text] of options) {
-      const label = node('label', null, 'dir-choice');
-      const input = Object.assign(document.createElement('input'), { type: 'radio', name, value: String(value) });
-      input.checked = String(value) === String(current);
-      input.addEventListener('change', () => onPick(value));
-      label.append(input, node('span', text));
-      set.append(label);
-    }
-    return set;
-  }
-
   function showDetail(coach,button) {
-    const back=action('← All sellers',()=>{showList();button.focus();},'dir-back');
+    let blocked=false;
+    const back=action(pro?'All pros':'All coaches',()=>{
+      if (blocked) return openDirectory();
+      showList();
+      button.focus();
+    },'dir-back','arrow-left');
     const view=node('article',null,'dir-detail');
-    const title=seller('h2',coach);
+    const intro=node('div',null,'dir-intro ds-stack');
+    const head=identity(coach,'h2');
+    const title=head.lastElementChild.firstElementChild;
     title.tabIndex=-1;
-    const head=node('div',null,'dir-head');
-    head.append(avatar(coach.pro),title);
-    view.append(head,node('small',coach.game+' · '+coach.language),node('strong',coach.specialty),
-      node('span',coach.achievement,'dir-badge'),node('p',coach.bio,'dir-bio'));
-    if (user && user.username!==coach.tag) view.append(reportMenu(api,coach.tag,{targetId:coach.id}).menu);
-    const offers=node('div','Loading offers…','offer-list');
+    intro.append(head);
+    if (coach.achievement) intro.append(achievement(coach));
+    const line=node('p');
+    line.hidden=true;
+    intro.append(node('h3',coach.specialty),line,availability(coach,true),node('h3','About me'),node('p',coach.bio,'dir-bio'));
+    const offers=node('section',null,'offer-list');
     const reviews=node('section',null,'dir-reviews');
-    view.append(offers,reviews);
-    root.replaceChildren(topBar(),back,view);
-    title.focus();
-    api('detail',{coachId:coach.id}).then(detail=>{
-      offers.replaceChildren();
-      for (const f of detail.offers) {
-        const card=node('article',null,'offer-card');
-        const tags=node('div',null,'dir-fees');
-        for (const tag of f.focus) tags.append(node('span',tag.replaceAll('_',' ')));
-        const amount=fee(f.price,detail.fees.player);
-        card.append(node('small',kinds[f.kind]),node('h3',f.title),node('p',summary(f)),tags,
-          node('p',f.description),node('strong',money(f.price)+' + '+money(amount)+' service fee'));
-        if (user?.username!==coach.tag) card.append(action('Book',()=>book(coach,f,detail.fees,card),'primary'));
-        offers.append(card);
+    const footer=node('div',null,'dir-sticky');
+    const own=user?.username===coach.tag;
+    if (user && !own) {
+      const safety=reportMenu(api,coach.tag,{targetId:coach.id},value=>{
+        blocked=value;
+        offers.hidden=footer.hidden=blocked;
+      });
+      intro.append(safety.menu);
+    }
+    view.append(intro,offers,reviews);
+    function display() {
+      root.replaceChildren(back,view,footer);
+      title.focus();
+    }
+    display();
+    async function loadDetail() {
+      offers.replaceChildren(node('p','Loading offers…','ds-skeleton'));
+      try {
+        const detail=await api('detail',{coachId:coach.id});
+        offers.replaceChildren();
+        const choices=[];
+        const focusAreas=[...new Set(detail.offers.flatMap(f=>f.focus))];
+        line.textContent=focusAreas.map(label).join(' · ') || gameName(coach.game,games);
+        line.hidden=!focusAreas.length && gameName(coach.game,games)===gameName(coach.offer_game||coach.game,games);
+        for (const packs of [pro,!pro]) {
+          const list=detail.offers.filter(f=>(f.kind==='match_pack')===packs);
+          if (!list.length) continue;
+          offers.append(node('h3',packs?'Play with a pro':'Coaching offers'));
+          for (const f of list) {
+            const open=()=>book(coach,f,detail.fees,()=>{display();row.focus();});
+            const row=own?node('div'):action('',open);
+            row.className='offer-card ds-card';
+            const description=node('span',null,'offer-copy');
+            description.append(node('strong',f.title),node('small',kinds[f.kind]+' · '+summary(f,games)));
+            if (f.focus.length) description.append(node('small',f.focus.map(label).join(' · ')));
+            if (f.description) description.append(node('span',f.description));
+            row.append(icon(kindIcons[f.kind]),description,node('strong',money(f.price)));
+            if (!own) row.append(icon('chevron-right'));
+            offers.append(row);
+            choices.push({f,open});
+          }
+        }
+        if (!choices.length) offers.textContent='No active offers.';
+        else if (!own) {
+          offers.append(node('small','A '+detail.fees.player+'% service fee applies to each offer.'));
+          // Prefer the same offer the directory quoted, even on mixed profiles.
+          const chosen=choices.find(({f})=>(f.kind==='match_pack')===pro && f.price===coach.price && f.game===coach.offer_game &&
+            (!filters.kind || f.kind===filters.kind) && (!filters.format || f.format===filters.format) &&
+            (!filters.focus || f.focus.includes(filters.focus))) || choices[0];
+          footer.append(node('small',chosen.f.title+' · '+money(chosen.f.price)),
+            action('Book a session',chosen.open,'ds-btn primary'));
+        }
+        reviews.append(node('h3','Player reviews'),ratingSummary(detail));
+        for (const r of detail.reviews) {
+          reviews.append(node('strong',r.tag+' · '+r.rating+' ★'));
+          if (r.text) reviews.append(node('p',r.text));
+        }
+      } catch(error) {
+        offers.replaceChildren(node('p',error.message,'ds-error'),action('Try again',loadDetail));
       }
-      if (!offers.childElementCount) offers.textContent='No active offers.';
-      reviews.append(node('h3','Player reviews'),ratingSummary(detail));
-      for (const r of detail.reviews) reviews.append(node('strong',r.tag+' · '+r.rating+' ★'),node('p',r.text));
-    }).catch(e=>{offers.textContent=e.message;});
+    }
+    loadDetail();
   }
 
-  function book(coach,f,fees,card) {
+  function book(coach,f,fees,back) {
     const form=node('form',null,'dir-request');
     const amount=fee(f.price,fees.player);
-    let slot=null,busy=false;
     const review=f.kind==='gameplay_review';
-    const submit=node('button','Request booking','primary');
+    const submit=node('button','Request booking','ds-btn primary');
     submit.type='submit';
     submit.disabled=!review;
-    form.append(node('h2',f.title),node('strong',coach.tag+' · '+kinds[f.kind]),node('p',summary(f)));
-    if (review) form.append(node('p','Send your recording link after acceptance.'));
-    else {
-      const slots=openSlots(coach).filter(s=>!requested.has(coach.id+':'+s) && s<Date.now()/1000+f.valid_days*86400);
-      if (slots.length) form.append(radios('First hour · local time','dir-slot',slots.map(s=>[s,when.format(s*1000)]),'',
-        value=>{slot=value;submit.disabled=busy;}));
-      else form.append(node('p','No open times in this period. Check back later.'));
+    const title=node('h2','Book a session');
+    title.tabIndex=-1;
+    const mini=node('div',null,'dir-head ds-card');
+    const who=node('div',null,'dir-who');
+    who.append(seller('strong',coach),node('strong',f.title),node('small',summary(f,games)));
+    mini.append(avatar(coach),who);
+    const choose=node('div',null,'dir-times ds-stack');
+    const bill=node('section',null,'dir-bill ds-stack');
+    form.append(action('Back to profile',back,'dir-back','arrow-left'),title,mini,choose,bill);
+    if (review) {
+      choose.append(node('h3','Share your gameplay'),node('p','No time slot needed. Once the coach accepts, open My bookings and send your YouTube, Twitch or Google Drive recording link.'));
+    } else {
+      choose.append(node('h3','Select a time'));
+      const days=slotDays(openSlots(coach),f.valid_days);
+      if (!days.size) choose.append(node('p','No open times in this period. Check back later.'));
+      else {
+        const hint=node('small');
+        const date=select(Array.from(days.keys(),key=>[key,key]));
+        const slots=node('fieldset',null,'dir-choices');
+        choose.append(hint,field('Date',date),slots);
+        function showTimes() {
+          submit.disabled=true;
+          const times=days.get(date.value);
+          hint.textContent='Times in your local timezone ('+timezone(new Date(times[0]*1000))+')';
+          slots.replaceChildren(node('legend','Available ('+times.length+(times.length===1?' slot)':' slots)')));
+          const labels=times.map(s=>time.format(s*1000));
+          const changesOffset=timezone(new Date(times[0]*1000))!==timezone(new Date(times.at(-1)*1000));
+          times.forEach((s,i)=>{
+            const choice=node('label',null,'dir-choice');
+            const input=Object.assign(node('input'),{type:'radio',name:'dir-slot',value:String(s)});
+            input.onchange=()=>{submit.disabled=false;};
+            const text=labels[i]+(changesOffset?' '+timezone(new Date(s*1000)):'');
+            const display=node('span',text,'ds-chip');
+            display.append(icon('check'));
+            choice.append(input,display);
+            slots.append(choice);
+          });
+        }
+        date.onchange=showTimes;
+        showTimes();
+      }
     }
-    if (f.kind==='match_pack') form.append(node('p','Play on your own accounts. Account sharing and boosting are not allowed.'));
-    const message=node('div',null,'dir-message');
+    if (f.kind==='match_pack') choose.append(node('p','Play on your own accounts. Account sharing and boosting are not allowed.'));
+    const line=(text,value,cls='')=>{
+      const row=node('div',null,'dir-between '+cls);
+      row.append(node('span',text),node('strong',money(value)));
+      return row;
+    };
+    const service=line('Aegis service fee ('+fees.player+'%)',amount);
+    const hint=node('small','The service fee is '+fees.player+'% of the offer price, rounded to the nearest rupee.');
+    hint.id='fee-info';
+    hint.hidden=true;
+    const info=action('',()=>{
+      hint.hidden=!hint.hidden;
+      info.setAttribute('aria-expanded',String(!hint.hidden));
+    },'dir-info');
+    info.append(icon('info'));
+    info.title=hint.textContent;
+    info.setAttribute('aria-label','How the service fee is calculated');
+    info.setAttribute('aria-expanded','false');
+    info.setAttribute('aria-controls',hint.id);
+    service.firstElementChild.append(info);
+    const note=node('div',null,'ds-aegi');
+    note.append(art('aegi.png'),node('div','No payment is taken yet. Your request will be sent to the coach for approval.','ds-bubble'));
+    const message=node('div',null,'dir-message ds-error');
     message.setAttribute('role','alert');
-    form.append(node('span','Offer price · '+money(f.price)),
-      node('span','Aegis service fee ('+fees.player+'%) · '+money(amount)),
-      node('strong','You pay '+money(f.price+amount),'dir-total'),node('small','No payment is taken yet.'),
-      message,submit,action('Back to offers',()=>{form.remove();card.querySelector('button').focus();},'dir-ghost'));
-    root.querySelector('.dir-request')?.remove();
-    card.after(form);
-    form.tabIndex=-1;
-    form.focus();
-    form.scrollIntoView({block:'nearest'});
+    bill.append(node('h3','Price breakdown'),line('Offer price',f.price),service,hint,
+      line('Total',f.price+amount,'dir-total'),note,message,submit);
+    root.replaceChildren(form);
+    title.focus();
     form.onsubmit=async event=>{
       event.preventDefault();
       if (submit.disabled) return;
-      if (!user) return message.replaceChildren(action('Sign in to book',()=>openAccount(),'dir-soft'));
-      busy=submit.disabled=true;
-      for (const input of form.querySelectorAll('input')) input.disabled=true;
+      if (!user) return message.replaceChildren(action('Sign in to book',()=>openAccount()));
+      const slot=review?null:Number(form.elements['dir-slot'].value);
+      const controls=form.querySelectorAll('input,select,.dir-back,button[type=submit]');
+      controls.forEach(control=>control.disabled=true);
+      message.textContent='';
       try {
-        await api('request',{coachId:coach.id,offerId:f.id,revision:f.revision,slot});
+        const {id}=await api('request',{coachId:coach.id,offerId:f.id,revision:f.revision,slot});
         if (slot) requested.add(coach.id+':'+slot);
-        const done=node('div',null,'dir-done');
-        done.append(node('h3','Request sent'),action('View my sessions',()=>openRequests(),'primary'));
-        form.replaceWith(done);
-        done.querySelector('button').focus();
-      } catch(e) {
-        message.textContent=e.message;
-        busy=submit.disabled=false;
-        for (const input of form.querySelectorAll('input')) input.disabled=false;
+        if (form.isConnected) sent(id,coach.tag);
+      } catch(error) {
+        message.textContent=error.message;
+        controls.forEach(control=>control.disabled=false);
       }
     };
   }
+
+  function sent(id,tag) {
+    const done=node('section',null,'dir-done brand-moment');
+    const celebration=node('div',null,'dir-celebrate');
+    celebration.append(art('aegi-cheer.webp','dir-art'),icon('check'));
+    const title=node('h2','Booking request sent!');
+    title.tabIndex=-1;
+    const steps=node('ol',null,'dir-timeline');
+    const first=node('li','Request sent');
+    first.append(icon('check'));
+    const pending=node('li','Coach response');
+    pending.setAttribute('aria-current','step');
+    steps.append(first,pending,node('li','Session confirmed'));
+    done.append(celebration,title,node('p','Your request is pending. '+tag+' needs to approve it before your session is confirmed.'),steps,
+      action('View request',()=>openRequests(id),'ds-btn primary'),action('Explore more coaches',()=>{
+        if (host) host.dataset.directory='coach';
+        openDirectory();
+      }));
+    root.replaceChildren(done);
+    title.focus();
+  }
   showList();
-  search();
-  return ()=>{++load;};
+  search({});
+  return ()=>{++load;desktop?.removeEventListener('change',placeFilters);};
 }

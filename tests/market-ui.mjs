@@ -38,9 +38,10 @@ async function profile(goal,handle) {
   await p.fill('input[name=password]',randomUUID());
   await p.fill('input[name=birthDate]','1995-05-05');
   await p.getByRole('button',{name:'Create account'}).click();
+  assert.ok(await p.locator('.account-form').getByRole('button',{name:'Continue',exact:true}).isDisabled());
   await p.getByLabel('I saved them').check();
   await p.locator('.account-form').getByRole('button',{name:'Continue',exact:true}).click();
-  await p.getByText('@'+handle).waitFor();
+  await p.locator('.market-bar').getByText('@'+handle).waitFor();
   const api=async(action,params={})=>{const r=await p.request.post(base+'/api/market',{data:{action,...params}});return {status:r.status(),body:await r.json().catch(()=>null)};};
   return {ctx,p,api,errors,handle};
 }
@@ -55,6 +56,7 @@ try {
   // Coach fills the application form, sees validation, previews, submits.
   const c=coach.p;
   await c.getByRole('button',{name:'Seller tools'}).first().click();
+  await c.locator('.seller-tabs').getByRole('button',{name:'Profile',exact:true}).click();
   await c.getByRole('button',{name:'Preview profile'}).click();
   await c.getByText('Please fix these before continuing:').waitFor();
   await snap(c,'coach-validation');
@@ -64,6 +66,7 @@ try {
   await c.fill('#coach-specialty','Aim and crosshair placement');
   await c.fill('#coach-bio','<b>Calm</b> VOD reviews for new players.');
   await c.fill('#coach-achievement','Regional finalist');
+  await c.locator('.seller-tabs').getByRole('button',{name:'Availability'}).click();
   await c.fill('#coach-slot-0',local(slot));
   await c.click('#coach-add-slot');
   await c.fill('#coach-slot-1',local(slot+7200));
@@ -90,29 +93,47 @@ try {
   await p.getByRole('button',{name:'Coaches',exact:true}).first().click();
   await p.locator('.dir-card').filter({hasText:coach.handle}).waitFor();
   await p.locator('.dir-card').filter({hasText:coach.handle}).locator('.verified').waitFor();
+  const excerpt=p.locator('.dir-card').filter({hasText:coach.handle}).locator('.dir-excerpt');
+  assert.equal(await excerpt.textContent(),'<b>Calm</b> VOD reviews for new players.');
+  assert.equal(await excerpt.locator('b').count(),0,'card bio must render as text');
   assert.equal(await p.locator('.dir-bio').count(),0);
   await snap(p,'player-directory');
   for (const index of [0,1]) {
     await p.locator('.dir-card').filter({hasText:coach.handle}).click();
     assert.equal(await p.locator('.dir-bio').textContent(),'<b>Calm</b> VOD reviews for new players.','bio must render as text');
-    await p.getByRole('button',{name:'Book',exact:true}).click();
-    await p.getByText('Aegis service fee (5%) · ₹20').waitFor();
-    await p.getByText('You pay ₹420').waitFor();
+    await p.getByRole('button',{name:'Book a session',exact:true}).click();
+    await p.getByText('Times in your local timezone').waitFor();
+    await p.getByText('Aegis service fee (5%)',{exact:true}).waitFor();
+    assert.equal(await p.locator('.dir-bill .dir-between').filter({hasText:'service fee'}).locator('strong').textContent(),'₹20');
+    assert.equal(await p.locator('.dir-total strong').textContent(),'₹420');
     await p.getByText('No payment is taken yet.').waitFor();
     // A requested time leaves the directory, so the second pass sees one time left.
     await p.locator('input[name=dir-slot]').first().waitFor({state:'attached'});
-    assert.equal(await p.locator('input[name=dir-slot]').count(),2-index);
+    const date=p.locator('.dir-times select');
+    const times=[];
+    for (let i=0;i<await date.locator('option').count();i++) {
+      await date.selectOption({index:i});
+      times.push(...await p.locator('input[name=dir-slot]').evaluateAll(nodes=>nodes.map(n=>Number(n.value))));
+    }
+    assert.deepEqual(times,[slot,slot+7200].slice(index));
+    await date.selectOption({index:0});
+    assert.ok(await p.getByRole('button',{name:'Request booking'}).isDisabled());
     await p.locator('input[name=dir-slot]').first().check();
     await snap(p,'player-request-'+index);
     await p.getByRole('button',{name:'Request booking'}).click();
-    await p.getByText('Request sent').waitFor();
+    await p.getByRole('heading',{name:'Booking request sent!'}).waitFor();
+    await p.getByRole('button',{name:'View request'}).click();
+    await p.getByRole('heading',{name:'Order details'}).waitFor();
+    await p.locator('.request .pending').waitFor();
+    const request=(await player.api('mine')).body.requests.find(r=>r.slot===slot+index*7200);
+    assert.equal(await p.locator('.request').getAttribute('id'),'coach-request-'+request.id);
     await p.getByRole('button',{name:'Coaches',exact:true}).first().click();
   }
   assert.equal((await coach.api('request',{coachId:listing.id,kind:'solo',slot})).status>=400,true,'coach must not book own listing');
 
   // Coach accepts the first and declines the second.
   await c.getByRole('button',{name:'Coaches',exact:true}).first().click();
-  await c.getByRole('button',{name:'My sessions'}).first().click();
+  await c.getByRole('button',{name:'My bookings'}).first().click();
   await c.getByText('Requests to coach you').waitFor();
   await snap(c,'coach-requests');
   const rows=c.locator('li:has(button:text-is("Accept"))');
@@ -132,7 +153,7 @@ try {
   assert.equal((await player.api('respond',{id:accepted.id,status:'declined'})).status,403,'player cannot decide');
 
   // Live chat both ways.
-  await p.getByRole('button',{name:'My sessions'}).first().click();
+  await p.getByRole('button',{name:'My bookings'}).first().click();
   await p.getByText('Sessions you requested').waitFor();
   await snap(p,'player-sessions');
   assert.equal(await p.getByText('Open session chat',{exact:true}).count(),1,'only the accepted session offers chat');
@@ -156,11 +177,13 @@ try {
     await c.getByRole('button',{name:'Seller tools'}).click();
   };
   await tools();
+  await c.locator('.seller-tabs').getByRole('button',{name:'Verification'}).click();
   await c.getByLabel('Private proof for Aegis staff').fill('Finalist · private replay');
   await c.getByRole('button',{name:'Submit proof'}).click();
   await c.getByText(/Pro status · pending/).waitFor();
   admin('pro-approve',coach.handle);
   await tools();
+  await c.locator('.seller-tabs').getByRole('button',{name:'Offers'}).click();
   await c.getByRole('button',{name:'Add offer'}).click();
   await c.selectOption('select[name=kind]','match_pack');
   await c.fill('input[name=title]','Duo practice');
@@ -176,7 +199,7 @@ try {
   await pro.getByText('Pro',{exact:true}).waitFor();
   await pro.locator('.verified').waitFor();
   await pro.click();
-  await p.locator('.offer-card').filter({hasText:'Duo practice'}).getByRole('button',{name:'Book'}).click();
+  await p.locator('.offer-card').filter({hasText:'Duo practice'}).click();
   await p.getByText('Play on your own accounts. Account sharing and boosting are not allowed.').waitFor();
   assert.equal(await p.getByText(/private replay/).count(),0);
   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -186,7 +209,7 @@ try {
   admin('unverify',coach.handle);
   assert.equal((await listingForCoach()).verified,false);
   assert.equal((await listingForCoach()).pro,true);
-  await p.getByRole('button',{name:'Sign out'}).click();
+  await p.locator('.market-bar').getByRole('button',{name:'Sign out'}).click();
   await p.getByRole('button',{name:'Sign in',exact:true}).first().waitFor();
   assert.equal((await player.api('me')).body,null,'signed-out me is a guest');
   assert.equal((await player.api('mine')).status,401,'session cookie revoked');
