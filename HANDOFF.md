@@ -1,15 +1,16 @@
 # Aegis engineering handoff
 
-## Session 4 Â· 20 December 2026
+## Session 4 Ã‚Â· 20 December 2026
 
 - Owner picked home layout **E** in the bright Sky City + Aegi style (replaces quiet-mobile as the approved look). Home replaces the Today tab; planner stays on Home.
 - **Adults only (18+)** for marketplace accounts (DPDP Act/Rules 2025: under 18 = child). Sign-up takes a date of birth; only `adult_confirmed_at` is stored. Existing accounts confirm once. Lawyer review needed before public launch.
-- **Teammate matching** (migration 0011, src/teammates.rs, web/teammates.*): opt-in cards, operator-editable game list (`aegis games|game-add|game-hide|game-show`), scored matches (â‰¤20, indexed), 5 invites/day, silent declines, chat after acceptance, tag reports limited to players met through matching, purge + export + closure covered. Squad tab deferred; Play with a pro still "coming soon".
+- **Teammate matching** (migration 0011, src/teammates.rs, web/teammates.*): opt-in cards, operator-editable game list (`aegis games|game-add|game-hide|game-show`), scored matches (Ã¢â€°Â¤20, indexed), 5 invites/day, silent declines, chat after acceptance, tag reports limited to players met through matching, purge + export + closure covered. Squad tab deferred; Play with a pro still "coming soon".
 - Verified: cargo/node unit tests, check-market (teammates, market, account-delete, purge, live-multi), drill-roles, market-ui, market-ui-safety, screenshots in previews/ui-flow (home-*, age-*, team-*).
 - Teammates part 2 (migration 0012): profiles with up to 3 achievements and validated Instagram/YouTube/Twitch/X links, recruitment posts (team needs player / player needs team; 2 active, 14 days), tabs Players | Posts | Requests | Chats with unread markers. Training follows the signed-in account (migration 0013); account screens restyled. Booking races now return 409.
+- Session 5: recovery codes + phone refresh tokens (0014); seller offers, pro approval (CLI pro-approve/pro-reject), multi-unit orders with both-side confirmation, fees 5%/15% stored per order (0015). Coaching lists without approval. Polish to do: collapsible directory filters, game display names instead of slugs, player order navigation.
 - Tooling note: if check-market has to start the dev cluster, the call never returns (PostgreSQL holds the output pipe), and stopping it kills PostgreSQL. Start the cluster first and separately.
 
-## Current checkpoint Â· 19 December 2026
+## Current checkpoint Ã‚Â· 19 December 2026
 
 Onboarding was published at 2cc37c7. The follow-up checkpoint adds the Aegi companion and an integrated marketplace preview. Use git status and git log to identify the current checkout. The local companion is usable. This is a development build, with the remaining public-launch work below.
 
@@ -37,7 +38,7 @@ The likely future checkout is provider-backed with a quote, accepted slot, verif
 3. Before exposure, provision TLS and a least-privilege database role, test backups and restoration, set request and signup rate limits at the gateway, review privacy and retention, exercise real query plans and load tests with representative data. The directory currently returns at most 200 bookable listings, with client-side filters. Add server pagination before larger catalogs. The optional paid model still needs a key, a spending policy and an explicit live smoke test. Avoid paid calls unless authorized.
 4. Confirm coach-first marketplace designs with the owner before expanding checkout. Do not trigger iOS CI during routine development. Keep private screenshots, credentials and application data out of git.
 
-### Session 2 checkpoint Â· 19 December 2026 (orchestrated, Astra workers)
+### Session 2 checkpoint Ã‚Â· 19 December 2026 (orchestrated, Astra workers)
 
 Work is split between Claude (orchestrator: review, real-database verification, merge, push) and Astra workers (Codex CLI, model gpt-6.3-astra, run as `codex exec -m gpt-6.3-astra -c model_reasoning_effort=high -c approval_policy=never -s workspace-write -C <worktree> - < brief.md`), each in its own git worktree at ../wt-<task> on branch astra/<task>. Workers never receive database credentials, never commit or push. Briefs live in the session scratchpad; recreate from this list if lost.
 
@@ -56,7 +57,7 @@ Wave 2, merged and verified (50 Rust, 57 JS tests, check-market, two-profile UI 
 - Coach application drafts persist on device (web/storage.js + mobile/storage.js), approved coaches can edit times (resubmitting returns the listing to review, the UI warns).
 - scripts/load-test.ps1 + seed-load.sql (~1,500 coaches) + explain-directory.sql + tests/load.mjs. Run in session 3, results below.
 
-### Session 3 checkpoint Â· 19 December 2026
+### Session 3 checkpoint Ã‚Â· 19 December 2026
 
 Wave 3 merged and verified on real databases:
 - Reviews (migration 0006): the booking player can rate an accepted session once, from the end of its hour through day 30. Aggregates are updated in the same statement. Cards show the average, detail lists the latest ten. Not reviewable once the coach has closed their account.
