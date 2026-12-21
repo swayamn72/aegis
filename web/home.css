@@ -111,18 +111,8 @@
   background: color-mix(in srgb, var(--tint) 12%, transparent);
 }
 .art-well img { width: 100%; height: 100%; }
-.goal-flag {
-  display: flex;
-  align-items: center;
-  gap: var(--s1);
-  position: absolute;
-  right: var(--s3);
-  top: var(--s10);
-  color: var(--accent-soft);
-  font-size: var(--fs-xs);
-}
-.goal-flag svg { width: var(--s3); height: var(--s3); }
-@media (max-width: 379px) { .goal-flag { font-size: 0; } }
+.goal-flag { position: absolute; top: var(--s3); right: var(--s3); font-size: var(--fs-xs); }
+#goals button.chosen { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
 #week-strip { padding-block: var(--s2); }
 #strip-meter { margin: var(--s1) 0 var(--s4); }
 #week-strip > button {
@@ -197,7 +187,7 @@
   #goals button { padding: var(--s5); font-size: var(--fs-lg); }
   #goals button > svg { top: var(--s5); right: var(--s5); }
   .art-well { width: calc(2 * var(--s10)); }
-  .goal-flag { top: var(--s12); right: var(--s5); }
+  .goal-flag { top: var(--s5); right: var(--s5); }
   #next-action, #week-strip { padding-inline: var(--s6); }
   #next-action { padding-block: var(--s6); gap: var(--s4); }
   #next-title { font-size: var(--fs-xl); }

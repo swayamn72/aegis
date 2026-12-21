@@ -48,6 +48,11 @@
 #market .market-bar button:first-child { margin-right:auto; }
 #market .market-bar button:hover { color:var(--text); }
 #market .market-bar > span { display:flex; align-items:center; gap:var(--s1); }
+#market .market-bar { flex-wrap:nowrap; min-height:var(--s10); }
+#market .market-account { display:flex; align-items:center; gap:var(--s1); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#market .market-sign-out { display:grid; place-items:center; width:var(--s10); height:var(--s10); border-radius:var(--r-md); }
+#market .market-sign-out:hover { background:var(--raised); }
+#market .market-sign-out svg { width:var(--s5); height:var(--s5); }
 
 /* Accounts */
 #market .account-form {

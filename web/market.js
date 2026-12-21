@@ -130,34 +130,35 @@ export function mountMarket(root,profile,{start}={}) {
     title.textContent='Coaches';
     title.onclick=openDirectory;
     bar.append(title);
-    if (mount===mountDirectory && user) {
-      const sessions=document.createElement('button');
-      sessions.textContent='My sessions';
-      sessions.onclick=()=>openRequests();
-      bar.append(sessions);
-    }
     if (user) {
-      const tag=document.createElement('span');
-      tag.textContent='@'+user.username;
+      // One compact chip opens the account page; bookings live in the page's own tabs.
+      const account=document.createElement('button');
+      account.className='market-account';
+      account.setAttribute('aria-label','Account');
+      account.append(Object.assign(document.createElement('span'),{textContent:'@'+user.username}));
       if (user.verified) {
         const badge=document.createElement('span');
         badge.className='verified ds-badge success';
         badge.append(icon('verified'),'Verified');
-        tag.append(badge);
+        account.append(badge);
       }
-      const account=document.createElement('button');
-      account.textContent='Account';
       account.onclick=()=>show(settings);
-      bar.append(tag,account);
+      bar.append(account);
     }
     const sign=document.createElement('button');
-    sign.textContent=user?'Sign out':'Sign in';
+    if (user) {
+      sign.className='market-sign-out';
+      sign.setAttribute('aria-label','Sign out');
+      sign.title='Sign out';
+      sign.append(icon('logout'));
+    } else sign.textContent='Sign in';
     sign.onclick=async ()=>{
       if (!user) return openAccount();
       sign.disabled=true;
       try { await api('logout');user=null;await accountChanged();openDirectory(); }
       catch (error) {
-        sign.textContent='Retry sign out';
+        sign.replaceChildren('Retry sign out');
+        sign.setAttribute('aria-label','Retry sign out');
         sign.disabled=false;
         let alert=bar.querySelector('[role=alert]');
         if (!alert) {

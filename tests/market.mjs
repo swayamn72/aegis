@@ -72,7 +72,7 @@ try {
   await p.click('#submit');
   await p.click('nav [data-view=coaches]');
   await p.waitForSelector('.dir-card .verified');
-  await p.getByText('My sessions',{exact:true}).click();
+  await p.getByRole('button',{name:'My bookings',exact:true}).click();
   await p.getByText('Open session chat',{exact:true}).click();
   await p.getByText('Practice at 8',{exact:true}).waitFor();
   await p.click('nav [data-view=home]');

@@ -91,12 +91,9 @@ export function showGoals(root,options,saved,choose) {
     image.className='ds-art';
     const well=node('span','','art-well');
     well.append(image);
-    button.append(well,node('strong',label),icon('chevron-right'));
-    if (selected) {
-      const goal=node('span','Your goal','goal-flag');
-      goal.prepend(icon('flag'));
-      button.append(goal);
-    }
+    // The chosen goal swaps its chevron for a small pill, so the corner holds one thing.
+    button.append(well,node('strong',label),selected?node('span','Your goal','goal-flag ds-badge'):icon('chevron-right'));
+    button.classList.toggle('chosen',Boolean(selected));
     return button;
   }));
 }
