@@ -1,4 +1,4 @@
-# Payments plan (not built)
+# Payments plan
 
 Paid bookings through Razorpay Route. The player pays when booking; the coach's
 share is held until the session and the 3-day report window are over, then
@@ -234,6 +234,11 @@ users) to answer player requests and recruitment posts or to boost a listing.
 Separate from booking payments; built only if the owner chooses it.
 
 ## Order of work
+
+**Round 1 built.** Migration 0019 adds the ledger. Fee and refund maths,
+the fake provider and Razorpay signature checks are in place. Run
+`aegis payments-status` to check the mode. Payments default to off.
+This version refuses live mode. Provider HTTP calls, checkout and payout screens are still to come.
 
 1. Phase 1: foundations and refund maths (no UI).
 2. Phases 2 + 3: coach KYC and instant checkout, with the fake provider.

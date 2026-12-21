@@ -1,10 +1,9 @@
 use super::{Fail, HORIZON, MINUTE, Res, booked, fail, text};
+use crate::payments::money::{PLAYER, SELLER, fee};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
 const DAY: i64 = 86400;
-const PLAYER: i64 = 5;
-const SELLER: i64 = 15;
 pub(super) const FOCUS: [&str; 6] = [
     "aim",
     "positioning",
@@ -19,9 +18,6 @@ const TIME: Fail = (409, "Choose an open time within the offer validity.");
 
 pub(super) fn fees() -> Value {
     json!({"player":PLAYER,"seller":SELLER})
-}
-fn fee(price: i64, percent: i64) -> i64 {
-    (price * percent + 50) / 100
 }
 
 pub(super) fn kind(v: &Value) -> Result<&str, Fail> {

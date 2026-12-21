@@ -4,6 +4,7 @@ mod coaches;
 mod limits;
 mod live;
 mod market;
+mod payments;
 mod profile;
 mod reports;
 mod retention;
@@ -29,6 +30,17 @@ const PLAIN: &str = "text/plain; charset=utf-8";
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|cmd| cmd == "payments-status") {
+        if args.len() != 1 {
+            return Err("Usage: aegis payments-status".into());
+        }
+        payments::init()?;
+        println!("{}", payments::payments_mode().status());
+        return Ok(());
+    }
+    if args.is_empty() {
+        payments::init()?;
+    }
     if args.first().is_some_and(|cmd| cmd == "migrate") {
         if args.len() != 1 {
             return Err("Usage: aegis migrate".into());

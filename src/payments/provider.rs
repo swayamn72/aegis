@@ -1,0 +1,104 @@
+// Provider-facing amounts are paise. Timestamps are Unix seconds.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CreateOrder {
+    pub amount: i64,
+    pub receipt: String,
+    pub manual_capture: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Capture {
+    pub payment_id: String,
+    pub amount: i64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Void {
+    pub payment_id: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Refund {
+    pub payment_id: String,
+    pub amount: i64,
+    pub idempotency_key: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CreateLinkedAccount {
+    pub coach_id: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CreateHeldTransfer {
+    pub payment_id: String,
+    pub account: String,
+    pub amount: i64,
+    pub release_after: i64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReleaseTransfer {
+    pub transfer_id: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReverseTransfer {
+    pub transfer_id: String,
+    pub amount: i64,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct Order {
+    pub order_id: String,
+}
+#[derive(Debug, Eq, PartialEq)]
+pub struct Payment {
+    pub payment_id: String,
+}
+#[derive(Debug, Eq, PartialEq)]
+pub struct Refunded {
+    pub refund_id: String,
+}
+#[derive(Debug, Eq, PartialEq)]
+pub struct LinkedAccount {
+    pub account_id: String,
+}
+#[derive(Debug, Eq, PartialEq)]
+pub struct Transfer {
+    pub transfer_id: String,
+}
+#[derive(Debug, Eq, PartialEq)]
+pub struct Reversal {
+    pub reversal_id: String,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum ProviderError {
+    NotImplemented,
+    InvalidSignature,
+    SimulatedFailure,
+}
+
+pub type ProviderResult<T> = Result<T, ProviderError>;
+
+pub trait PaymentProvider: Send + Sync {
+    async fn create_order(&self, request: CreateOrder) -> ProviderResult<Order>;
+    async fn capture(&self, request: Capture) -> ProviderResult<Payment>;
+    async fn void(&self, request: Void) -> ProviderResult<Payment>;
+    async fn refund(&self, request: Refund) -> ProviderResult<Refunded>;
+    async fn create_linked_account(
+        &self,
+        request: CreateLinkedAccount,
+    ) -> ProviderResult<LinkedAccount>;
+    async fn create_held_transfer(&self, request: CreateHeldTransfer) -> ProviderResult<Transfer>;
+    async fn release_transfer(&self, request: ReleaseTransfer) -> ProviderResult<Transfer>;
+    async fn reverse_transfer(&self, request: ReverseTransfer) -> ProviderResult<Reversal>;
+    fn verify_checkout_signature(
+        &self,
+        order_id: &str,
+        payment_id: &str,
+        signature: &str,
+    ) -> ProviderResult<()>;
+    fn verify_webhook_signature(&self, body: &[u8], signature: &str) -> ProviderResult<()>;
+}

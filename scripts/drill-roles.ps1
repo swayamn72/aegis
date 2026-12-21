@@ -91,6 +91,12 @@ try {
     Expect-Denied drill_app 'DELETE FROM player_reviews'
     Expect-Denied drill_app 'UPDATE reviews SET rating = 5'
     Expect-Denied drill_app 'DELETE FROM account_users'
+    Expect-Denied drill_app 'UPDATE payments SET total = 0'
+    Expect-Denied drill_app 'DELETE FROM payments'
+    Expect-Denied drill_app 'DELETE FROM refunds'
+    Expect-Denied drill_app 'UPDATE refunds SET amount = 1'
+    Expect-Denied drill_app "UPDATE fee_invoices SET number = 'x'"
+    Expect-Denied drill_app 'DELETE FROM payment_events'
     Expect-Denied drill_cli 'CREATE TABLE x (i int)'
     Expect-Denied drill_cli 'DELETE FROM session_messages'
     Expect-Denied drill_cli "SELECT close_market_account('x', '\x00', 'x')"
@@ -105,7 +111,7 @@ try {
     Step 'marketplace flow as aegis_app, CLI as aegis_operator'
     $env:AEGIS_TEST_SQL_USER = 'drill_admin'
     $env:AEGIS_TEST_PURGE_URL = Url 'drill_purge' 'aegis_retention'
-    foreach ($t in 'market', 'account-delete', 'purge', 'teammates', 'training-sync', 'account-safety', 'offers', 'staff', 'trust') {
+    foreach ($t in 'market', 'account-delete', 'purge', 'teammates', 'training-sync', 'account-safety', 'offers', 'staff', 'trust', 'payments') {
         $server = Start-Server
         $env:DATABASE_URL = Url 'drill_cli' 'aegis_operator'
         Push-Location $root
