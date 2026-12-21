@@ -3,10 +3,11 @@ import { build } from 'esbuild';
 
 // Only native storage and reminders differ from the browser.
 const files = [
-  'index.html', 'style.css', 'app.js',
+  'index.html', 'tokens.css', 'style.css', 'app.js',
   'home.js', 'home.css', 'sky.webp',
   'aegi-play.webp', 'aegi-sleep.webp', 'aegi-think.webp', 'aegi-cheer.webp',
   'icon-teammates.webp', 'icon-coaching.webp', 'icon-pro.webp', 'icon-teach.webp',
+  'time-morning.webp', 'time-afternoon.webp', 'time-evening.webp', 'time-night.webp',
   'dashboard.css', 'dashboard.js', 'training.js', 'planner.js', 'chat.js', 'assistant.js', 'homework.js',
   'market.js', 'coaches.js', 'offers.js', 'coaches.css', 'coach-tools.js', 'coach-tools.css', 'session-chat.js', 'session-chat.css',
   'teammates.js', 'teammates.css',

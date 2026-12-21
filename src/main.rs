@@ -130,7 +130,7 @@ async fn serve_asset(path: &str) -> io::Result<Response<Body>> {
         | "offers.js" | "coach-tools.js" | "session-chat.js" | "market.js" | "teammates.js" => {
             "text/javascript; charset=utf-8"
         }
-        "style.css" | "dashboard.css" | "home.css" | "coaches.css" | "coach-tools.css"
+        "tokens.css" | "style.css" | "dashboard.css" | "home.css" | "coaches.css" | "coach-tools.css"
         | "session-chat.css" | "teammates.css" => "text/css; charset=utf-8",
         "logo.png" | "aegi.png" | "aegi-orange.png" | "aegi-yellow.png" | "aegi-red.png" => {
             "image/png"
@@ -143,7 +143,11 @@ async fn serve_asset(path: &str) -> io::Result<Response<Body>> {
         | "icon-teammates.webp"
         | "icon-coaching.webp"
         | "icon-pro.webp"
-        | "icon-teach.webp" => "image/webp",
+        | "icon-teach.webp"
+        | "time-morning.webp"
+        | "time-afternoon.webp"
+        | "time-evening.webp"
+        | "time-night.webp" => "image/webp",
         "dm-sans.woff2" => "font/woff2",
         "controls.ttf" => "font/ttf",
         _ => return Ok(response(StatusCode::NOT_FOUND, PLAIN, "Not found")),
@@ -464,6 +468,10 @@ mod tests {
             "/icon-coaching.webp",
             "/icon-pro.webp",
             "/icon-teach.webp",
+            "/time-morning.webp",
+            "/time-afternoon.webp",
+            "/time-evening.webp",
+            "/time-night.webp",
         ] {
             let res = serve_asset(path).await.unwrap();
             assert_eq!(res.headers()[CONTENT_TYPE], "image/webp", "{path}");

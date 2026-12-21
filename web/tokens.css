@@ -1,0 +1,109 @@
+/* Aegis design system. Load before every other stylesheet.
+   Dark charcoal base so Aegi and the 3D art carry the colour.
+   Gradients only for brand moments (.brand-moment), never on ordinary controls. */
+:root {
+  color-scheme: dark;
+  /* Colour */
+  --bg: #101116;
+  --surface: #191a23;
+  --raised: #232430;
+  --border: #30313d;
+  --accent: #8b5cf6;
+  --accent-soft: #b4a0ff;
+  --accent-tint: rgb(139 92 246 / .14);
+  --text: #f5f5f7;
+  --text-2: #a1a1b5;
+  --success: #34d399;
+  --gold: #fbbf24;
+  --error: #f87171;
+  /* Per-activity accents, used sparingly (icon wells, selected edges). */
+  --tint-teammates: #8b5cf6;
+  --tint-coaching: #f87171;
+  --tint-pro: #fbbf24;
+  --tint-teach: #34d399;
+  /* Type: one family, a fixed scale. */
+  --font: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --fs-xs: 12px; --fs-sm: 14px; --fs-md: 16px; --fs-lg: 18px; --fs-xl: 22px; --fs-2xl: 28px;
+  --lh-tight: 1.2; --lh: 1.5;
+  /* 8px spacing with 4px steps */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s8: 32px; --s10: 40px; --s12: 48px;
+  --r-sm: 10px; --r-md: 12px; --r-lg: 16px; --r-full: 999px;
+  --tap: 44px;
+  --fast: 150ms; --base: 200ms; --slow: 250ms;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --nav-h: 64px;
+  --safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --page-w: 1120px;
+}
+
+/* Primitives. Screens compose these instead of inventing new ones. */
+.ds-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); padding: var(--s4); }
+.ds-row { display: flex; align-items: center; gap: var(--s3); }
+.ds-stack { display: flex; flex-direction: column; gap: var(--s3); }
+.ds-title { font-size: var(--fs-xl); font-weight: 700; line-height: var(--lh-tight); letter-spacing: -.01em; }
+.ds-h2 { font-size: var(--fs-lg); font-weight: 700; line-height: var(--lh-tight); }
+.ds-muted { color: var(--text-2); font-size: var(--fs-sm); line-height: var(--lh); }
+.ds-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s2);
+  min-height: var(--tap); padding: 0 var(--s5); border-radius: var(--r-md);
+  font: 600 var(--fs-md)/1 var(--font); color: var(--text); background: var(--raised);
+  border: 1px solid var(--border); cursor: pointer;
+  transition: background var(--fast) var(--ease), transform var(--fast) var(--ease), border-color var(--fast) var(--ease);
+}
+.ds-btn:active { transform: scale(.98); }
+.ds-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.ds-btn.primary:hover { background: #7c4def; }
+.ds-btn.ghost { background: transparent; }
+.ds-btn.block { width: 100%; }
+.ds-btn:disabled { opacity: .5; cursor: default; transform: none; }
+.ds-chip {
+  display: inline-flex; align-items: center; min-height: 36px; padding: 0 var(--s4);
+  border-radius: var(--r-sm); border: 1px solid var(--border); background: var(--surface);
+  color: var(--text-2); font-size: var(--fs-sm); font-weight: 600; cursor: pointer;
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease), border-color var(--fast) var(--ease);
+}
+.ds-chip[aria-pressed=true], .ds-chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.ds-badge { display: inline-flex; align-items: center; gap: var(--s1); padding: 2px var(--s2); border-radius: 8px; font-size: var(--fs-xs); font-weight: 600; background: var(--raised); color: var(--text-2); }
+.ds-badge.gold { color: var(--gold); background: rgb(251 191 36 / .12); }
+.ds-badge.success { color: var(--success); background: rgb(52 211 153 / .12); }
+.ds-input {
+  width: 100%; min-height: var(--tap); padding: 0 var(--s4); border-radius: var(--r-md);
+  background: var(--bg); border: 1px solid var(--border); color: var(--text); font: 400 var(--fs-md) var(--font);
+}
+.ds-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
+.ds-input[aria-invalid=true] { border-color: var(--error); }
+.ds-error { color: var(--error); font-size: var(--fs-sm); display: flex; gap: var(--s2); align-items: flex-start; }
+.ds-progress { height: 8px; border-radius: var(--r-full); background: var(--raised); overflow: hidden; }
+.ds-progress > i { display: block; height: 100%; background: var(--accent); border-radius: inherit; transition: width var(--slow) var(--ease); }
+.ds-icon { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ds-art { width: 48px; height: 48px; object-fit: contain; flex: none; }
+.ds-divider { height: 1px; background: var(--border); border: 0; margin: var(--s4) 0; }
+
+/* Aegi speaking. One per screen at most. */
+.ds-aegi { display: flex; align-items: center; gap: var(--s3); }
+.ds-aegi img { width: 88px; height: 88px; object-fit: contain; flex: none; animation: aegi-float 4s var(--ease) infinite; }
+.ds-bubble { position: relative; background: var(--raised); border: 1px solid var(--border); border-radius: var(--r-lg); padding: var(--s3) var(--s4); font-size: var(--fs-md); line-height: 1.4; }
+.ds-bubble strong { display: block; font-weight: 700; }
+
+/* Brand moments only: celebrations, achievements. */
+.brand-moment { background: radial-gradient(120% 90% at 50% 0%, rgb(139 92 246 / .28), transparent 70%), var(--surface); }
+
+/* Bottom sheet (use with <dialog>). */
+.ds-sheet { width: min(100%, 560px); max-height: 88svh; margin: auto auto 0; border: 1px solid var(--border); border-radius: var(--r-lg) var(--r-lg) 0 0; background: var(--surface); color: var(--text); padding: var(--s5) var(--s4) calc(var(--s5) + var(--safe-bottom)); }
+.ds-sheet::backdrop { background: rgb(0 0 0 / .6); }
+.ds-sheet[open] { animation: sheet-in var(--slow) var(--ease); }
+@media (min-width: 768px) { .ds-sheet { margin: auto; border-radius: var(--r-lg); } }
+
+/* Skeleton loading */
+.ds-skeleton { border-radius: var(--r-md); background: linear-gradient(90deg, var(--surface), var(--raised), var(--surface)); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
+
+@keyframes aegi-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+@keyframes sheet-in { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes shimmer { to { background-position: -200% 0; } }
+@keyframes pop { 0% { transform: scale(.9); opacity: 0; } 60% { transform: scale(1.04); opacity: 1; } 100% { transform: none; } }
+
+:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
