@@ -10,8 +10,8 @@ function summary({settings, tasks, weekCount, homework}) {
   };
 }
 
-export function openChat({modal,get,commit,cloud,warn}) {
-  const body=modal('Ask Aegi','chat-panel');
+export function openChat({body,get,commit,cloud,warn}) {
+  const scroll=body.querySelector('#chat-scroll');
   const el=id=>body.querySelector('#'+id);
   const threads=el('threads'), log=el('chat-log'), prompts=el('prompts'), composer=el('composer');
   const input=composer.elements.message;
@@ -22,6 +22,7 @@ export function openChat({modal,get,commit,cloud,warn}) {
   let pending=false;
   function button(label,click) {
     const b=document.createElement('button');
+    b.className='ds-chip';
     b.textContent=label;
     b.onclick=click;
     return b;
@@ -29,7 +30,14 @@ export function openChat({modal,get,commit,cloud,warn}) {
   function bubble(text,role) {
     const item=document.createElement('p');
     item.className=role;
-    item.textContent=text;
+    if (role==='assistant') {
+      const avatar=document.createElement('img');
+      avatar.src='./aegi.png';
+      avatar.alt='Aegi';
+      const content=document.createElement('span');
+      content.textContent=text;
+      item.append(avatar,content);
+    } else item.textContent=text;
     log.append(item);
   }
   function draw() {
@@ -45,7 +53,7 @@ export function openChat({modal,get,commit,cloud,warn}) {
     el('new-chat').disabled=pending || !remaining || !thread;
     threads.disabled=pending || !state.threads.length;
     opt.disabled=pending;
-    el('quota').textContent=remaining+' of 3 new chats left today · Resets at midnight';
+    el('quota').textContent=remaining+' of '+maxChats+' new chats left · Resets at midnight';
     log.replaceChildren();
     if (!messages.length) bubble('What would help with training today? I can adjust your plan or suggest a drill.','assistant');
     for (const message of messages) {
@@ -66,7 +74,7 @@ export function openChat({modal,get,commit,cloud,warn}) {
           draw();
         } catch(error) {warn(error);apply.disabled=false;}
       });
-      apply.className='outline';
+      apply.className='ds-btn';
       log.append(apply);
     }
     prompts.replaceChildren();
@@ -78,8 +86,8 @@ export function openChat({modal,get,commit,cloud,warn}) {
     composer.hidden=full;
     if (full) bubble(remaining ? 'This chat is full. Start a new conversation to continue.' :
       'That’s all for today. Your next three chats open at midnight.','meta');
-    el('chat-mode').textContent=(opt.checked ? 'Claude' : 'Local training assistant')+' · Up to 6 replies per chat';
-    log.scrollTop=log.scrollHeight;
+    el('chat-mode').textContent=(opt.checked ? 'Cloud replies on' : 'Aegi replies locally')+' · '+(maxTurns-messages.length/2)+' of '+maxTurns+' replies left';
+    scroll.scrollTop=messages.length ? scroll.scrollHeight : 0;
   }
   threads.onchange=()=>{id=threads.value||undefined;input.value='';draw();};
   el('new-chat').onclick=()=>{id=undefined;input.value='';draw();input.focus();};
@@ -104,7 +112,7 @@ export function openChat({modal,get,commit,cloud,warn}) {
     controls.forEach(c=>{c.disabled=true;});
     bubble(text,'user');
     bubble('Thinking…','meta');
-    log.scrollTop=log.scrollHeight;
+    scroll.scrollTop=scroll.scrollHeight;
     try {
       const context=snapshot(state);
       const reply=localReply(text,context,history);
@@ -117,6 +125,8 @@ export function openChat({modal,get,commit,cloud,warn}) {
           reply.source='claude';
         } catch { reply.source='fallback'; }
       }
+      // The chat is unmounted on account changes and at the local day boundary.
+      if (!body.contains(log)) return;
       await commit(s=>{
         if (start!==s.today.key) throw new Error('Start a new chat for today.');
         recordTurn(s,threadId,text,reply);

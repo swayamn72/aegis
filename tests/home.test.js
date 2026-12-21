@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {pose, goalTiles, coachPreview, showCoaches} from '../web/home.js';
+import {pose, goalTiles, coachPreview, showCoaches, nextAction, weekSummary} from '../web/home.js';
 
 test('blue Aegi sleeps from 23:00 until 05:00 local time',()=>{
   for (const hour of [23,0,4]) assert.equal(pose('blue',hour),'./aegi-sleep.webp');
@@ -72,4 +72,44 @@ test('browse waits for paint and leaves empty, offline and stale previews hidden
   assert.equal(cards.length,1);
   cards[0].onclick();
   assert.equal(opened,true);
+});
+
+const date=new Date(2026,11,21,19);
+const player={handle:'Ace',goal:'pro',pace:'focused',time:'evening'};
+const task={title:'Drill',minutes:10,start:'19:00'};
+const due={title:'Review',due:'2026-12-23',minutes:20};
+
+test('next action prioritizes setup, the nearest scheduled session, training, due homework and discovery',()=>{
+  const data={tasks:[task],homework:[due]};
+  const slot=date.getTime()/1000;
+  const requests=[
+    {status:'accepted',slot:slot-1},
+    {status:'pending',slot:slot+1},
+    {status:'cancelled',slot:slot+2},
+    {status:'accepted',offer_kind:'gameplay_review',slot:slot+3},
+    {status:'accepted',slot:null},
+    {status:'accepted',slot:slot+3600,coach:'Later'},
+    {status:'accepted',slot:slot+600,coach:'Nova',title:'Duo'},
+  ];
+  assert.equal(nextAction({...player,pace:''},data,requests,date).to,'profile');
+  const session=nextAction(player,data,requests,date);
+  assert.equal(session.to,'sessions');
+  assert.equal(session.title,'Duo with Nova');
+  assert.equal(nextAction(player,data,requests.slice(0,5),date).to,'week');
+  data.tasks=[{...task,done:true}];
+  assert.equal(nextAction(player,data,[],date).assignment,due);
+  data.homework=[{...due,done:true},{...due,due:'2026-12-24'}];
+  assert.equal(nextAction(player,data,[],date).to,'coaches');
+  data.homework=[{...due,due:'2026-12-01'}];
+  assert.equal(nextAction(player,data,[],date).to,'work');
+});
+
+test('weekly activity uses logged tasks across local weekdays and only the known remaining plan',()=>{
+  const log={
+    '2026-12-20':{tasks:{warmup:5}},
+    '2026-12-21':{tasks:{warmup:5,review:10}},
+    '2026-12-22':{tasks:{warmup:5}},
+  };
+  const data={tasks:[{done:true},task],homework:[due,{...due,done:true}]};
+  assert.deepEqual(weekSummary({log},data,new Date(2026,11,22)),{done:3,remaining:1,open:1,completed:1});
 });

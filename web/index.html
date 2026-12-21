@@ -2,12 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="theme-color" content="#10121b">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+    <meta name="theme-color" content="#101116">
     <title>Aegis · Player profile</title>
     <link rel="icon" href="./aegi.png">
     <link rel="preload" as="font" type="font/woff2" href="./dm-sans.woff2" crossorigin>
-    <link rel="preload" as="font" type="font/ttf" href="./controls.ttf" crossorigin>
     <link rel="stylesheet" href="./tokens.css">
     <link rel="stylesheet" href="./style.css">
     <link rel="stylesheet" href="./dashboard.css">
@@ -21,12 +20,12 @@
           <div class="brand"><img src="./logo.png" alt="Aegis"></div>
           <span id="step"></span>
         </div>
-        <progress id="progress" value="1" max="4" aria-label="Profile setup" hidden></progress>
+        <progress id="progress" class="ds-progress" value="1" max="4" aria-label="Profile setup" hidden></progress>
       </header>
 
-      <aside class="guide" aria-label="Your Aegis guide">
-        <div class="character"><img id="aegi" src="./aegi.png" alt=""></div>
-        <div class="speech" aria-live="polite" aria-atomic="true">
+      <aside class="guide ds-aegi" aria-label="Your Aegis guide">
+        <img id="aegi" src="./aegi.png" alt="">
+        <div class="ds-bubble" aria-live="polite" aria-atomic="true">
           <strong id="greeting">Hey, I’m Aegi!</strong>
           <span id="hint">Let’s get you set up.</span>
         </div>
@@ -52,11 +51,11 @@
             </fieldset>
           </div>
           <div class="actions">
-            <button id="back" type="button" aria-label="Go back" hidden>
-              <span class="icon" aria-hidden="true">arrow_back</span>
+            <button id="back" class="ds-btn" type="button" aria-label="Go back" hidden>
+              <svg class="ds-icon" aria-hidden="true"><use href="#i-arrow-left"/></svg>
             </button>
-            <button type="submit" class="primary" id="submit">
-              <span id="next">Continue</span><span class="icon" aria-hidden="true">arrow_forward</span>
+            <button type="submit" class="ds-btn primary" id="submit">
+              <span id="next">Continue</span><svg class="ds-icon" aria-hidden="true"><use href="#i-arrow"/></svg>
             </button>
           </div>
           <button id="cancel" type="button" hidden>Cancel changes</button>
@@ -64,14 +63,14 @@
 
         <div id="complete" hidden>
           <h1 id="display" tabindex="-1"></h1>
-          <dl id="summary"></dl>
+          <dl id="summary" class="ds-card"></dl>
           <p>Saved on this device.</p>
-          <button type="button" id="edit" class="primary">Edit profile</button>
-          <button type="button" id="return-home">Back to training</button>
+          <button type="button" id="edit" class="ds-btn primary">Edit profile</button>
+          <button type="button" id="return-home" class="ds-btn ghost">Back to Home</button>
         </div>
         <div id="loading" role="status">
-          <p>Opening Aegis…</p>
-          <button id="retry" type="button" class="primary" hidden>Try again</button>
+          <p class="ds-skeleton">Opening Aegis…</p>
+          <button id="retry" type="button" class="ds-btn primary" hidden>Try again</button>
         </div>
         <noscript>Enable JavaScript to set up your profile.</noscript>
       </section>
@@ -115,133 +114,159 @@
       <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4h11l-1.5 4L16 12H5"/></symbol>
     </svg>
     <section id="home" class="dash" hidden aria-label="Aegis">
-      <div id="sky">
-        <div class="topline">
-          <div class="brand"><img src="./logo.png" alt="Aegis"></div>
-          <nav aria-label="Main">
-            <button data-view="home"><svg aria-hidden="true"><use href="#i-home"/></svg>Home</button>
-            <button data-view="coaches"><svg aria-hidden="true"><use href="#i-spark"/></svg>Coaches</button>
-            <button data-view="week"><svg aria-hidden="true"><use href="#i-chart"/></svg>My week</button>
-            <button data-view="work"><svg aria-hidden="true"><use href="#i-book"/></svg>Homework</button>
-            <button data-view="chat"><svg aria-hidden="true"><use href="#i-chat"/></svg>Ask Aegi</button>
-          </nav>
-          <button id="alerts" class="round" aria-label="Reminders"><svg aria-hidden="true"><use href="#i-bell"/></svg></button>
-          <button id="profile" aria-label="My profile"></button>
-        </div>
-        <div id="salute">
-          <img id="buddy" alt="Aegi" width="144" height="144">
-          <div class="speech">
+      <header class="topline ds-row">
+        <div class="brand"><img src="./logo.png" alt="Aegis"></div>
+        <nav aria-label="Main">
+          <button data-view="home"><svg class="ds-icon" aria-hidden="true"><use href="#i-home"/></svg>Home</button>
+          <button data-view="coaches"><svg class="ds-icon" aria-hidden="true"><use href="#i-gamepad"/></svg>Coaches</button>
+          <button data-view="week"><svg class="ds-icon" aria-hidden="true"><use href="#i-chart"/></svg>My week</button>
+          <button data-view="work"><svg class="ds-icon" aria-hidden="true"><use href="#i-book"/></svg>Homework</button>
+          <button data-view="chat"><svg class="ds-icon" aria-hidden="true"><use href="#i-chat"/></svg>Ask Aegi</button>
+        </nav>
+        <button id="alerts" class="round" aria-label="Reminders"><svg class="ds-icon" aria-hidden="true"><use href="#i-bell"/></svg></button>
+        <button id="profile" class="round" aria-label="My profile" aria-haspopup="dialog" aria-controls="sheet"></button>
+      </header>
+      <div role="alert" id="notice"></div>
+      <section id="market" aria-label="Coaches" hidden></section>
+      <div id="discovery">
+        <div id="salute" class="ds-aegi">
+          <img id="buddy" alt="Aegi">
+          <div>
             <h1 tabindex="-1" id="welcome"></h1>
             <p>What do you want to do today?</p>
           </div>
         </div>
-      </div>
-      <p role="alert" id="notice"></p>
-      <section id="market" aria-label="Coaches" hidden></section>
-      <div id="discovery">
+        <section id="next-action" class="ds-card" aria-label="Up next">
+          <div>
+            <span class="eyebrow ds-row"><svg class="ds-icon" aria-hidden="true"><use href="#i-calendar"/></svg><span id="next-label"></span></span>
+            <h2 id="next-title"></h2>
+            <p id="next-detail"></p>
+          </div>
+          <button class="ds-btn primary" id="next-action-button"><span></span><svg class="ds-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+        </section>
         <div id="goals" role="group" aria-label="Goals"></div>
+        <section id="week-strip" class="ds-card">
+          <div class="heading"><h2>This week</h2><button data-view="week"><span id="strip-days"></span><svg class="ds-icon" aria-hidden="true"><use href="#i-chevron-right"/></svg></button></div>
+          <progress id="strip-meter" class="ds-progress" aria-label="Weekly training days"></progress>
+          <p class="ds-row"><svg class="ds-icon" aria-hidden="true"><use href="#i-target"/></svg><span id="strip-training"></span></p>
+          <button data-view="work"><svg class="ds-icon" aria-hidden="true"><use href="#i-book"/></svg><span id="strip-work"></span><svg class="ds-icon" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
+        </section>
         <section id="new-coaches" hidden>
-          <div class="heading"><h2>New coaches</h2><button data-view="coaches">See all <svg aria-hidden="true"><use href="#i-arrow"/></svg></button></div>
+          <div class="heading"><h2>New coaches</h2><button data-view="coaches">See all <svg class="ds-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></div>
           <div id="previews"></div>
         </section>
       </div>
-      <section id="today-panel" class="tile">
-        <div class="heading"><h2>Today’s training</h2><button id="edit-plan"><svg aria-hidden="true"><use href="#i-edit"/></svg> Edit plan</button></div>
-        <p class="sub" id="plan-info"></p>
-        <div id="tasks"></div>
-        <div id="day-progress"><progress id="day-meter" aria-label="Completed activities"></progress><span id="day-summary"></span></div>
-        <p id="nudge" hidden></p>
+      <section id="week-panel" hidden>
+        <h1 tabindex="-1">My week</h1>
+        <div id="weekly-goal" class="ds-card">
+          <div class="heading"><h2>Weekly goal</h2><button id="edit-week"><svg class="ds-icon" aria-hidden="true"><use href="#i-edit"/></svg> Edit</button></div>
+          <p id="week-info"></p>
+          <progress id="week-meter" class="ds-progress" aria-label="Weekly training days"></progress>
+          <div id="days" aria-label="Training days"></div>
+          <div id="weekly-note"></div>
+          <div class="ds-aegi" id="week-guide" hidden><img alt="Aegi"><p></p></div>
+        </div>
+        <section id="today-panel" class="ds-card">
+          <div class="heading"><h2>Today’s training</h2><button id="edit-plan"><svg class="ds-icon" aria-hidden="true"><use href="#i-edit"/></svg> Edit plan</button></div>
+          <p id="plan-info"></p>
+          <div id="tasks"></div>
+          <div id="day-progress" class="ds-row"><progress id="day-meter" class="ds-progress" aria-label="Completed activities"></progress><span id="day-summary"></span></div>
+          <p id="nudge" hidden></p>
+        </section>
+        <section id="history" class="ds-card"></section>
       </section>
-      <section class="tile" id="week-panel" hidden>
-        <div class="heading"><h2>Weekly goals</h2><button id="edit-week"><svg aria-hidden="true"><use href="#i-edit"/></svg> Edit</button></div>
-        <p id="week-info"></p>
-        <div id="days"></div>
-        <div id="weekly-note"></div>
-        <div id="history"></div>
-      </section>
-      <section id="work-panel" hidden class="tile">
-        <div class="heading"><h2>Coach homework</h2><button id="import-work"><svg aria-hidden="true"><use href="#i-plus"/></svg> Add</button></div>
+      <section id="work-panel" hidden>
+        <div class="heading"><h1 tabindex="-1">Homework</h1><button id="import-work"><svg class="ds-icon" aria-hidden="true"><use href="#i-plus"/></svg> Add homework</button></div>
         <div id="assignments"></div>
-        <button id="create-work" class="outline"><svg aria-hidden="true"><use href="#i-plus"/></svg> Create assignment</button>
+        <button id="create-work" class="ds-btn"><svg class="ds-icon" aria-hidden="true"><use href="#i-plus"/></svg> Create assignment</button>
         <div id="created"></div>
       </section>
-      <dialog id="sheet" aria-labelledby="sheet-heading">
-        <div class="heading"><h2 id="sheet-heading"></h2><button aria-label="Close" class="round" id="dismiss"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>
+      <section id="ask" aria-label="Ask Aegi" hidden></section>
+      <dialog id="sheet" class="ds-sheet" aria-labelledby="sheet-heading">
+        <div class="heading"><h2 id="sheet-heading"></h2><button aria-label="Close" class="round" id="dismiss"><svg class="ds-icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
         <div id="sheet-body"></div>
         <p id="sheet-error" role="alert"></p>
       </dialog>
     </section>
+    <template id="profile-menu">
+      <button id="player-profile"><svg class="ds-icon" aria-hidden="true"><use href="#i-user"/></svg> Player profile</button>
+      <button id="manage-account"><svg class="ds-icon" aria-hidden="true"><use href="#i-settings"/></svg> <span>Account</span></button>
+      <button id="sign-out" hidden><svg class="ds-icon" aria-hidden="true"><use href="#i-logout"/></svg> Sign out</button>
+    </template>
     <template id="plan-form">
       <form>
-        <label>Training focus<select name="focus">
+        <label>Training focus<select class="ds-input" name="focus">
           <option value="teamwork">Teamwork</option><option value="decisions">Decisions</option>
           <option value="mechanics">Mechanics</option><option value="review">Review</option>
         </select></label>
         <div class="pair">
-          <label>Start time<input name="start" type="time" required></label>
-          <label>Minutes<input name="minutes" type="number" min="10" max="180" required></label>
+          <label>Start time<input class="ds-input" name="start" type="time" required></label>
+          <label>Minutes<input class="ds-input" name="minutes" type="number" min="10" max="180" required></label>
         </div>
         <label class="tick"><input name="once" type="checkbox">Only change today’s plan</label>
-        <button class="primary">Save plan</button>
+        <button class="ds-btn primary">Save plan</button>
       </form>
     </template>
     <template id="goal-form">
       <form>
-        <label>Training days per week<input name="days" type="number" min="1" max="7" required></label>
-        <label>Personal goal this week<input name="goal" maxlength="90" placeholder="Review two of my matches"></label>
+        <label>Training days per week<input class="ds-input" name="days" type="number" min="1" max="7" required></label>
+        <label>Personal goal this week<input class="ds-input" name="goal" maxlength="90" placeholder="Review two of my matches"></label>
         <p>Finish all activities to count a training day. Your personal goal resets on Monday.</p>
-        <button class="primary">Save goals</button>
+        <button class="ds-btn primary">Save goals</button>
       </form>
     </template>
     <template id="reminder-form">
       <form>
         <label class="tick"><input type="checkbox" name="enabled">Remind me every day</label>
-        <label>Local time<input name="time" type="time" required></label>
-        <p></p><button class="primary">Save reminder</button>
+        <label>Local time<input class="ds-input" name="time" type="time" required></label>
+        <p></p><button class="ds-btn primary">Save reminder</button>
       </form>
     </template>
     <template id="assignment-form">
       <form>
-        <label>Assignment<input name="title" placeholder="Review your last match" maxlength="70" required></label>
+        <label>Assignment<input class="ds-input" name="title" placeholder="Review your last match" maxlength="70" required></label>
         <div class="pair">
-          <label>Due date<input name="due" type="date" required></label>
-          <label>Minutes<input name="minutes" type="number" min="1" max="180" value="15" required></label>
+          <label>Due date<input class="ds-input" name="due" type="date" required></label>
+          <label>Minutes<input class="ds-input" name="minutes" type="number" min="1" max="180" value="15" required></label>
         </div>
-        <label>Instructions<textarea name="notes" rows="3" maxlength="300"></textarea></label>
-        <button class="primary">Create homework code</button>
+        <label>Instructions<textarea class="ds-input" name="notes" rows="3" maxlength="300"></textarea></label>
+        <button class="ds-btn primary">Create homework code</button>
       </form>
     </template>
     <template id="import-form">
       <form>
-        <label>Code from your coach<textarea name="code" rows="3" placeholder="AEGIS1.…" maxlength="4000" required></textarea></label>
-        <button class="primary">Preview homework</button>
+        <label>Code from your coach<textarea class="ds-input" name="code" rows="3" placeholder="AEGIS1.…" maxlength="4000" required></textarea></label>
+        <button class="ds-btn primary">Preview homework</button>
       </form>
     </template>
     <template id="chat-panel">
+      <h1 tabindex="-1">Ask Aegi</h1>
       <div id="chat-controls">
-        <select id="threads" aria-label="Today’s conversations"></select>
-        <button id="new-chat"><svg aria-hidden="true"><use href="#i-plus"/></svg> New chat</button>
+        <select class="ds-input" id="threads" aria-label="Today’s conversations"></select>
+        <button id="new-chat"><svg class="ds-icon" aria-hidden="true"><use href="#i-plus"/></svg> New chat</button>
       </div>
       <p id="quota"></p>
-      <div id="chat-log" role="log"></div>
-      <div id="prompts"></div>
-      <form id="composer">
-        <input name="message" maxlength="500" autocomplete="off" placeholder="Ask about training…" aria-label="Message Aegi" required>
-        <button class="primary" aria-label="Send message"><svg aria-hidden="true"><use href="#i-arrow"/></svg></button>
-      </form>
+      <div id="chat-scroll">
+        <div id="chat-log" role="log" aria-label="Conversation"></div>
+        <div id="prompts"></div>
+      </div>
       <p id="chat-mode"></p>
-      <label class="tick" id="cloud-label" hidden><input id="use-cloud" type="checkbox">Share this chat and training summary with Claude for replies</label>
+      <label class="tick" id="cloud-label" hidden><input id="use-cloud" type="checkbox">Share this conversation and a training summary with Claude for cloud replies.</label>
+      <form id="composer">
+        <input class="ds-input" name="message" maxlength="500" autocomplete="off" placeholder="Ask about training…" aria-label="Message Aegi" required>
+        <button class="ds-btn primary" aria-label="Send message"><svg class="ds-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+      </form>
     </template>
     <template id="option">
-      <label class="choice">
+      <label class="choice ds-card">
         <input type="radio" name="answer" required>
-        <span class="icon" aria-hidden="true"></span>
+        <span class="choice-art" aria-hidden="true"></span>
         <span class="copy"><strong></strong><span></span></span>
-        <span class="radio" aria-hidden="true"></span>
+        <span class="radio" aria-hidden="true"><svg class="ds-icon" aria-hidden="true"><use href="#i-check"/></svg></span>
       </label>
     </template>
     <template id="companion">
-      <label class="companion">
+      <label class="companion ds-card">
         <input type="radio" name="mascot">
         <img alt="">
         <span></span>

@@ -8,10 +8,17 @@ async function player(tag,goal) {
   p.on('pageerror',err=>errors.push(err.message));
   p.setDefaultTimeout(7000);
   await p.goto('http://127.0.0.1:4173/');
-  for (const value of [goal,'focused','evening']) {
+  for (const [index,value] of [goal,'focused','evening'].entries()) {
+    await p.waitForSelector('#choices input[value='+value+']');
+    assert.equal(await p.innerText('#step'),'Step '+(index+1)+' of 4');
+    assert.equal(await p.getAttribute('#aegi','src'),'./aegi-'+['play','think','cheer'][index]+'.webp');
     await p.click('input[value='+value+']');
     await p.click('#submit');
   }
+  await p.fill('#handle','!');
+  await p.click('#submit');
+  await p.waitForSelector('#handle[aria-invalid=true]');
+  assert.equal(await p.locator('#mascots input').count(),4);
   await p.fill('#handle',tag);
   await p.click('#submit');
   await p.waitForSelector('#welcome');
@@ -30,17 +37,34 @@ try {
   const click=selector=>p.click(selector);
   const wait=text=>p.getByText(text,{exact:false}).first().waitFor();
   const submit=async()=>{await click('#sheet form button');await p.waitForSelector('#sheet',{state:'hidden'});};
-  const close=()=>click('#dismiss');
-  for (const width of [320,393,768,900,1440]) {
-    await p.setViewportSize({width,height:800});
-    assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'layout '+width);
-  }
-  await p.setViewportSize({width:393,height:800});
+  const layouts=async()=>{
+    for (const width of [320,390,768,900,1024,1440]) {
+      await p.setViewportSize({width,height:800});
+      const layout=await p.evaluate(()=>{
+        const nav=document.querySelector('.topline nav').getBoundingClientRect();
+        const composer=document.querySelector('#composer')?.getBoundingClientRect();
+        return {
+          fits:document.documentElement.scrollWidth<=innerWidth,
+          navTop:nav.top,navBottom:nav.bottom,
+          composerBottom:composer?.bottom,
+        };
+      });
+      assert(layout.fits,'layout '+width);
+      if (width<1024) assert.equal(layout.navBottom,800);
+      else assert(layout.navBottom<=90);
+      if (layout.composerBottom) assert(layout.composerBottom<=(width<1024?layout.navTop:800));
+    }
+    await p.setViewportSize({width:390,height:800});
+  };
+  await layouts();
+  assert.equal(await p.locator('#goals button[data-goal]').count(),4);
+  await click('#next-action-button');
+  await p.waitForSelector('nav [data-view=week][aria-current]');
+  await layouts();
   await click('#edit-plan');
   await p.fill('#sheet input[name=minutes]','60');
   await submit();
   await wait('60 min');
-  await click('nav [data-view=week]');
   await click('#edit-week');
   await p.fill('#sheet input[name=days]','3');
   await p.fill('#sheet input[name=goal]','Fix one habit');
@@ -48,6 +72,9 @@ try {
   await click('#weekly-note button');
   await p.waitForSelector('#weekly-note button[aria-pressed=true]');
   await click('nav [data-view=chat]');
+  await layouts();
+  assert.equal(await p.locator('#prompts button').count(),4);
+  assert(await p.isVisible('#chat-log .assistant img'));
   const send=async message=>{
     await p.fill('#composer input',message);
     await click('#composer button');
@@ -62,17 +89,17 @@ try {
   await click('#new-chat');
   await send('What is my weekly progress?');
   assert(await p.isDisabled('#new-chat'));
-  await close();
-  await click('nav [data-view=home]');
+  await click('nav [data-view=week]');
   await wait('20 min');
   for (const id of ['warmup','drill','review']) {
     const sel='[data-task='+id+']';
     await click(sel);
     await p.waitForSelector(sel+'[aria-pressed=true]');
   }
-  await click('nav [data-view=week]');
+  await p.waitForSelector('#week-guide img[src="./aegi-sleep.webp"]');
   await wait('1 of 3 days');
   await click('nav [data-view=work]');
+  await layouts();
   await click('#import-work');
   await p.fill('#sheet textarea',code);
   await click('#sheet form button');
@@ -80,20 +107,23 @@ try {
   assert.equal(await p.locator('#sheet b').count(),0);
   await click('#sheet .primary');
   await p.waitForSelector('.assignment');
-  await click('.assignment');
+  await click('nav [data-view=home]');
+  await p.waitForSelector('#next-action');
+  assert.equal(await p.innerText('#next-title'),'Watch a replay');
+  await click('#next-action-button');
   await click('#sheet .primary');
-  await wait('Done 20');
+  await p.waitForSelector('#assignments .assignment.done');
   await p.reload();
   await p.waitForSelector('#welcome');
   await click('nav [data-view=week]');
   await wait('1 of 3 days');
   await click('nav [data-view=work]');
-  await wait('Done 20');
+  await p.waitForSelector('#assignments .assignment.done');
   await click('nav [data-view=chat]');
   assert(await p.isDisabled('#new-chat'));
   assert.equal(await p.locator('#threads option').count(),3);
-  await close();
   await click('#profile');
+  await click('#player-profile');
   await click('#edit');
   await click('#back');
   await click('#return-home');
@@ -108,6 +138,33 @@ try {
   await click('#sheet input[type=checkbox]');
   await submit();
   assert.equal(await p.locator('#alerts.active').count(),0);
+  // Exercise the marketplace handoff without creating an account or a real booking.
+  let signedIn=true;
+  const request={id:'sample',coach:'Nova',status:'accepted',kind:'solo',price:100,player_fee:5,
+    slot:Math.floor(Date.now()/1000)+3600};
+  await p.route('**/api/market',route=>{
+    const {action}=route.request().postDataJSON();
+    if (action==='logout') signedIn=false;
+    const responses={
+      me:signedIn?{username:'SkyRunner',adult:true}:null, mine:{requests:[request]},
+      browse:{coaches:[]}, recovery_status:{remaining:1}, devices:{devices:[]}, logout:{},
+    };
+    return route.fulfill({contentType:'application/json',body:JSON.stringify(responses[action]??{})});
+  });
+  await click('nav [data-view=home]');
+  await p.waitForFunction(()=>document.querySelector('#next-title').textContent==='Session with Nova');
+  await click('#next-action-button');
+  await p.waitForSelector('#market #coach-request-sample');
+  await click('#profile');
+  await click('#manage-account');
+  await p.waitForSelector('#market .account-safety');
+  await click('#profile');
+  await click('#sign-out');
+  await p.locator('#market .market-bar').getByText('Sign in',{exact:true}).waitFor();
+  assert.equal(signedIn,false);
+  await click('#profile');
+  await click('#manage-account');
+  await p.waitForSelector('#market input[name=username]');
   assert.deepEqual(errors,[]);
   console.log('Passed onboarding, planning, week, homework, chat limits, persistence and reminder toggle.');
 } finally {await browser.close();}
