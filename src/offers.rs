@@ -595,6 +595,7 @@ pub(super) async fn advance(db: &PgPool, me: &str, action: &str, v: &Value, now:
         return Err(STALE);
     }
     let old_slot = r.slot;
+    let previous_units = r.units_done;
     let mut delivery = None;
     let mut release = false;
     if action == "respond" {
@@ -653,14 +654,16 @@ pub(super) async fn advance(db: &PgPool, me: &str, action: &str, v: &Value, now:
             .await
             .map_err(fail)?;
     }
-    sqlx::query("UPDATE coach_requests SET status=$2,slot=$3,expires=$4,units_done=$5,proposal=$6,
+    sqlx::query("WITH advanced AS (UPDATE coach_requests SET status=$2,slot=$3,expires=$4,units_done=$5,proposal=$6,
         proposed_by_seller=$7,player_done=$8,seller_done=$9,recording=$10,due=$11,feedback=$12,
         completed_at=$13,revision=revision+1,
         deliveries=CASE WHEN $14::jsonb IS NULL THEN deliveries ELSE deliveries||jsonb_build_array($14::jsonb) END
-        WHERE id=$1")
+        WHERE id=$1 RETURNING coach_id, units_done)
+        UPDATE coach_profiles p SET units_completed=p.units_completed+(a.units_done-$15)
+        FROM advanced a WHERE p.account_id=a.coach_id AND a.units_done>$15")
         .bind(id).bind(&r.status).bind(r.slot).bind(r.expires).bind(r.units_done).bind(r.proposal)
         .bind(r.proposed_by_seller).bind(r.player_done).bind(r.seller_done).bind(r.recording).bind(r.due).bind(r.feedback)
-        .bind((r.status=="completed").then_some(now)).bind(delivery)
+        .bind((r.status=="completed").then_some(now)).bind(delivery).bind(previous_units)
         .execute(&mut *tx).await.map_err(booked)?;
     tx.commit().await.map_err(booked)?;
     Ok(json!({"status":r.status,"units_done":r.units_done}))

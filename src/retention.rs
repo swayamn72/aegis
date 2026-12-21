@@ -46,7 +46,7 @@ const SESSIONS: &str = "expires_at <= $1";
 const FAILURES: &str = "locked_until <= $1 AND updated_at < $1::bigint - 15 * 60";
 const HOLDS: &str = "release_at <= $1";
 const PROFILES: &str = "status = 'rejected' AND updated < $1";
-const REPORTS: &str = "status = 'resolved' AND coalesce(resolved_at, created) < $1";
+const REPORTS: &str = "status = 'resolved' AND purge_after < $1";
 const USAGE: &str = "day < $1";
 const DEVICES: &str = "updated_at < to_timestamp($1::bigint)";
 // Expiry is created + 14 days. Account closure cascades immediately.
@@ -104,6 +104,7 @@ const ROOMS: &str = "SELECT id, coalesce(completed_at,expires,slot,created) FROM
     AND (EXISTS (SELECT 1 FROM session_messages WHERE room = r.id)
          OR EXISTS (SELECT 1 FROM reserved_slots WHERE request_id = r.id)
          OR (NOT EXISTS (SELECT 1 FROM reviews WHERE request_id = r.id)
+             AND NOT EXISTS (SELECT 1 FROM player_reviews WHERE request_id = r.id)
              AND NOT EXISTS (SELECT 1 FROM reports WHERE request_id = r.id)))
     ORDER BY coalesce(completed_at,expires,slot,created), id LIMIT 500 FOR UPDATE SKIP LOCKED";
 const CHILDREN: &str = "WITH eligible AS (
@@ -123,11 +124,21 @@ const CHILDREN: &str = "WITH eligible AS (
     ) SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM slots)";
 
 // Never rely on cascades for a large room or for children skipped under lock.
-const REQUESTS: &str = "DELETE FROM coach_requests r WHERE id = ANY($1)
+// Keep only the purged unit total for later listing restoration. The live
+// profile already includes these units and must not count them again.
+const REQUESTS: &str = "WITH removed AS (
+    DELETE FROM coach_requests r WHERE id = ANY($1)
     AND NOT EXISTS (SELECT 1 FROM reports WHERE request_id = r.id)
     AND NOT EXISTS (SELECT 1 FROM reviews WHERE request_id = r.id)
+    AND NOT EXISTS (SELECT 1 FROM player_reviews WHERE request_id = r.id)
     AND NOT EXISTS (SELECT 1 FROM session_messages WHERE room = r.id)
-    AND NOT EXISTS (SELECT 1 FROM reserved_slots WHERE request_id = r.id)";
+    AND NOT EXISTS (SELECT 1 FROM reserved_slots WHERE request_id = r.id)
+    RETURNING coach_id,units_done
+), archived AS (
+    UPDATE account_users SET archived_units=archived_units+t.units
+    FROM (SELECT coach_id,sum(units_done) units FROM removed WHERE units_done>0 GROUP BY coach_id) t
+    WHERE id=t.coach_id AND username_key IS NOT NULL
+) SELECT count(*) FROM removed";
 
 async fn history(db: &PgPool, cutoff: i64) -> Result<(i64, i64, i64), sqlx::Error> {
     let mut totals = (0, 0, 0);
@@ -150,9 +161,12 @@ async fn history(db: &PgPool, cutoff: i64) -> Result<(i64, i64, i64), sqlx::Erro
             .bind(BATCH)
             .fetch_one(&mut *tx)
             .await?;
-        let requests = sqlx::query(REQUESTS).bind(&ids).execute(&mut *tx).await?;
+        let requests: i64 = sqlx::query_scalar(REQUESTS)
+            .bind(&ids)
+            .fetch_one(&mut *tx)
+            .await?;
         tx.commit().await?;
-        totals.0 += requests.rows_affected() as i64;
+        totals.0 += requests;
         totals.1 += messages;
         totals.2 += slots;
         if messages < BATCH && slots < BATCH {
@@ -167,6 +181,7 @@ const UNUSED: &str = "u.username_key IS NULL AND u.username = 'Deleted account'
     AND NOT EXISTS (SELECT 1 FROM coach_requests WHERE coach_id = u.id OR player_id = u.id)
     AND NOT EXISTS (SELECT 1 FROM reports WHERE reporter = u.id OR target = u.id)
     AND NOT EXISTS (SELECT 1 FROM reviews WHERE player = u.id OR coach = u.id)
+    AND NOT EXISTS (SELECT 1 FROM player_reviews WHERE player = u.id OR seller = u.id)
     AND NOT EXISTS (SELECT 1 FROM session_messages WHERE sender = u.id)
     AND NOT EXISTS (SELECT 1 FROM reserved_slots WHERE account_id = u.id)
     AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker = u.id OR blocked = u.id)
@@ -206,14 +221,15 @@ async fn placeholders(db: &PgPool) -> Result<i64, sqlx::Error> {
 const PREVIEW: &str = "WITH
     reports AS NOT MATERIALIZED (
         SELECT reporter, target, request_id, status FROM public.reports
-        WHERE status = 'open' OR coalesce(resolved_at, created) >= $1),
+        WHERE status = 'open' OR purge_after >= $2),
     expired AS NOT MATERIALIZED (
         SELECT id FROM public.coach_requests r WHERE coalesce(completed_at,expires,slot,created) <= $1
         AND NOT EXISTS (SELECT 1 FROM reports WHERE request_id = r.id AND status = 'open')),
     coach_requests AS NOT MATERIALIZED (
         SELECT coach_id,player_id,offer_id FROM public.coach_requests r WHERE coalesce(completed_at,expires,slot,created) > $1
         OR EXISTS (SELECT 1 FROM reports WHERE request_id = r.id)
-        OR EXISTS (SELECT 1 FROM reviews WHERE request_id = r.id)),
+        OR EXISTS (SELECT 1 FROM reviews WHERE request_id = r.id)
+        OR EXISTS (SELECT 1 FROM player_reviews WHERE request_id = r.id)),
     session_messages AS NOT MATERIALIZED (
         SELECT sender FROM public.session_messages m
         WHERE NOT EXISTS (SELECT 1 FROM expired WHERE id = m.room)),
@@ -231,7 +247,8 @@ const PREVIEW: &str = "WITH
     SELECT
         (SELECT count(*) FROM expired e
          WHERE NOT EXISTS (SELECT 1 FROM reports WHERE request_id = e.id)
-           AND NOT EXISTS (SELECT 1 FROM reviews WHERE request_id = e.id)),
+           AND NOT EXISTS (SELECT 1 FROM reviews WHERE request_id = e.id)
+           AND NOT EXISTS (SELECT 1 FROM player_reviews WHERE request_id = e.id)),
         (SELECT count(*) FROM public.session_messages WHERE room IN (SELECT id FROM expired)),
         (SELECT count(*) FROM public.reserved_slots WHERE request_id IN (SELECT id FROM expired)),";
 
@@ -269,6 +286,24 @@ pub async fn purge(db: &PgPool, preview: bool) -> Result<Value, sqlx::Error> {
         .await?;
     let c = Cutoffs::new(now);
     let mut counts = json!({"expired_orders":expire(db,preview,now).await?});
+    let revealed: i64 = if preview {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM coach_requests WHERE review_pending AND review_deadline <= $1",
+        )
+        .bind(now)
+        .fetch_one(db)
+        .await?
+    } else {
+        let mut total = 0;
+        loop {
+            let n = crate::coaches::reveal_due(db, now, BATCH).await?;
+            total += n;
+            if n < BATCH {
+                break total;
+            }
+        }
+    };
+    counts["review_orders"] = revealed.into();
     let ended = format!("status <> 'accepted' AND {TEAM_END} < $1");
     for (table, key, order, filter, cutoff) in [
         (
@@ -300,13 +335,7 @@ pub async fn purge(db: &PgPool, preview: bool) -> Result<Value, sqlx::Error> {
             PROFILES,
             c.rejected,
         ),
-        (
-            "reports",
-            "id",
-            "coalesce(resolved_at, created)",
-            REPORTS,
-            c.history,
-        ),
+        ("reports", "id", "purge_after", REPORTS, c.now),
         ("staff_actions", "id", "at,id", AUDIT, c.now),
         (
             "suspended_refresh",

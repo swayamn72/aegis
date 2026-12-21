@@ -69,7 +69,7 @@ assert.ok(!(await player.api('me')).staff);
 for (const [op,args] of Object.entries({
   overview:{},pros:{},pro_review:approve,accounts:{query:username},account:{username},
   verify:{username,verified:true},listing:{username,hidden:true},reports:{},
-  resolve:{id:report.id},suspend,unsuspend:{username},log:{},
+  resolve:{id:report.id,outcome:'dismissed'},suspend,unsuspend:{username},log:{},
 })) await player.api('staff_'+op,args,403);
 await client()('staff_overview',{},403);
 assert.equal(psql("SELECT count(*) FROM staff_actions WHERE target_name='"+username+"'"),'0');
@@ -136,12 +136,15 @@ assert.equal(rows.length,27);
 const context=rows.find(r=>r.id===report.id);
 assert.equal(context.reporterName,player.username);
 assert.deepEqual(context.order,{title:offer.title,price:300,slot:slots[0],status:'accepted',kind:'session',format:'solo'});
-await staff('staff_resolve',{id:report.id,note:'Closed '+run});
+await staff('staff_resolve',{id:report.id},400);
+await staff('staff_resolve',{id:report.id,outcome:'dismissed',note:'Closed '+run});
 assert.ok(!(await reports()).some(r=>r.id===report.id));
 const detail=await staff('staff_account',{username});
 assert.equal(detail.reports.length,20);
 assert.equal(detail.openReports,26);
-assert.ok(detail.history.some(r=>r.detail==='Closed '+run));
+assert.ok(detail.history.some(r=>r.detail==='Report #'+report.id+' dismissed · Closed '+run));
+assert.equal(detail.upheldNoShows,0);
+assert.equal(detail.upheldReports,0);
 assert.equal((await staff('staff_accounts',{query:username.toUpperCase()})).accounts[0].username,username);
 
 const card={game:'moba',role:'flex',rankBand:'mid',times:5,vibe:'focused',voice:true,mascot:'blue',visible:true};

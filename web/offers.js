@@ -68,3 +68,21 @@ export function summary(f,games) {
   return [gameName(f.game,games),label(f.format),count,f.kind==='gameplay_review'?'':'1 hr each',f.valid_days+' days',
     f.turnaround_days?'Feedback within '+f.turnaround_days+(f.turnaround_days===1?' day':' days'):''].filter(Boolean).join(' · ');
 }
+
+export const problems = {
+  no_show:"Didn't show up", late:'Very late',
+  conditions_not_met:"Didn't deliver what the offer promised",
+  behaviour:'Rude or abusive', other:'Other',
+};
+
+export function reviewNotice(deadline,format=seconds=>new Date(seconds*1000)
+  .toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})) {
+  return 'Your review is saved. Reviews appear when both of you have written one, or on '+format(deadline)+'.';
+}
+
+export function starState(value) {
+  const rating=Number.isInteger(value) && value>=1 && value<=5 ? value : 0;
+  return Array.from({length:5},(_,i)=>({
+    value:i+1, label:i===0?'1 star':(i+1)+' stars', checked:i+1===rating, filled:i<rating,
+  }));
+}

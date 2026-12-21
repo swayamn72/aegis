@@ -68,6 +68,12 @@ assert.equal((await reporter('report',{requestId:ids.report,reason:'other'})).st
 psql(`UPDATE coach_requests SET slot=${hour-7200} WHERE id='${ids.review}'`);
 for (const api of [coach,reviewer]) assert.equal((await api('unit',{id:ids.review,op:'done'})).status,200);
 assert.equal((await reviewer('review',{id:ids.review,rating:5,text:'Great'})).status,200);
+// A seller-only legacy review also keeps the order through cleanup.
+const legacy=randomUUID();
+psql(`INSERT INTO coach_requests(id,coach_id,player_id,slot,kind,price,status,created)
+  SELECT '${legacy}',coach_id,player_id,slot-3600,kind,price,'accepted',created
+  FROM coach_requests WHERE id='${ids.review}'`);
+assert.equal((await coach('review',{id:legacy,rating:4})).status,200);
 
 const card={game:'moba',role:'flex',rankBand:'mid',times:5,vibe:'focused',voice:true,mascot:'blue',visible:true};
 assert.equal((await plain('team_card_save',card)).status,200);
@@ -87,6 +93,7 @@ psql(`UPDATE team_posts SET created=${old}-1209600, expires=${old} WHERE id='${e
 psql(`UPDATE offers SET updated=${old} WHERE id='${paused.body.id}'`);
 psql(`UPDATE coach_requests SET slot=${old},expires=${old},completed_at=least(completed_at,${old})
   WHERE id IN ('${ids.plain}','${ids.report}','${ids.review}')`);
+psql(`UPDATE coach_requests SET slot=${old} WHERE id='${legacy}'`);
 psql(`UPDATE coach_profiles SET updated=${old} WHERE status='rejected'`);
 psql(`UPDATE verification_log SET changed_at=now()-interval '13 months'`);
 psql(`INSERT INTO suspended_refresh(fingerprint,account_id,expires)
@@ -98,6 +105,8 @@ psql(`UPDATE staff_actions SET at=extract(epoch FROM now()-interval '23 months')
 psql(`UPDATE account_sessions SET expires_at=${old} WHERE account_id=(SELECT id FROM account_users WHERE username='PurgePlain')`);
 
 const preview=cli('purge','--dry-run');
+assert.equal(preview.review_orders,2);
+assert.equal(count('FROM player_reviews WHERE revealed_at IS NOT NULL'),0);
 const before=count('FROM coach_requests');
 const done=cli('purge');
 console.log('dry run',JSON.stringify(preview));
@@ -121,7 +130,10 @@ assert.equal(count(`FROM coach_requests WHERE id='${ids.report}'`),1);
 assert.equal(count(`FROM session_messages WHERE room='${ids.report}'`),2);
 assert.equal(count(`FROM coach_requests WHERE id='${ids.review}'`),1);
 assert.equal(count(`FROM session_messages WHERE room='${ids.review}'`),0);
-assert.equal(count('FROM reviews'),1);
+assert.equal(count('FROM reviews WHERE revealed_at IS NOT NULL'),1);
+assert.equal(count('FROM player_reviews WHERE revealed_at IS NOT NULL'),1);
+assert.equal(count(`FROM coach_requests WHERE id='${legacy}'`),1);
+assert.equal(count("FROM account_users WHERE username='PurgeReview' AND player_review_count=1 AND player_rating_sum=4"),1);
 assert.equal(before-count('FROM coach_requests'),done.coach_requests);
 assert.equal(count(`FROM coach_profiles WHERE username='PurgeReject'`),0);
 assert.equal(count(`FROM coach_profiles WHERE username='PurgeCoach'`),1);
@@ -136,10 +148,33 @@ assert.ok(Object.values(again).every(n=>n===0),'second purge not empty: '+JSON.s
 
 // Resolving the report and ageing it releases the reported request too.
 const [rep]=cli('reports');
-cli('resolve',String(rep.id));
+assert.equal(cli('resolve',String(rep.id)).outcome,'dismissed');
 psql(`UPDATE reports SET resolved_at=${old}`);
 const last=cli('purge');
 assert.equal(last.reports,1);
 assert.equal(last.coach_requests,1);
 assert.equal(count(`FROM coach_requests WHERE id='${ids.report}'`),0);
+// Unreviewed orders eventually disappear. Reapplying must still restore their units.
+const archived=randomUUID();
+psql(`INSERT INTO coach_requests(id,coach_id,player_id,slot,kind,price,status,created,completed_at,units_done)
+  SELECT '${archived}',coach_id,player_id,${old},kind,price,'completed',${old},${old},1
+  FROM coach_requests WHERE id='${ids.review}'`);
+cli('reject','PurgeCoach');
+psql(`UPDATE coach_profiles SET updated=${old} WHERE account_id='${coachId}'`);
+assert.equal(cli('purge').coach_requests,1);
+assert.equal((await coach('apply',{...app,slots})).status,200);
+const restored=(await client()('detail',{coachId})).body;
+assert.equal(restored.reviewCount,1);
+assert.equal(restored.unitsCompleted,2);
+
+// Public no-shows outlive the normal 90-day report cutoff.
+assert.equal((await reporter('report',{targetId:coachId,reason:'no_show'})).status,200);
+const noShow=cli('reports').find(r=>r.target===coachId&&r.reason==='no_show');
+cli('resolve',String(noShow.id),'upheld');
+psql(`UPDATE reports SET resolved_at=${old} WHERE id=${noShow.id}`);
+assert.equal(cli('purge').reports,0);
+assert.equal((await client()('detail',{coachId})).body.noShows,1);
+psql(`UPDATE reports SET resolved_at=${old}-90*86400 WHERE id=${noShow.id}`);
+assert.equal(cli('purge','--dry-run').reports,1);
+assert.equal(cli('purge').reports,1);
 console.log('Passed purge: dry run matches, retention windows, open-report hold, review kept, idempotent, report release.');

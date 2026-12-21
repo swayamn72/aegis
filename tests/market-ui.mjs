@@ -97,6 +97,7 @@ try {
   assert.equal(await excerpt.textContent(),'<b>Calm</b> VOD reviews for new players.');
   assert.equal(await excerpt.locator('b').count(),0,'card bio must render as text');
   assert.equal(await p.locator('.dir-bio').count(),0);
+  await p.locator('.dir-card').filter({hasText:coach.handle}).getByText('0 sessions completed').waitFor();
   await snap(p,'player-directory');
   for (const index of [0,1]) {
     await p.locator('.dir-card').filter({hasText:coach.handle}).click();
@@ -138,6 +139,7 @@ try {
   await snap(c,'coach-requests');
   const rows=c.locator('li:has(button:text-is("Accept"))');
   assert.equal(await rows.count(),2);
+  assert.equal(await rows.getByText('New player',{exact:true}).count(),2);
   await rows.first().getByRole('button',{name:'Accept'}).click();
   await c.getByText('Accepted').first().waitFor();
   await c.locator('li:has(button:text-is("Decline"))').first().getByRole('button',{name:'Decline'}).click();
@@ -170,6 +172,41 @@ try {
   await snap(p,'player-chat');
   await snap(c,'coach-chat');
   assert.equal((await player.api('post',{id:accepted.id,text:'x'.repeat(5000)})).status,400,'overlong message rejected');
+
+  // A recording can be finished immediately without moving the server clock.
+  const call=async(who,action,params)=>{
+    const result=await who.api(action,params);
+    assert.equal(result.status,200,action+' '+(result.body?.error||''));
+    return result.body;
+  };
+  const vod=await call(coach,'offer',{kind:'gameplay_review',title:'Replay practice',game:'other',
+    format:'solo',price:500,units:1,turnaround_days:2});
+  const {id}=await call(player,'request',{coachId:listing.id,offerId:vod.id});
+  await call(coach,'respond',{id,status:'accepted'});
+  await call(player,'unit',{id,op:'submit',recording:'https://clips.twitch.tv/PracticeClip'});
+  await call(coach,'unit',{id,op:'deliver',feedback:'Check positioning'});
+  await call(player,'unit',{id,op:'confirm'});
+  for (const page of [p,c]) {
+    await page.getByRole('button',{name:'Back to sessions'}).click();
+    await page.locator('#coach-request-'+id).getByRole('button',{name:'View order'}).click();
+    await page.getByRole('radiogroup').waitFor();
+  }
+  const rate=async(page,stars,text)=>{
+    const form=page.locator('.session-review');
+    await form.getByRole('radio',{name:stars+' stars'}).check();
+    await form.locator('textarea').fill(text);
+    await form.getByRole('button',{name:'Save',exact:true}).click();
+  };
+  await rate(p,5,'<b>Helpful</b>');
+  await p.getByText(/Your review is saved.*both of you/).waitFor();
+  await c.getByRole('button',{name:'Refresh',exact:true}).click();
+  await c.getByRole('radiogroup').waitFor();
+  assert.equal(await c.getByText('<b>Helpful</b>').count(),0);
+  await rate(c,4,'Prepared');
+  await c.getByText('<b>Helpful</b>',{exact:true}).waitFor();
+  await p.getByRole('button',{name:'Refresh',exact:true}).click();
+  await p.getByText('Prepared',{exact:true}).waitFor();
+  await snap(p,'revealed-reviews');
 
   // Proof and the pro decision are independent of verification.
   const tools=async()=>{

@@ -60,14 +60,26 @@
 .coach-tools .order-segments { display:flex; gap:var(--s1); }
 .coach-tools .order-segments .ds-progress { flex:1; }
 .coach-tools .order-segments i { background:var(--success); }
-.coach-tools .session-review summary { color:var(--accent-soft); padding-block:var(--s3); font-weight:600; }
+.coach-tools :is(.session-review,.order-problem,.problem-form) {
+  min-width:0; padding:var(--s3); background:var(--raised); border-radius:var(--r-md);
+}
+.coach-tools :is(.session-review,.order-problem) p { white-space:pre-wrap; overflow-wrap:anywhere; }
+.coach-tools .order-problem { border-inline-start:3px solid var(--gold); }
+.coach-tools .order-problem .problem-form { padding:0; }
+.coach-tools .problem-form fieldset { display:flex; flex-wrap:wrap; gap:var(--s2); }
+.coach-tools .problem-form fieldset label { position:relative; max-width:100%; }
+.coach-tools .problem-form .ds-chip { white-space:normal; height:auto; padding:var(--s2) var(--s3); }
+.coach-tools .problem-form input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.coach-tools .problem-form input:checked + span { background:var(--accent-tint); border-color:var(--accent-soft); color:var(--text); }
+.coach-tools .problem-form input:focus-visible + span { outline:2px solid var(--accent-soft); outline-offset:2px; }
 .coach-tools .session-review fieldset { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:var(--s1); }
 .coach-tools .session-review fieldset label { position:relative; }
 .coach-tools .session-review input { position:absolute; inset:0; height:100%; width:100%; margin:0; opacity:0; cursor:pointer; }
 .coach-tools .session-review input + span {
-  display:grid; place-items:center; min-height:var(--tap); color:var(--gold);
+  display:grid; place-items:center; min-height:var(--tap); color:var(--text-2); font-size:var(--fs-xl);
   border:1px solid var(--border); border-radius:var(--r-sm);
 }
+.coach-tools .session-review input + .filled { color:var(--gold); }
 .coach-tools .session-review input:checked + span { background:var(--gold); color:var(--bg); }
 .coach-tools .session-review input:focus-visible + span { outline:2px solid var(--accent-soft); outline-offset:2px; }
 @media (min-width:768px) {

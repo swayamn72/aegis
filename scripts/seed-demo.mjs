@@ -97,6 +97,7 @@ const list = demoNames.map(n => `'${n.toLowerCase()}'`).join(',');
 psql(`DO $$ DECLARE ids TEXT[] := ARRAY(SELECT id FROM account_users WHERE username_key IN (${list}));
 BEGIN
   DELETE FROM session_messages WHERE sender = ANY(ids) OR room IN (SELECT id FROM coach_requests WHERE coach_id = ANY(ids) OR player_id = ANY(ids));
+  DELETE FROM player_reviews WHERE player = ANY(ids) OR seller = ANY(ids);
   DELETE FROM reviews WHERE player = ANY(ids) OR coach = ANY(ids);
   DELETE FROM reports WHERE reporter = ANY(ids) OR target = ANY(ids);
   DELETE FROM coach_requests WHERE coach_id = ANY(ids) OR player_id = ANY(ids);
@@ -146,6 +147,7 @@ for (const s of sellers) {
     await accounts[s.name]('unit', {id, op: 'done'});
     const [rating, text] = reviewTexts[(used++) % reviewTexts.length];
     await player('review', {id, rating, text});
+    await accounts[s.name]('review', {id, rating: 5});
   }
 }
 

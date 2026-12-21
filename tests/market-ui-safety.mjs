@@ -160,7 +160,7 @@ async function report(p,id) {
   assert.equal(row.note,note);
   assert.equal(row.status,'open');
   assert.ok(Number.isSafeInteger(row.id)&&row.id>0);
-  assert.deepEqual(admin('resolve '+row.id),{id:row.id,status:'resolved'});
+  assert.deepEqual(admin('resolve '+row.id),{id:row.id,status:'resolved',outcome:'dismissed'});
   assert.ok(!admin('reports').some(r=>r.id===row.id),'resolved report still open');
 }
 
@@ -226,6 +226,26 @@ try {
   const accepted=requests.find(r=>r.status==='accepted'&&r.coach===coach&&r.slot===slot);
   assert.ok(accepted);
   await report(p,accepted.id);
+  await button(p,'Back to sessions').click();
+  await button(p,'View order').click();
+  await button(p,'Report a problem').click();
+  await p.getByRole('radio',{name:'Very late'}).check();
+  const note='<b>Missed start</b>';
+  await p.locator('.problem-form textarea').fill(note);
+  await button(p,'Send report').click();
+  await p.getByText('Reported. Staff will review it.',{exact:true}).waitFor();
+  await button(c,'Back to sessions').click();
+  await button(c,'View order').click();
+  await c.getByText(player+' reported a problem: Very late',{exact:true}).waitFor();
+  await c.getByText(note,{exact:true}).waitFor();
+  await c.locator('.order-problem textarea').fill('Joined after reconnecting');
+  await button(c,'Add your side').click();
+  await c.getByText('Joined after reconnecting',{exact:true}).waitFor();
+  const issue=admin('reports').find(r=>r.request_id===accepted.id);
+  assert.equal(issue.response,'Joined after reconnecting');
+  assert.equal(admin('resolve '+issue.id+' upheld').outcome,'upheld');
+  for (const page of [p,c]) await button(page,'Open session chat').click();
+  await p.locator('.session-chat .safety summary').click();
   await block(p,c,accepted.id,coachId,slot+7200);
   assert.deepEqual(errors,[]);
   console.log('Safety UI passed: registration limit, draft restore and removal, report, duplicate, resolution, block and unblock for chat, directory and requests.');

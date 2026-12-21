@@ -9,7 +9,7 @@ type Res = Result<Value, Fail>;
 
 const MINUTE: i64 = 60;
 const HOUR: i64 = 3600;
-const REVIEW_WINDOW: i64 = 30 * 86_400;
+const REVIEW_WINDOW: i64 = 14 * 86_400;
 const HORIZON: i64 = 90 * 86_400;
 const MAX_PRICE: i64 = 100_000;
 const MAX_SLOTS: usize = 12;
@@ -27,7 +27,7 @@ pub async fn handle(
     let auth = || actor.ok_or((401, "Sign in to continue."));
     match action {
         "browse" => browse(db, input, now, actor.map(|a| a.0)).await,
-        "detail" => detail(db, input, actor.map(|a| a.0)).await,
+        "detail" => detail(db, input, actor.map(|a| a.0), now).await,
         "mine" => mine(db, auth()?, input, now).await,
         "apply" => apply(db, auth()?, input, now).await,
         "request" => offers::request(db, auth()?.0, input, now).await,
@@ -75,6 +75,10 @@ struct Listing {
     slots: Vec<i64>,
     #[serde(rename = "reviewCount")]
     review_count: i64,
+    #[serde(rename = "unitsCompleted")]
+    units_completed: i64,
+    #[serde(rename = "noShows")]
+    no_shows: i64,
     #[serde(skip)]
     rating_sum: i64,
     #[serde(skip)]
@@ -118,8 +122,13 @@ fn directory_query<'a>(
     let mut q=QueryBuilder::new(format!(
         "SELECT p.account_id AS id,p.username AS tag,u.verified,p.game,p.language,
          p.specialty,p.bio,p.achievement,p.pro_status='approved' AS pro,o.price,o.game AS offer_game,
-         p.review_count,p.rating_sum,{sort} AS updated,
-         ARRAY(SELECT s FROM unnest(p.slots) s WHERE s > "));
+         p.review_count,p.rating_sum,p.units_completed,{sort} AS updated,
+         (SELECT count(*) FROM reports WHERE target=p.account_id AND reason='no_show'
+          AND outcome='upheld' AND resolved_at >= "));
+    q.push_bind(now - 180 * 86400).push(
+        ") AS no_shows,
+         ARRAY(SELECT s FROM unnest(p.slots) s WHERE s > ",
+    );
     q.push_bind(now).push(" AND NOT EXISTS (SELECT 1 FROM reserved_slots r
         WHERE r.account_id=p.account_id AND r.during && int8range(s,s+3600)) ORDER BY s LIMIT 12) AS slots
         FROM coach_profiles p JOIN account_users u ON u.id=p.account_id AND u.suspended_at IS NULL");
@@ -222,44 +231,67 @@ fn page(mut coaches: Vec<Listing>, limit: usize) -> Value {
 
 async fn browse(db: &PgPool, input: &Value, now: i64, viewer: Option<&str>) -> Res {
     let (mut q, limit) = directory_query(input, now, viewer)?;
+    reveal_due(db, now, 32).await.map_err(fail)?;
     let rows = q.build_query_as().fetch_all(db).await.map_err(fail)?;
     let mut data = page(rows, limit);
     data["fees"] = offers::fees();
     Ok(data)
 }
 
-async fn detail(db: &PgPool, input: &Value, viewer: Option<&str>) -> Res {
+async fn detail(db: &PgPool, input: &Value, viewer: Option<&str>, now: i64) -> Res {
     let coach = text(input, "coachId", 36, "Choose a coach.")?;
     if coach.contains('\0') {
         return Err((400, "Choose a coach."));
     }
-    let (sum,count,reviews,items):(i64,i64,Vec<Value>,Vec<Value>) = sqlx::query_as(
-        "SELECT p.rating_sum, p.review_count, ARRAY(
-             SELECT jsonb_build_object('tag', u.username, 'rating', r.rating, 'text', r.text)
+    let (created, id) = input
+        .get("reviewCursor")
+        .map(decode_cursor)
+        .transpose()?
+        .unwrap_or((i64::MAX, String::new()));
+    reveal_due(db, now, 32).await.map_err(fail)?;
+    let (sum,count,units,no_shows,mut reviews,items):(i64,i64,i64,i64,Vec<Value>,Vec<Value>) = sqlx::query_as(
+        "SELECT p.rating_sum, p.review_count,p.units_completed,
+         (SELECT count(*) FROM reports WHERE target=p.account_id AND reason='no_show'
+          AND outcome='upheld' AND resolved_at >= $5), ARRAY(
+             SELECT jsonb_build_object('tag', u.username, 'rating', r.rating, 'text', r.text,
+                 'created',r.created,'id',r.request_id)
              FROM reviews r JOIN account_users u ON u.id = r.player
-             WHERE r.coach = p.account_id
-             ORDER BY r.created DESC, r.request_id DESC LIMIT 10
+             WHERE r.coach = p.account_id AND r.revealed_at IS NOT NULL
+               AND (r.created,r.request_id)<($3,$4)
+             ORDER BY r.created DESC, r.request_id DESC LIMIT 11
          ), ARRAY(SELECT to_jsonb(f)-'legacy_price' FROM offers f JOIN games g ON g.slug=f.game AND g.active
              WHERE f.seller=p.account_id AND f.active AND (f.kind<>'match_pack' OR p.pro_status='approved')
              ORDER BY f.price,f.id LIMIT 12) FROM coach_profiles p WHERE p.account_id = $1 AND p.status = 'approved'
          AND EXISTS (SELECT 1 FROM account_users WHERE id=p.account_id AND suspended_at IS NULL)
          AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker = $2 AND blocked = p.account_id)
-         AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocked = $2 AND blocker = p.account_id)",
+         AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocked = $2 AND blocker = p.account_id) LIMIT 1",
     )
-    .bind(coach)
-    .bind(viewer)
+    .bind(coach).bind(viewer).bind(created).bind(id).bind(now-180*86400)
     .fetch_optional(db)
     .await
     .map_err(fail)?
     .ok_or((404, "That coach isn't available."))?;
+    let next = (reviews.len() > 10).then(|| {
+        encode_cursor(
+            reviews[9]["created"].as_i64().unwrap(),
+            reviews[9]["id"].as_str().unwrap(),
+        )
+    });
+    reviews.truncate(10);
+    for r in &mut reviews {
+        let fields = r.as_object_mut().unwrap();
+        fields.remove("created");
+        fields.remove("id");
+    }
     Ok(
-        json!({ "rating": average(sum, count), "reviewCount": count, "reviews": reviews,"offers":items,"fees":offers::fees() }),
+        json!({ "rating": average(sum, count), "reviewCount": count, "reviews": reviews,
+        "nextReview":next,"offers":items,"fees":offers::fees(),"unitsCompleted":units,"noShows":no_shows }),
     )
 }
 
-// Session end must be strictly past and no more than 30 days ago.
+// Legacy sessions open after the full hour. The deadline itself is closed.
 fn review_slots(now: i64) -> std::ops::Range<i64> {
-    now - HOUR - REVIEW_WINDOW..now - HOUR
+    now - HOUR - REVIEW_WINDOW + 1..now - HOUR
 }
 
 fn review_input(input: &Value) -> Result<(&str, i16, &str), Fail> {
@@ -282,47 +314,109 @@ fn review_input(input: &Value) -> Result<(&str, i16, &str), Fail> {
 async fn leave_review(db: &PgPool, (me, _): (&str, &str), input: &Value, now: i64) -> Res {
     let (id, rating, comment) = review_input(input)?;
     let slots = review_slots(now);
-    // Only a new review increments the counters.
-    let (eligible, saved): (bool, bool) = sqlx::query_as(
-        "WITH eligible AS (
-             SELECT id, coach_id, player_id FROM coach_requests
-             WHERE id = $1 AND player_id = $2 AND coach_id <> $2 AND ((offer_kind IS NULL AND status='accepted' AND slot >= $3 AND slot < $4)
-                OR (status='completed' AND completed_at >= $3+3600))
-               AND EXISTS (SELECT 1 FROM coach_profiles WHERE account_id = coach_id)
-         ), added AS (
-             INSERT INTO reviews (request_id, coach, player, rating, text, created)
-             SELECT id, coach_id, player_id, $5, $6, $7 FROM eligible
-             ON CONFLICT (request_id) DO NOTHING RETURNING coach, rating
-         ), counted AS (
-             UPDATE coach_profiles SET review_count = review_count + 1,
-                 rating_sum = rating_sum + added.rating
-             FROM added WHERE account_id = added.coach RETURNING 1
-         ) SELECT EXISTS(SELECT 1 FROM eligible), EXISTS(SELECT 1 FROM counted)",
+    let mut tx = db.begin().await.map_err(fail)?;
+    // Serialize opposite submissions. The next statement gets a fresh snapshot
+    // even if we had to wait for the other writer to commit.
+    let seller: bool = sqlx::query_scalar(
+        "SELECT coach_id=$2 FROM coach_requests
+         WHERE id=$1 AND $2 IN (coach_id,player_id)
+           AND ((offer_kind IS NULL AND status='accepted' AND slot >= $3 AND slot < $4)
+             OR (status='completed' AND completed_at <= $5 AND review_deadline > $5))
+           AND EXISTS (SELECT 1 FROM coach_profiles WHERE account_id=coach_id)
+           AND EXISTS (SELECT 1 FROM account_users WHERE id=player_id AND username_key IS NOT NULL)
+         LIMIT 1 FOR UPDATE",
     )
     .bind(id)
     .bind(me)
     .bind(slots.start)
     .bind(slots.end)
-    .bind(rating)
-    .bind(comment)
     .bind(now)
-    .fetch_one(db)
+    .fetch_optional(&mut *tx)
     .await
-    .map_err(fail)?;
-    if !eligible {
-        return Err((
-            403,
-            "Only the player can review a completed order within 30 days.",
-        ));
-    }
+    .map_err(fail)?
+    .ok_or((
+        403,
+        "Only participants can review a completed order within 14 days.",
+    ))?;
+
+    // Only fixed table/column names are interpolated. An existing (including
+    // pre-migration) counterpart makes the new review public immediately.
+    let (own, column, other, coach_source, player_source) = if seller {
+        ("player_reviews", "seller", "reviews", "prior", "added")
+    } else {
+        ("reviews", "coach", "player_reviews", "added", "prior")
+    };
+    let sql=format!("WITH added AS (
+        INSERT INTO {own}(request_id,{column},player,rating,text,created,revealed_at)
+        SELECT id,coach_id,player_id,$2,$3,$4,
+            CASE WHEN EXISTS(SELECT 1 FROM {other} WHERE request_id=$1) THEN $4::bigint END
+        FROM coach_requests WHERE id=$1
+        ON CONFLICT (request_id) DO NOTHING RETURNING *
+    ), marked AS (
+        UPDATE coach_requests SET review_pending=(added.revealed_at IS NULL)
+        FROM added WHERE id=added.request_id
+    ), prior AS (
+        UPDATE {other} r SET revealed_at=$4 FROM added
+        WHERE r.request_id=added.request_id AND r.revealed_at IS NULL AND added.revealed_at IS NOT NULL
+        RETURNING r.*
+    ), coach_count AS (
+        UPDATE coach_profiles SET review_count=review_count+1,rating_sum=rating_sum+c.rating
+        FROM {coach_source} c WHERE account_id=c.coach AND c.revealed_at IS NOT NULL
+    ), player_count AS (
+        UPDATE account_users SET player_review_count=player_review_count+1,
+            player_rating_sum=player_rating_sum+p.rating
+        FROM {player_source} p WHERE id=p.player AND p.revealed_at IS NOT NULL
+    ) SELECT EXISTS(SELECT 1 FROM added)");
+    let saved: bool = sqlx::query_scalar(&sql)
+        .bind(id)
+        .bind(rating)
+        .bind(comment)
+        .bind(now)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(fail)?;
     if !saved {
         return Err((409, "You already reviewed this session."));
     }
+    tx.commit().await.map_err(fail)?;
     Ok(json!({ "reviewed": true }))
+}
+
+// The order lock also protects against concurrent submission and account closure.
+// Count only rows actually transitioned, grouping repeated recipients per batch.
+pub(crate) async fn reveal_due(db: &PgPool, now: i64, limit: i64) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "WITH due AS MATERIALIZED (
+        SELECT id FROM coach_requests WHERE review_pending AND review_deadline <= $1
+        ORDER BY review_deadline,id LIMIT $2 FOR UPDATE
+    ), cleared AS (
+        UPDATE coach_requests r SET review_pending=false FROM due WHERE r.id=due.id RETURNING r.id
+    ), coaches AS (
+        UPDATE reviews r SET revealed_at=$1 FROM cleared c
+        WHERE r.request_id=c.id AND r.revealed_at IS NULL RETURNING coach,rating
+    ), players AS (
+        UPDATE player_reviews r SET revealed_at=$1 FROM cleared c
+        WHERE r.request_id=c.id AND r.revealed_at IS NULL RETURNING player,rating
+    ), coach_count AS (
+        UPDATE coach_profiles SET review_count=review_count+t.n,rating_sum=rating_sum+t.stars
+        FROM (SELECT coach,count(*) n,sum(rating) stars FROM coaches GROUP BY coach) t
+        WHERE account_id=t.coach
+    ), player_count AS (
+        UPDATE account_users SET player_review_count=player_review_count+t.n,
+            player_rating_sum=player_rating_sum+t.stars
+        FROM (SELECT player,count(*) n,sum(rating) stars FROM players GROUP BY player) t
+        WHERE id=t.player
+    ) SELECT count(*) FROM cleared",
+    )
+    .bind(now)
+    .bind(limit)
+    .fetch_one(db)
+    .await
 }
 
 async fn mine(db: &PgPool, (me, _): (&str, &str), input: &Value, now: i64) -> Res {
     offers::expire(db, me, now).await?;
+    reveal_due(db, now, 32).await.map_err(fail)?;
     let application:Option<Value>=sqlx::query_scalar("SELECT (to_jsonb(p)-'account_id') ||
         jsonb_build_object('id',account_id,'tag',username) FROM coach_profiles p WHERE account_id=$1")
         .bind(me).fetch_optional(db).await.map_err(fail)?;
@@ -332,13 +426,27 @@ async fn mine(db: &PgPool, (me, _): (&str, &str), input: &Value, now: i64) -> Re
         (i64::MAX, String::new())
     };
     let mut requests:Vec<Value>=sqlx::query_scalar(
-        "SELECT (to_jsonb(r)-'coach_id'-'player_id'-'deliveries') || jsonb_build_object(
+        "SELECT (to_jsonb(r)-'coach_id'-'player_id'-'deliveries'-'review_pending'-'review_deadline') || jsonb_build_object(
         'coach',cu.username,'player',pu.username,'coachVerified',cu.verified,'playerVerified',pu.verified,
-        'incoming',r.coach_id=$1,'canReview',r.player_id=$1 AND
-          ((r.status='completed' AND r.completed_at >= $2) OR
-           (r.offer_kind IS NULL AND r.status='accepted' AND r.slot >= $2-3600 AND r.slot < $3))
-          AND NOT EXISTS (SELECT 1 FROM reviews WHERE request_id=r.id)
-          AND EXISTS (SELECT 1 FROM coach_profiles WHERE account_id=r.coach_id))
+        'incoming',r.coach_id=$1,'reviewDeadline',r.review_deadline,
+        'canReview',coalesce(r.review_deadline > $2 AND
+          ((r.status='completed' AND r.completed_at <= $2) OR (r.status='accepted' AND r.slot < $3))
+          AND (CASE WHEN r.coach_id=$1 THEN pr.request_id ELSE cr.request_id END) IS NULL
+          AND pu.username_key IS NOT NULL
+          AND EXISTS (SELECT 1 FROM coach_profiles WHERE account_id=r.coach_id),false),
+        'myReview',CASE WHEN r.coach_id=$1 THEN v.player ELSE v.coach END,
+        'theirReview',CASE WHEN r.coach_id=$1 AND cr.revealed_at IS NOT NULL THEN v.coach
+                           WHEN r.player_id=$1 AND pr.revealed_at IS NOT NULL THEN v.player END,
+        'canReport',coalesce((r.status='accepted' AND r.expires IS NULL) OR r.problem_deadline >= $2,false)
+                    AND sent.id IS NULL,
+        'reported',sent.id IS NOT NULL AND sent.problem,
+        'problem',CASE WHEN received.id IS NOT NULL THEN jsonb_build_object(
+            'id',received.id,'reason',received.reason,'note',received.note,
+            'response',received.response,'respondedAt',received.responded_at) END)
+        || CASE WHEN r.coach_id=$1 THEN jsonb_build_object(
+            'playerReviewCount',pu.player_review_count,
+            'playerRating',to_char(pu.player_rating_sum::numeric/nullif(pu.player_review_count,0),'FM9.0'))
+           ELSE '{}'::jsonb END
         FROM (
           (SELECT * FROM coach_requests WHERE coach_id=$1 AND (created,id)<($4,$5)
            ORDER BY created DESC,id DESC LIMIT $6)
@@ -346,8 +454,19 @@ async fn mine(db: &PgPool, (me, _): (&str, &str), input: &Value, now: i64) -> Re
           (SELECT * FROM coach_requests WHERE player_id=$1 AND (created,id)<($4,$5)
            ORDER BY created DESC,id DESC LIMIT $6)
         ) r JOIN account_users pu ON pu.id=r.player_id JOIN account_users cu ON cu.id=r.coach_id
+        LEFT JOIN reviews cr ON cr.request_id=r.id
+        LEFT JOIN player_reviews pr ON pr.request_id=r.id
+        CROSS JOIN LATERAL (SELECT
+          CASE WHEN cr.request_id IS NOT NULL THEN jsonb_build_object(
+             'rating',cr.rating,'text',cr.text,'revealedAt',cr.revealed_at) END AS coach,
+          CASE WHEN pr.request_id IS NOT NULL THEN jsonb_build_object(
+             'rating',pr.rating,'text',pr.text,'revealedAt',pr.revealed_at) END AS player) v
+        LEFT JOIN reports sent ON sent.request_id=r.id AND sent.reporter=$1 AND sent.status='open'
+        LEFT JOIN reports received ON received.request_id=r.id AND received.target=$1
+          AND received.problem AND received.status='open'
+          AND received.reporter=CASE WHEN r.coach_id=$1 THEN r.player_id ELSE r.coach_id END
         ORDER BY r.created DESC,r.id DESC LIMIT $6")
-        .bind(me).bind(now-REVIEW_WINDOW).bind(now-HOUR).bind(created).bind(id).bind(LIST_LIMIT+1)
+        .bind(me).bind(now).bind(now-HOUR).bind(created).bind(id).bind(LIST_LIMIT+1)
         .fetch_all(db).await.map_err(fail)?;
     let next = if requests.len() > LIST_LIMIT as usize {
         requests.pop();
@@ -514,6 +633,8 @@ mod tests {
             offer_game: "other".into(),
             slots: vec![H],
             review_count: 12,
+            units_completed: 5,
+            no_shows: 0,
             rating_sum: 55,
             updated: NOW,
         };
@@ -544,7 +665,9 @@ mod tests {
         assert!(!slots.contains(&NOW));
         assert!(!slots.contains(&(NOW - HOUR)));
         assert!(slots.contains(&(NOW - HOUR - 1)));
-        assert!(slots.contains(&(NOW - HOUR - REVIEW_WINDOW)));
+        assert_eq!(REVIEW_WINDOW, 14 * 86400);
+        assert!(slots.contains(&(NOW - HOUR - REVIEW_WINDOW + 1)));
+        assert!(!slots.contains(&(NOW - HOUR - REVIEW_WINDOW)));
         assert!(!slots.contains(&(NOW - HOUR - REVIEW_WINDOW - 1)));
     }
 
@@ -698,6 +821,18 @@ mod tests {
                 .0,
             404
         );
+        for invalid in [
+            json!({"id":"s","rating":0}),
+            json!({"id":"s","rating":5,"text":"x".repeat(601)}),
+        ] {
+            assert_eq!(
+                handle(&db, "review", me, &invalid, NOW)
+                    .await
+                    .unwrap_err()
+                    .0,
+                400
+            );
+        }
         let own = json!({ "coachId": "p1", "kind": "solo", "slot": H });
         assert_eq!(
             handle(&db, "request", me, &own, NOW).await.unwrap_err().0,

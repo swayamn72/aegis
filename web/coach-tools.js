@@ -1,6 +1,6 @@
 // Coach application form and session requests list for signed-in users.
 // Server data is untrusted: everything is rendered with textContent, never HTML.
-import {kinds,formats,focuses,summary,money,fee,tracker,label as displayLabel,gameName,icon,kindIcons} from './offers.js';
+import {problems,reviewNotice,starState,kinds,formats,focuses,summary,money,fee,tracker,label as displayLabel,gameName,icon,kindIcons} from './offers.js';
 import { coachDrafts } from './storage.js';
 
 const LIMITS = { game: 40, language: 40, specialty: 60, bio: 400, achievement: 160, evidence: 300 };
@@ -761,45 +761,150 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
     load(request.id);
   }
 
-  function reviewForm(request, details) {
-    const stars = el('fieldset', {}, el('legend', { text: 'Rate your session' }));
-    for (let n = 1; n <= 5; n++) {
-      const radio = el('input', {
-        type: 'radio', name: 'rating', value: String(n), required: true,
-        'aria-label': n === 1 ? '1 star' : `${n} stars`,
-      });
-      stars.append(el('label', {}, radio, el('span', { text: `${n} ★` })));
-    }
-    const comment = el('textarea', { name: 'text', rows: '3', maxlength: '1200' });
-    // HTML counts UTF-16 units. A review can include 600 supplementary characters.
-    comment.addEventListener('input', () => {
-      comment.setCustomValidity(length(comment.value) > 600 ? 'Enter up to 600 characters.' : '');
+  function reviewForm(request,other) {
+    const stars=el('fieldset',{role:'radiogroup','aria-required':'true','aria-label':'Rate '+other},
+      el('legend',{text:'Rate '+other}));
+    const choices=starState(0).map(star=>{
+      const radio=el('input',{type:'radio',name:'rating',value:String(star.value),'aria-label':star.label});
+      const mark=el('span',{'aria-hidden':'true',text:'★'});
+      stars.append(el('label',{},radio,mark));
+      return {radio,mark};
     });
-    const error = el('p', { class: 'error', role: 'alert' });
-    const submit = el('button', { type: 'submit', class: 'primary', text: 'Post review' });
-    const form = el('form', { 'aria-label': `Review ${request.coach}, ${formatSlot(request.slot)}` },
-      el('p', { class: 'small', text: 'Your tag, rating and comment will be public. You can review this order once.' }),
-      stars, el('label', { text: 'Comment (optional, up to 600 characters)' }, comment), error, submit);
-    form.addEventListener('submit', async event => {
+    const comment=el('textarea',{name:'text',rows:'3',maxlength:'1200'});
+    const error=el('p',{role:'alert'});
+    const save=el('button',{type:'submit',class:'primary',text:'Save'});
+    const privacy=request.incoming
+      ? 'Other sellers see only the player’s average and review count. Your comment is shared with the player.'
+      : 'Your tag, rating and comment will appear on the coach’s profile.';
+    const form=el('form',{'aria-label':'Review '+other},
+      el('h3',{text:'Leave a review'}),stars,
+      el('label',{text:'Comment (optional, up to 600 characters)'},comment),
+      el('p',{class:'small',text:privacy+' You can review once, until '+formatSlot(request.reviewDeadline)+'.'}),
+      error,save);
+    const rating=()=>Number(form.elements.rating.value);
+    stars.onchange=()=>{
+      error.textContent='';
+      starState(rating()).forEach((star,i)=>choices[i].mark.classList.toggle('filled',star.filled));
+    };
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if (save.disabled) return;
+      if (!rating()) {
+        choices[0].radio.focus();
+        error.textContent='Choose a rating from 1 to 5 stars.';
+        return;
+      }
+      if (length(comment.value)>600) {
+        comment.focus();
+        error.textContent='Enter up to 600 characters.';
+        return;
+      }
+      const input={id:request.id,rating:rating(),text:comment.value.trim()};
+      save.disabled=stars.disabled=comment.disabled=true;
+      error.textContent='';
+      try {
+        await api('review',input);
+        await load(request.id);
+      } catch(e) {
+        error.textContent=message(e);
+        save.disabled=stars.disabled=comment.disabled=false;
+      }
+    };
+    return form;
+  }
+
+  function reviews(row,r,other) {
+    if (!r.canReview && !r.myReview && !r.theirReview) return;
+    const card=el('section',{class:'session-review ds-stack','aria-label':'Order reviews'});
+    if (r.canReview) card.append(reviewForm(r,other));
+    if (r.myReview && r.myReview.revealedAt==null) {
+      card.append(el('p',{role:'status',text:reviewNotice(r.reviewDeadline)}));
+    }
+    for (const [name,review] of [['Your review',r.myReview],[other+'’s review',r.theirReview]]) {
+      if (!review) continue;
+      card.append(el('strong',{text:name+' · '+review.rating+' ★'}));
+      if (review.text) card.append(el('p',{text:review.text}));
+    }
+    row.append(card);
+  }
+
+  function problemForm(r,reply=false) {
+    const note=el('textarea',{rows:'3',maxlength:'1000'});
+    const title=el('span');
+    const error=el('p',{role:'alert'});
+    const submit=el('button',{type:'submit',class:'primary',text:reply?'Add your side':'Send report'});
+    const form=el('form',{class:'ds-stack problem-form'});
+    const required=()=>reply || ['other','conditions_not_met'].includes(form.elements.reason.value);
+    if (!reply) {
+      const reasons=el('fieldset',{},el('legend',{text:'What happened?'}));
+      for (const [value,text] of Object.entries(problems)) {
+        reasons.append(el('label',{},el('input',{type:'radio',name:'reason',value}),
+          el('span',{class:'ds-chip',text})));
+      }
+      form.append(reasons);
+    }
+    const update=()=>{
+      note.setAttribute('aria-required',String(required()));
+      title.textContent=(reply?'Your side':required()?'Note (required)':'Note (optional)')+' · Up to 500 characters';
+    };
+    form.append(el('label',{},title,note),
+      el('p',{class:'small',text:reply?'You can respond once. Staff will see your response and the reporter can export it.':
+        'The other person will see the reason and note. Leave out personal and financial details.'}),error,submit);
+    form.onchange=update;
+    update();
+    form.onsubmit=async event=>{
       event.preventDefault();
       if (submit.disabled) return;
-      const rating = Number(form.elements.rating.value);
-      error.textContent = '';
-      submit.disabled = stars.disabled = comment.disabled = true;
-      submit.textContent = 'Posting…';
-      try {
-        await api('review', { id: request.id, rating, text: comment.value.trim() });
-        request.canReview = false;
-        const done = el('p', { text: 'Review posted.', role: 'status', tabindex: '-1' });
-        details.replaceWith(done);
-        done.focus();
-      } catch (failure) {
-        error.textContent = message(failure);
-        submit.disabled = stars.disabled = comment.disabled = false;
-        submit.textContent = 'Post review';
+      const text=note.value.trim();
+      if (!reply && !form.elements.reason.value) {
+        error.textContent='Choose a reason.';
+        return;
       }
-    });
+      if ((required() && !text) || length(note.value)>500) {
+        note.focus();
+        error.textContent='Enter 1 to 500 characters.';
+        return;
+      }
+      submit.disabled=true;
+      error.textContent='';
+      try {
+        if (reply) await api('problem_response',{id:r.problem.id,response:text});
+        else await api('problem',{requestId:r.id,reason:form.elements.reason.value,note:text});
+        await load(r.id);
+      } catch(e) {
+        error.textContent=message(e);
+        submit.disabled=false;
+      }
+    };
     return form;
+  }
+
+  function problemControls(row,r,other) {
+    const issue=r.problem;
+    if (issue) {
+      const banner=el('section',{class:'order-problem ds-stack'},
+        el('strong',{text:other+' reported a problem: '+problems[issue.reason]}),
+        issue.note && el('p',{text:issue.note}));
+      if (issue.response) banner.append(el('strong',{text:'Your side'}),el('p',{text:issue.response}));
+      else if (!issue.respondedAt) banner.append(problemForm(r,true));
+      row.append(banner);
+    }
+    if (r.reported) row.append(el('p',{role:'status',text:'Reported. Staff will review it.'}));
+    if (r.canReport) {
+      const toggle=button('Report a problem',()=>{
+        if (toggle.nextElementSibling?.classList.contains('problem-form')) {
+          toggle.nextElementSibling.remove();
+          toggle.setAttribute('aria-expanded','false');
+        } else {
+          const form=problemForm(r);
+          toggle.after(form);
+          toggle.setAttribute('aria-expanded','true');
+          form.querySelector('input').focus();
+        }
+      },'ghost');
+      toggle.setAttribute('aria-expanded','false');
+      row.append(toggle);
+    }
   }
 
   function order(row,r) {
@@ -905,6 +1010,8 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
         el('span', { text: ' · '+money(request.price)+(incoming?' · You receive '+money(request.price-request.seller_fee):' + '+money(request.player_fee)+' fee') })),
     );
 
+    if (incoming) li.append(el('small',{class:'ds-muted',text:request.playerReviewCount
+      ? '★ '+request.playerRating+' ('+request.playerReviewCount+') as a player':'New player'}));
     if (incoming ? request.playerVerified : request.coachVerified) {
       li.querySelector('strong').append(el('span',{class:'verified ds-badge success'},icon('verified'),'Verified'));
     }
@@ -928,11 +1035,11 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
       const cancel=button('Cancel request',()=>respond(request,'cancelled',[cancel]));
       li.append(cancel);
     }
-    if (!incoming && request.canReview) {
-      const details = el('details', { class: 'session-review' },
-        el('summary', { text: 'Leave a review', 'aria-label': `Leave a review for ${other}, ${formatSlot(request.slot)}` }));
-      details.addEventListener('toggle', () => details.append(reviewForm(request, details)), { once: true });
-      li.append(details);
+    if (selected || !request.offer_kind) {
+      reviews(li,request,other);
+      problemControls(li,request,other);
+    } else if (request.problem && !request.problem.respondedAt) {
+      li.append(el('small',{class:'ds-muted',text:'Problem reported · Open the order to add your side.'}));
     }
     if (incoming && status === 'pending') {
       const accept = button('Accept', null, 'primary');

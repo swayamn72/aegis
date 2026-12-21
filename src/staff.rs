@@ -84,7 +84,14 @@ pub async fn handle(db: &PgPool, me: &str, op: &str, v: &Value) -> Res {
         }
         "staff_resolve" => {
             let id = v["id"].as_i64().filter(|n| *n > 0).ok_or(BAD_ID)?;
-            return change(db, Some(me), "resolve", &id.to_string(), note(&v["note"])?).await;
+            return resolve(
+                db,
+                Some(me),
+                id,
+                v["outcome"].as_str().unwrap_or_default(),
+                note(&v["note"])?,
+            )
+            .await;
         }
         "staff_suspend" => {
             let reason = v["reason"]
@@ -97,7 +104,7 @@ pub async fn handle(db: &PgPool, me: &str, op: &str, v: &Value) -> Res {
         "staff_unsuspend" => "unsuspend",
         _ => return read(db, me, op, v).await,
     };
-    change(db, Some(me), cmd, username(&v["username"])?, detail).await
+    change(db, Some(me), cmd, username(&v["username"])?, detail, None).await
 }
 
 pub async fn admin(db: &PgPool, cmd: &str, tag: &str) -> Res {
@@ -114,12 +121,32 @@ pub async fn admin(db: &PgPool, cmd: &str, tag: &str) -> Res {
         .map_err(|_| DB_ERROR)?;
         return Ok(Value::Array(rows));
     }
-    change(db, None, cmd, tag, None).await
+    change(db, None, cmd, tag, None, None).await
+}
+
+pub async fn resolve(
+    db: &PgPool,
+    me: Option<&str>,
+    id: i64,
+    outcome: &str,
+    note: Option<&str>,
+) -> Res {
+    if !matches!(outcome, "upheld" | "dismissed") {
+        return Err((400, "Choose upheld or dismissed."));
+    }
+    change(db, me, "resolve", &id.to_string(), note, Some(outcome)).await
 }
 
 // HTTP can only supply a resolved actor. The operator branch is reachable
 // from CLI dispatch alone. Every changed row feeds the audit insert.
-async fn change(db: &PgPool, me: Option<&str>, cmd: &str, tag: &str, detail: Option<&str>) -> Res {
+async fn change(
+    db: &PgPool,
+    me: Option<&str>,
+    cmd: &str,
+    tag: &str,
+    detail: Option<&str>,
+    outcome: Option<&str>,
+) -> Res {
     let actor = if me.is_some() {
         "SELECT u.id,u.username FROM staff s JOIN account_users u ON u.id=s.account_id
          WHERE s.account_id=$1 AND u.suspended_at IS NULL"
@@ -161,9 +188,9 @@ async fn change(db: &PgPool, me: Option<&str>, cmd: &str, tag: &str, detail: Opt
             "UPDATE account_users SET verified=($4='verify') WHERE username_key=$2
              AND EXISTS(SELECT 1 FROM allowed) RETURNING id AS target"
         }
-        "resolve" => {
+        "resolve" if outcome.is_some() => {
             missing = (404, "Open report not found.");
-            "UPDATE reports SET status='resolved' WHERE id=$2::text::bigint AND status='open'
+            "UPDATE reports SET status='resolved',outcome=$5 WHERE id=$2::text::bigint AND status='open'
              AND EXISTS(SELECT 1 FROM allowed) RETURNING target"
         }
         "suspend" | "unsuspend" if me.is_some() => {
@@ -182,7 +209,8 @@ async fn change(db: &PgPool, me: Option<&str>, cmd: &str, tag: &str, detail: Opt
         logged AS (
             INSERT INTO staff_actions(staff_id,staff_name,action,target_id,target_name,detail,at)
             SELECT a.id,a.username,$4,u.id,u.username,
-                coalesce($3::text,CASE WHEN $4='resolve' THEN 'Report #' || $2 END),
+                CASE WHEN $4='resolve' THEN 'Report #' || $2 || ' ' || $5::text ||
+                    coalesce(' · ' || $3::text,'') ELSE $3::text END,
                 floor(extract(epoch FROM statement_timestamp()))
             FROM changed c JOIN account_users u ON u.id=c.target CROSS JOIN allowed a
         ) SELECT EXISTS(SELECT 1 FROM allowed), EXISTS(SELECT 1 FROM changed)"
@@ -192,6 +220,7 @@ async fn change(db: &PgPool, me: Option<&str>, cmd: &str, tag: &str, detail: Opt
         .bind(tag.to_ascii_lowercase())
         .bind(detail)
         .bind(cmd)
+        .bind(outcome)
         .fetch_one(db)
         .await
         .map_err(|e| {
@@ -209,7 +238,7 @@ async fn change(db: &PgPool, me: Option<&str>, cmd: &str, tag: &str, detail: Opt
     }
     Ok(match cmd {
         "verify" | "unverify" => json!({"username":tag,"verified":cmd=="verify"}),
-        "resolve" => json!({"id":tag.parse::<i64>().ok(),"status":"resolved"}),
+        "resolve" => json!({"id":tag.parse::<i64>().ok(),"status":"resolved","outcome":outcome}),
         "approve" | "pro-approve" => json!({"status":"approved"}),
         "reject" | "pro-reject" => json!({"status":"rejected"}),
         "staff-add" | "staff-remove" => json!({"username":tag,"staff":cmd=="staff-add"}),
@@ -231,6 +260,8 @@ const ACCOUNT: &str = "jsonb_build_object('username',u.username,'created',u.crea
     'openReports',(SELECT count(*) FROM reports WHERE target=u.id AND status='open'))";
 
 const ACCOUNT_DETAIL: &str = "jsonb_build_object('reason',u.suspended_reason,'suspendedAt',u.suspended_at,
+    'upheldReports',(SELECT count(*) FROM reports WHERE target=u.id AND outcome='upheld'),
+    'upheldNoShows',(SELECT count(*) FROM reports WHERE target=u.id AND outcome='upheld' AND reason='no_show'),
     'staff',EXISTS(SELECT 1 FROM staff WHERE account_id=u.id),
     'history',ARRAY(SELECT to_jsonb(h) FROM staff_actions h WHERE target_id=u.id
         ORDER BY at DESC,id DESC LIMIT 20),
@@ -405,6 +436,12 @@ mod tests {
             (
                 "staff_verify",
                 json!({"username":"player","verified":"true"}),
+            ),
+            ("staff_resolve", json!({"id":1})),
+            ("staff_resolve", json!({"id":1,"outcome":"resolved"})),
+            (
+                "staff_resolve",
+                json!({"id":1,"outcome":"upheld","note":"x".repeat(501)}),
             ),
             ("staff_resolve", json!({"id":-1})),
             ("staff_resolve", json!({"id":0})),
