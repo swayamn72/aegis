@@ -1,3 +1,4 @@
+use super::rules;
 use super::{Backend, Mode, PROVIDER, fake, money, payments_mode, provider::*, razorpay};
 use hyper::{Body, Method, Request, Response, StatusCode, body::HttpBody};
 use serde_json::{Value, json};
@@ -20,7 +21,7 @@ fn now() -> i64 {
         .unwrap_or_default()
         .as_secs() as i64
 }
-fn mode() -> &'static str {
+pub(crate) fn mode() -> &'static str {
     match payments_mode() {
         Mode::Fake => "fake",
         Mode::Test => "test",
@@ -69,14 +70,22 @@ pub async fn decorate(
             );
             if let Some(rows) = data["requests"].as_array_mut() {
                 let ids: Vec<_> = rows.iter().filter_map(|r| r["id"].as_str()).collect();
-                let receipts:std::collections::HashMap<String,(i64,String)>=sqlx::query_as::<_,(String,i64,String)>(
-                    "SELECT p.request_id,p.total,i.number FROM payments p JOIN fee_invoices i ON i.payment_id=p.id
-                     WHERE p.request_id=ANY($1) AND p.checkout_env IS NOT NULL AND p.status='captured' LIMIT 200")
-                    .bind(&ids).fetch_all(db).await.map_err(db_error)?.into_iter().map(|(id,total,n)|(id,(total,n))).collect();
+                let receipts:std::collections::HashMap<String,Value>=sqlx::query_as(
+                    "SELECT p.request_id,CASE
+                     WHEN p.capture_review THEN jsonb_build_object('paymentReview',true)
+                     WHEN p.status='captured' THEN jsonb_build_object('paid',p.total,'invoice',i.number)
+                     WHEN p.status='authorised' THEN jsonb_build_object('reserved',p.total)
+                     WHEN p.status='voided' THEN jsonb_build_object('returned',p.total,
+                       'returnBy',p.authorised_at+p.capture_minutes*60+864000)
+                     ELSE '{}'::jsonb END
+                     FROM payments p LEFT JOIN fee_invoices i ON i.payment_id=p.id
+                     WHERE p.request_id=ANY($1) AND p.checkout_env IS NOT NULL LIMIT 200")
+                    .bind(&ids).fetch_all(db).await.map_err(db_error)?.into_iter().collect();
                 for r in rows {
-                    if let Some((total, n)) = receipts.get(r["id"].as_str().unwrap_or_default()) {
-                        r["paid"] = json!(total);
-                        r["invoice"] = json!(n);
+                    if let Some(receipt) = receipts.get(r["id"].as_str().unwrap_or_default()) {
+                        r.as_object_mut()
+                            .unwrap()
+                            .extend(receipt.as_object().unwrap().clone());
                     }
                 }
             }
@@ -94,6 +103,7 @@ pub async fn payable(db: &PgPool, coach: &str) -> Result<bool> {
 #[derive(sqlx::FromRow)]
 struct Quote {
     seller: String,
+    booking_mode: String,
     kind: String,
     format: String,
     title: String,
@@ -153,11 +163,11 @@ async fn quote(
     .await
     .map_err(db_error)?
     .ok_or(super::NO_PAYOUT)?;
-    let q:Quote=sqlx::query_as("SELECT f.*,p.slots,$3::text AS destination FROM offers f
+    let q:Quote=sqlx::query_as("SELECT f.*,p.slots,p.booking_mode,$3::text AS destination FROM offers f
         JOIN coach_profiles p ON p.account_id=f.seller JOIN games g ON g.slug=f.game AND g.active
         WHERE f.id=$1 AND f.active AND p.status='approved' AND (f.kind<>'match_pack' OR p.pro_status='approved')
         AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=f.seller AND blocked=$2)
-        AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=$2 AND blocked=f.seller) FOR SHARE OF p,f")
+        AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=$2 AND blocked=f.seller) FOR UPDATE OF p FOR SHARE OF f")
         .bind(offer).bind(player).bind(destination).fetch_optional(&mut *conn).await.map_err(db_error)?.ok_or(UNAVAILABLE)?;
     if q.kind == "session" {
         let slot = slot
@@ -241,13 +251,13 @@ async fn start(db: &PgPool, player: &str, v: &Value, at: i64) -> Result<Value> {
     sqlx::query("INSERT INTO payments(id,player,coach,title,game,slot,units_total,provider,provider_order,mode,
         total,price,player_fee,seller_fee,coach_share,aegis_fee,gst_in_fee,status,created,updated,
         checkout_env,offer_id,offer_revision,destination,capture_minutes)
-        VALUES($1,$2,$3,$4,$5,$6,$7,'razorpay',$8,'instant',$9,$10,$11,$12,$13,$14,$15,'created',$16,$16,$17,$18,$19,$20,$21)")
+        VALUES($1,$2,$3,$4,$5,$6,$7,'razorpay',$8,$22,$9,$10,$11,$12,$13,$14,$15,'created',$16,$16,$17,$18,$19,$20,$21)")
         .bind(&id).bind(player).bind(&q.seller).bind(q.title).bind(q.game).bind(slot).bind(q.units).bind(&order.order_id)
         .bind(split.total).bind(split.price).bind(split.player_fee).bind(split.seller_fee).bind(split.coach_share)
         .bind(split.aegis_fee).bind(split.gst_in_fee).bind(at).bind(mode()).bind(offer).bind(q.revision)
-        .bind(q.destination).bind(cfg.expiry as i32).execute(&mut *tx).await.map_err(db_error)?;
+        .bind(q.destination).bind(cfg.expiry as i32).bind(&q.booking_mode).execute(&mut *tx).await.map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
-    let mut result = json!({"paymentId":id,"orderId":order.order_id,"amount":split.total,
+    let mut result = json!({"paymentId":id,"orderId":order.order_id,"amount":split.total,"mode":q.booking_mode,"request":q.booking_mode=="approve_first",
         "breakdown":{"price":split.price,"playerFee":split.player_fee,"total":split.total},
         "others":others(db,&q.seller,slot,player,at).await?});
     if let Backend::Test(p) = &cfg.backend {
@@ -272,6 +282,9 @@ struct Charge {
     destination: String,
     authorised_at: Option<i64>,
     capture_minutes: i32,
+    mode: String,
+    retry_at: Option<i64>,
+    capacity_loss: Option<String>,
     slot_lost: bool,
     capture_review: bool,
 }
@@ -292,10 +305,15 @@ async fn outcome(db: &PgPool, id: &str, player: &str) -> Result<Value> {
             .ok_or(NOT_FOUND)?;
     let mut result = match c.status.as_str() {
         _ if c.capture_review => json!({"state":"failed","review":true}),
+        "authorised" if c.mode == "approve_first" && c.retry_at.is_none() => {
+            json!({"state":"pending","requestId":c.request_id,"reserved":c.total})
+        }
         "created" | "authorised" => json!({"state":"open","processing":c.status=="authorised"}),
         "voided" if c.slot_lost => {
             json!({"state":"slot_taken","returnBy":return_by(c.authorised_at.ok_or(DB)?,c.capture_minutes)})
         }
+        "voided" if c.mode == "approve_first" => json!({"state":"voided","amount":c.total,
+            "returnBy":return_by(c.authorised_at.ok_or(DB)?,c.capture_minutes)}),
         "voided" => json!({"state":"voided"}),
         "captured" => {
             let invoice: String =
@@ -308,6 +326,17 @@ async fn outcome(db: &PgPool, id: &str, player: &str) -> Result<Value> {
         }
         _ => json!({"state":"failed"}),
     };
+    if let Some(reason) = c.capacity_loss {
+        let tag: Option<String> =
+            sqlx::query_scalar("SELECT username FROM account_users WHERE id=$1")
+                .bind(&c.coach)
+                .fetch_optional(db)
+                .await
+                .map_err(db_error)?;
+        if let Some(tag) = tag {
+            result["message"] = json!(rules::message(&tag, &reason));
+        }
+    }
     result["others"] = json!(others(db, &c.coach, c.slot, player, now()).await?);
     if c.status == "created"
         && let Some(slot) = c.slot
@@ -329,14 +358,20 @@ async fn book(tx: &mut Transaction<'_, Postgres>, c: &Charge, at: i64) -> Result
     {
         return Err(UNAVAILABLE);
     }
+    let pending = c.mode == "approve_first";
+    rules::check(tx, &c.coach, c.slot, at).await?;
+    if pending && let Some(slot) = c.slot {
+        rules::pending_space(tx, &c.coach, slot).await?;
+    }
     let id = Uuid::new_v4().to_string();
     sqlx::query("INSERT INTO coach_requests(id,coach_id,player_id,slot,kind,price,status,created,
-        offer_id,offer_kind,title,units_total,valid_days,turnaround_days,player_fee,seller_fee,game,expires)
-        SELECT $1,coach,player,slot,$2,price/100,'accepted',$3,offer_id,$4,title,units_total,$5,$6,
-               player_fee/100,seller_fee/100,game,$7 FROM payments WHERE id=$8")
+        offer_id,offer_kind,title,units_total,valid_days,turnaround_days,player_fee,seller_fee,game,expires,paid_request)
+        SELECT $1,coach,player,slot,$2,price/100,$9,$3,offer_id,$4,title,units_total,$5,$6,
+               player_fee/100,seller_fee/100,game,$7,$10 FROM payments WHERE id=$8")
         .bind(&id).bind(q.format).bind(at).bind(q.kind).bind(q.valid_days).bind(q.turnaround_days)
-        .bind(at+DAY*i64::from(q.valid_days)).bind(&c.id).execute(&mut **tx).await.map_err(db_error)?;
-    if let Some(slot) = c.slot {
+        .bind((!pending).then_some(at+DAY*i64::from(q.valid_days))).bind(&c.id)
+        .bind(if pending {"pending"} else {"accepted"}).bind(pending).execute(&mut **tx).await.map_err(db_error)?;
+    if !pending && let Some(slot) = c.slot {
         sqlx::query(
             "INSERT INTO reserved_slots(account_id,request_id,slot) VALUES ($1,$3,$4),($2,$3,$4)",
         )
@@ -352,10 +387,12 @@ async fn book(tx: &mut Transaction<'_, Postgres>, c: &Charge, at: i64) -> Result
                 _ => DB,
             },
         )?;
+        rules::displace(tx, &c.coach, slot).await?;
     }
-    sqlx::query("UPDATE payments SET request_id=$2 WHERE id=$1")
+    sqlx::query("UPDATE payments SET request_id=$2,retry_at=$3 WHERE id=$1")
         .bind(&c.id)
         .bind(id)
+        .bind((!pending).then_some(at))
         .execute(&mut **tx)
         .await
         .map_err(db_error)?;
@@ -379,9 +416,75 @@ fn decide(state: &str, event: &str, same_payment: bool) -> Decision {
     }
 }
 
+fn awaits_approval(mode: &str, decision: Decision, retry_at: Option<i64>) -> bool {
+    mode == "approve_first" && (decision == Decision::Claim || retry_at.is_none())
+}
+
+pub(crate) async fn expire_requests(db: &PgPool, participant: Option<&str>, at: i64) -> Result<()> {
+    let filter = if participant.is_some() {
+        "AND (coach_id=$2 OR player_id=$2)"
+    } else {
+        ""
+    };
+    let sql = format!(
+        "UPDATE coach_requests SET status='expired',revision=revision+1 WHERE id IN (
+        SELECT r.id FROM payments p JOIN coach_requests r ON r.id=p.request_id
+        WHERE r.paid_request AND r.status='pending' AND p.checkout_env IS NOT NULL
+        AND r.created<=$1 {filter} ORDER BY r.created,r.id LIMIT 100 FOR UPDATE OF p,r SKIP LOCKED)"
+    );
+    let mut q = sqlx::query(&sql).bind(at - DAY);
+    if let Some(id) = participant {
+        q = q.bind(id);
+    }
+    if q.execute(db).await.map_err(db_error)?.rows_affected() > 0 && participant.is_some() {
+        drain_voids(db).await?;
+    }
+    Ok(())
+}
+
+// Claim a bounded batch after commit. A crash leaves the lease retryable.
+// Razorpay currently relies on provider expiry for early release.
+pub(crate) async fn drain_voids(db: &PgPool) -> Result<()> {
+    if payments_mode() == Mode::Off {
+        return Ok(());
+    }
+    let at = now();
+    let rows:Vec<(String,String)>=sqlx::query_as("UPDATE payments SET retry_at=$2+60::bigint WHERE id IN (
+        SELECT id FROM payments WHERE status='voided' AND mode='approve_first' AND checkout_env=$1
+        AND retry_at<=$2 AND NOT capture_review ORDER BY retry_at,id LIMIT 100 FOR UPDATE SKIP LOCKED)
+        RETURNING id,provider_payment")
+        .bind(mode()).bind(at).fetch_all(db).await.map_err(db_error)?;
+    let mut done = Vec::new();
+    for (id, payment_id) in rows {
+        let req = Void { payment_id };
+        let result = match &config()?.backend {
+            Backend::Fake(p) => p.void(req).await,
+            Backend::Test(p) => p.void(req).await,
+        };
+        if result.is_ok() {
+            done.push(id);
+        }
+    }
+    if !done.is_empty() {
+        sqlx::query("UPDATE payments SET retry_at=NULL WHERE id=ANY($1) AND status='voided'")
+            .bind(done)
+            .execute(db)
+            .await
+            .map_err(db_error)?;
+    }
+    Ok(())
+}
+
 async fn cancel(conn: &mut PgConnection, c: &Charge, state: &str) -> Result<()> {
+    sqlx::query("UPDATE payments SET status=$2,updated=$3 WHERE id=$1")
+        .bind(&c.id)
+        .bind(state)
+        .bind(now())
+        .execute(&mut *conn)
+        .await
+        .map_err(db_error)?;
     if let Some(id) = &c.request_id {
-        sqlx::query("UPDATE coach_requests SET status='cancelled',revision=revision+1 WHERE id=$1 AND status='accepted'")
+        sqlx::query("UPDATE coach_requests SET status='cancelled',revision=revision+1 WHERE id=$1 AND status IN ('pending','accepted')")
             .bind(id).execute(&mut *conn).await.map_err(db_error)?;
         sqlx::query("DELETE FROM reserved_slots WHERE request_id=$1")
             .bind(id)
@@ -389,13 +492,6 @@ async fn cancel(conn: &mut PgConnection, c: &Charge, state: &str) -> Result<()> 
             .await
             .map_err(db_error)?;
     }
-    sqlx::query("UPDATE payments SET status=$2,updated=$3 WHERE id=$1")
-        .bind(&c.id)
-        .bind(state)
-        .bind(now())
-        .execute(conn)
-        .await
-        .map_err(db_error)?;
     Ok(())
 }
 
@@ -444,7 +540,9 @@ async fn process(db: &PgPool, event: Event<'_>) -> Result<()> {
     }
     let same = c.provider_payment.as_deref() == Some(event.payment);
     let mut lost = false;
-    match decide(&c.status, event.kind, same) {
+    let decision = decide(&c.status, event.kind, same);
+    let waiting = awaits_approval(&c.mode, decision, c.retry_at);
+    match decision {
         Decision::Claim => {
             sqlx::query("UPDATE payments SET provider_payment=$2,status='authorised',authorised_at=$3,updated=$3,retry_at=$3 WHERE id=$1")
                 .bind(&c.id).bind(event.payment).bind(at).execute(&mut *tx).await.map_err(db_error)?;
@@ -452,10 +550,10 @@ async fn process(db: &PgPool, event: Event<'_>) -> Result<()> {
             let mut save = tx.begin().await.map_err(db_error)?;
             match book(&mut save, &c, at).await {
                 Ok(()) => save.commit().await.map_err(db_error)?,
-                Err((400 | 409, _)) => {
+                Err((400 | 409, msg)) => {
                     save.rollback().await.map_err(db_error)?;
-                    sqlx::query("UPDATE payments SET status='voided',slot_lost=true WHERE id=$1")
-                        .bind(&c.id)
+                    sqlx::query("UPDATE payments SET status='voided',slot_lost=true,capacity_loss=$2,retry_at=NULL WHERE id=$1")
+                        .bind(&c.id).bind(rules::loss(msg))
                         .execute(&mut *tx)
                         .await
                         .map_err(db_error)?;
@@ -477,10 +575,23 @@ async fn process(db: &PgPool, event: Event<'_>) -> Result<()> {
         }
         Decision::Ignore => return tx.commit().await.map_err(db_error),
     }
+    if waiting && event.kind == "payment.captured" && !lost {
+        // The provider captured without approval. Never create a transfer
+        // or leave an actionable approval for an unverified booking.
+        sqlx::query(
+            "UPDATE coach_requests SET status='cancelled',revision=revision+1
+            WHERE id=(SELECT request_id FROM payments WHERE id=$1) AND status='pending'",
+        )
+        .bind(&c.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        lost = true;
+    }
     if lost && event.kind == "payment.captured" {
         // A capture without a claim is a provider exception. Don't promise a
         // void or transfer funds. Keep the order identifiable for reconciliation.
-        sqlx::query("UPDATE payments SET capture_review=true,updated=$2 WHERE id=$1")
+        sqlx::query("UPDATE payments SET capture_review=true,retry_at=NULL,updated=$2 WHERE id=$1")
             .bind(&c.id)
             .bind(at)
             .execute(&mut *tx)
@@ -501,19 +612,24 @@ async fn process(db: &PgPool, event: Event<'_>) -> Result<()> {
         };
         return Ok(());
     }
+    if waiting {
+        return tx.commit().await.map_err(db_error);
+    }
     if event.kind == "payment.captured" {
         return complete(db, tx, &c, event.payment).await;
     }
     tx.commit().await.map_err(db_error)?;
-    capture(db, &c.id).await
+    capture(db, &c.id).await?;
+    drain_voids(db).await
 }
 
 // Lease one capture at a time across callbacks, workers and server instances.
 // No database connection is held during provider I/O.
-async fn capture(db: &PgPool, id: &str) -> Result<()> {
+pub(crate) async fn capture(db: &PgPool, id: &str) -> Result<()> {
     let at = now();
     let Some(c)=sqlx::query_as::<_,Charge>("UPDATE payments SET retry_at=$2+60::bigint
-        WHERE id=$1 AND checkout_env=$3 AND status='authorised' AND request_id IS NOT NULL AND retry_at<=$2 RETURNING *")
+        WHERE id=$1 AND checkout_env=$3 AND status='authorised' AND request_id IS NOT NULL AND retry_at<=$2 AND NOT capture_review
+        AND EXISTS (SELECT 1 FROM coach_requests r WHERE r.id=payments.request_id AND r.status='accepted') RETURNING *")
         .bind(id).bind(at).bind(mode()).fetch_optional(db).await.map_err(db_error)? else{return Ok(());};
     let payment = c.provider_payment.as_deref().ok_or(DB)?;
     let req = Capture {
@@ -742,6 +858,8 @@ pub async fn webhook(req: Request<Body>) -> Response<Body> {
 
 async fn sweep(db: &PgPool) -> Result<()> {
     let at = now();
+    expire_requests(db, None, at).await?;
+    drain_voids(db).await?;
     sqlx::query(
         "UPDATE payments SET status='failed',updated=$2 WHERE id IN
         (SELECT id FROM payments WHERE checkout_env=$1 AND status='created' AND created<$3
@@ -793,6 +911,18 @@ pub fn start_worker() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn approval_blocks_capture_until_accepted() {
+        assert!(awaits_approval("approve_first", Decision::Claim, None));
+        assert!(awaits_approval("approve_first", Decision::Complete, None));
+        assert!(!awaits_approval(
+            "approve_first",
+            Decision::Complete,
+            Some(123)
+        ));
+        assert!(!awaits_approval("instant", Decision::Claim, None));
+    }
+
     #[test]
     fn only_first_authorization_claims() {
         use Decision::*;

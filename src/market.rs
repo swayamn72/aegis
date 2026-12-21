@@ -20,6 +20,7 @@ const DB_ERROR: (u16, &str) = (503, "Service temporarily unavailable.");
 type Outcome = Result<Value, (u16, &'static str)>;
 
 pub enum ActionError {
+    Capacity(String),
     Problem(u16, &'static str),
     Limited(u64, &'static str),
 }
@@ -33,6 +34,7 @@ impl From<(u16, &'static str)> for ActionError {
 impl ActionError {
     fn response(self) -> Response<Body> {
         match self {
+            Self::Capacity(msg) => problem(409, &msg),
             Self::Problem(code, msg) => problem(code, msg),
             Self::Limited(seconds, msg) => {
                 let mut res = problem(429, msg);
@@ -183,15 +185,34 @@ pub(crate) fn resolve_outcome() -> Result<String, (u16, &'static str)> {
 // Fixed windows like the other in-process buckets, keyed by resolved
 // account so opening multiple sessions cannot multiply the allowance.
 fn checkout_limit(id: &str, now: i64) -> Result<(), ActionError> {
+    account_limit(id, now, false)
+}
+
+fn account_limit(id: &str, now: i64, waitlist: bool) -> Result<(), ActionError> {
     use std::{
         collections::HashMap,
         sync::{LazyLock, Mutex},
     };
     type Windows = HashMap<String, (i64, u8)>;
     static CHECKOUT: LazyLock<Mutex<Windows>> = LazyLock::new(Mutex::default);
-    let mut windows = CHECKOUT.lock().unwrap_or_else(|e| e.into_inner());
-    let limited =
-        |seconds| ActionError::Limited(seconds, "Too many checkouts. Please try again later.");
+    static WAITLIST: LazyLock<Mutex<Windows>> = LazyLock::new(Mutex::default);
+    let (bucket, duration, limit, message) = if waitlist {
+        (
+            &WAITLIST,
+            3600,
+            20,
+            "Too many waitlist requests. Please try again later.",
+        )
+    } else {
+        (
+            &CHECKOUT,
+            600,
+            10,
+            "Too many checkouts. Please try again later.",
+        )
+    };
+    let mut windows = bucket.lock().unwrap_or_else(|e| e.into_inner());
+    let limited = |seconds| ActionError::Limited(seconds, message);
     if windows.len() >= 8192 && !windows.contains_key(id) {
         windows.retain(|_, (end, _)| *end > now);
         if windows.len() >= 8192 {
@@ -200,9 +221,9 @@ fn checkout_limit(id: &str, now: i64) -> Result<(), ActionError> {
     }
     let window = windows.entry(id.into()).or_default();
     if window.0 <= now {
-        *window = (now + 600, 0);
+        *window = (now + duration, 0);
     }
-    if window.1 >= 10 {
+    if window.1 >= limit {
         return Err(limited((window.0 - now) as u64));
     }
     window.1 += 1;
@@ -223,6 +244,8 @@ async fn action(
     let birth = body["birthDate"].as_str().unwrap_or_default();
     // Share the existing per-IP and per-session write budget.
     let bucket = match op {
+        "booking_settings" | "waitlist_join" | "waitlist_leave" | "notices_seen" => "post",
+        "notices" => "read",
         "checkout_start" => "checkout",
         "checkout_confirm" | "checkout_fake" | "payout_request" | "staff_payout" => "post",
         "checkout_status" | "staff_payouts" => "read",
@@ -313,6 +336,9 @@ async fn action(
         }
         return Ok(payments::handle(db, op, &id, &body, now).await?);
     }
+    if op == "waitlist_join" {
+        account_limit(&id, now, true)?;
+    }
     let name = user.username;
     if op == "export" {
         return Ok(accounts::export(db, &id, &body).await?);
@@ -397,7 +423,19 @@ async fn action(
     if op.starts_with("team_") {
         return crate::teammates::handle(db, op, &id, &body, now).await;
     }
-    let data = coaches::handle(db, op, Some((&id, &name)), &body, now).await?;
+    let data = match coaches::handle(db, op, Some((&id, &name)), &body, now).await {
+        Err((409, msg)) if payments::rules::loss(msg).is_some() => {
+            let tag:String=match op {
+                "respond"=>name,
+                "request"=>sqlx::query_scalar("SELECT username FROM coach_profiles WHERE account_id=$1")
+                    .bind(body["coachId"].as_str().map(str::trim)).fetch_one(db).await.map_err(|_|DB_ERROR)?,
+                _=>sqlx::query_scalar("SELECT username FROM coach_profiles p JOIN coach_requests r ON r.coach_id=p.account_id WHERE r.id=$1")
+                    .bind(body["id"].as_str().map(str::trim)).fetch_one(db).await.map_err(|_|DB_ERROR)?,
+            };
+            return Err(ActionError::Capacity(format!("@{tag} {msg}")));
+        }
+        result => result?,
+    };
     Ok(payments::decorate(db, op, Some(&id), &body, data).await?)
 }
 
@@ -532,6 +570,19 @@ mod tests {
         ));
         assert!(checkout_limit("other", 699).is_ok());
         assert!(checkout_limit("payer", 700).is_ok());
+    }
+
+    #[test]
+    fn waitlist_limit_is_separate_from_checkout() {
+        for _ in 0..20 {
+            assert!(account_limit("waiting", 100, true).is_ok());
+        }
+        assert!(matches!(
+            account_limit("waiting", 101, true),
+            Err(ActionError::Limited(3599, _))
+        ));
+        assert!(checkout_limit("waiting", 101).is_ok());
+        assert!(account_limit("waiting", 3700, true).is_ok());
     }
 
     #[tokio::test]

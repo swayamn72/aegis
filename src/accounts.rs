@@ -646,6 +646,10 @@ pub async fn export(db: &PgPool, id: &str, body: &Value) -> Outcome {
     let mut next = Value::Null;
     // Each seek has its own index. Limit before joining public participant names.
     for (field, query) in [
+        ("waitlist","SELECT coach,to_jsonb(w)-'player'-'queue_id' FROM waitlist w
+           WHERE player=$1 AND coach>$2 ORDER BY coach LIMIT $3"),
+        ("notices","SELECT id,to_jsonb(n)-'account' FROM notices n
+           WHERE account=$1 AND id>$2 ORDER BY id LIMIT $3"),
         ("offers","SELECT id,to_jsonb(f)-'seller'-'legacy_price' FROM offers f
            WHERE seller=$1 AND id>$2 ORDER BY id LIMIT $3"),
         ("payments",

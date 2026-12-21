@@ -1,4 +1,4 @@
-import {money} from './offers.js';
+import {money,indiaDate,releaseText} from './offers.js';
 
 export function breakdown({price,playerFee,total}) {
   return [['Offer price',money(price/100)],['Service fee (5%)',money(playerFee/100)],['Total',money(total/100)]];
@@ -7,8 +7,11 @@ export function othersLine(count) {
   if (!count) return '';
   return count+(count===1?' other is':' others are')+' booking this slot right now';
 }
+export function requestText(amount,tag) {
+  return "Request sent. "+money(amount/100)+" is reserved, not charged. If @"+tag+" doesn't accept within 24 hours it's released automatically.";
+}
 export function returnText(seconds) {
-  const date=new Date(seconds*1000).toLocaleDateString('en-IN',{dateStyle:'long',timeZone:'Asia/Kolkata'});
+  const date=indiaDate(seconds);
   return "This slot was booked a moment before your payment. You haven't been charged. Your money will be returned automatically by "+date+'.';
 }
 
@@ -41,7 +44,7 @@ function loadCheckout() {
   return loading;
 }
 
-export async function checkout({api,mode,offer,slot,form,message,openRequests,restore}) {
+export async function checkout({api,mode,tag,offer,slot,form,message,openRequests,restore}) {
   if (!document.querySelector('link[href="checkout.css"]')) {
     document.head.append(Object.assign(element('link'),{rel:'stylesheet',href:'checkout.css'}));
   }
@@ -61,7 +64,7 @@ export async function checkout({api,mode,offer,slot,form,message,openRequests,re
   policy.target='_blank';
   policy.rel='noopener';
   const fake=element('div',null,'ds-card ds-stack');
-  const pay=button('Pay '+money(order.amount/100),launch,'primary');
+  const pay=button((order.request?'Reserve ':'Pay ')+money(order.amount/100),launch,'primary');
   let finished=false, confirming=false, polling=false, gateway;
   header.append(element('h2','Checkout','ds-title'),button('Close',()=>close()));
   body.append(header,element('strong',offer.title));
@@ -70,6 +73,7 @@ export async function checkout({api,mode,offer,slot,form,message,openRequests,re
     row.append(element('span',key),element('strong',value));
     body.append(row);
   }
+  if (order.request) body.append(element('p','Your money is reserved, not charged, until @'+tag+' accepts (up to 24 hours).'));
   body.append(element('small','GST included','ds-muted'),
     element('p','Cancel 24 h or more before: refund except the service fee. Under 24 h: 50%.','ds-muted'),
     policy,live,error,pay);
@@ -94,10 +98,14 @@ export async function checkout({api,mode,offer,slot,form,message,openRequests,re
     if (result.state==='booked') {
       close();
       openRequests({id:result.requestId,invoice:result.invoice});
-    } else if (result.state==='slot_taken') close(returnText(result.returnBy));
+    } else if (result.state==='pending') {
+      close();
+      openRequests({id:result.requestId,confirmation:requestText(order.amount,tag)});
+    } else if (result.state==='slot_taken') close(result.message?
+      result.message+' '+releaseText(order.amount,result.returnBy):returnText(result.returnBy));
     else if (result.review) close('Your payment needs review. Please contact Aegis before paying again.');
     else if (result.state==='failed') close('Payment failed. Please try again.');
-    else if (result.state==='voided') close('Payment voided. The booking was cancelled.');
+    else if (result.state==='voided') close(result.returnBy?releaseText(order.amount,result.returnBy):'Payment voided. The booking was cancelled.');
     else if (result.processing || confirming) {
       pay.disabled=true;
       fake.remove();
@@ -148,7 +156,7 @@ export async function checkout({api,mode,offer,slot,form,message,openRequests,re
     pay.disabled=true;
     error.textContent='';
     if (mode==='fake') {
-      fake.replaceChildren(element('h3','Test payment'),button('Pay',()=>simulate(false),'primary'),button('Fail',()=>simulate(true)));
+      fake.replaceChildren(element('h3','Test payment'),button(order.request?'Reserve':'Pay',()=>simulate(false),'primary'),button('Fail',()=>simulate(true)));
       body.append(fake);
       fake.querySelector('button').focus();
       return;

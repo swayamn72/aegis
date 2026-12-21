@@ -88,3 +88,9 @@
 }
 
 .coach-tools .order-receipt { color: var(--success); overflow-wrap: anywhere; }
+
+.coach-tools .booking-settings fieldset label {
+  display:flex; align-items:center; gap:var(--s3); min-height:var(--tap); padding-block:var(--s2); cursor:pointer;
+}
+.coach-tools .booking-settings input[type=radio] { accent-color:var(--accent); width:20px; height:20px; flex-shrink:0; }
+.coach-tools .booking-limits { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:var(--s3); align-items:end; }

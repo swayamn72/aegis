@@ -1,6 +1,6 @@
 // Coach application form and session requests list for signed-in users.
 // Server data is untrusted: everything is rendered with textContent, never HTML.
-import {problems,reviewNotice,starState,kinds,formats,focuses,summary,money,fee,tracker,label as displayLabel,gameName,icon,kindIcons} from './offers.js';
+import {paymentNote,releaseText,problems,reviewNotice,starState,kinds,formats,focuses,summary,money,fee,tracker,label as displayLabel,gameName,icon,kindIcons} from './offers.js';
 import { coachDrafts } from './storage.js';
 
 const LIMITS = { game: 40, language: 40, specialty: 60, bio: 400, achievement: 160, evidence: 300 };
@@ -126,7 +126,7 @@ function readDraft(value) {
 function openTimes(application, requests) {
   const current = now();
   const slots = Array.isArray(application?.slots) ? application.slots : [];
-  const held = requests.filter(r => r.status === 'pending' || r.status === 'accepted');
+  const held = requests.filter(r => (r.status === 'pending' && !r.paid_request) || r.status === 'accepted');
   return slots.filter(slot => Number.isInteger(slot) && slot > current &&
     !held.some(r => Math.abs(r.slot - slot) < HOUR)).sort((a, b) => a - b);
 }
@@ -433,6 +433,7 @@ export function mountApplication(root, { api, user, openDirectory, openRequests,
       if (count && Number.isFinite(application.rating_sum)) metric('Rating',(application.rating_sum/count).toFixed(1)+' / 5');
     }
     panel.append(metrics);
+    if (application.status==='approved') panel.append(bookingSettings());
     if (data.payments && application.status==='approved') {
       const card=el('section',{class:'ds-card ds-stack'},el('h3',{text:'Get paid'}));
       const error=el('p',{role:'alert'});
@@ -452,6 +453,40 @@ export function mountApplication(root, { api, user, openDirectory, openRequests,
           button('Manage offers',()=>switchTab('Offers'))));
     } else panel.append(el('p',{text:application.status==='rejected'?'Staff have hidden this profile.':'Profile pending approval.'}));
     return panel;
+  }
+
+  function bookingSettings() {
+    const form=el('form',{class:'ds-card ds-stack booking-settings','aria-label':'Booking settings'},
+      el('h3',{text:'Booking settings'}));
+    if (data.payments) {
+      const mode=el('fieldset',{},el('legend',{text:'Booking mode'}));
+      for (const [value,title,help] of [
+        ['instant','Instant','Players book and pay straight away'],
+        ['approve_first','Approve first',"You accept each request within 24 hours; the player's money is only reserved until then"],
+      ]) {
+        const radio=el('input',{type:'radio',name:'booking_mode',value,checked:value===application.booking_mode});
+        mode.append(el('label',{},radio,el('span',{text:title},el('small',{text:help}))));
+      }
+      form.append(mode);
+    }
+    form.append(el('small',{text:'Days and weeks follow India time. Weeks start on Monday. Leave a limit blank for no limit.'}));
+    const limits=el('div',{class:'booking-limits'});
+    for (const [name,title,max] of [['max_per_day','Sessions per day',20],['max_per_week','Sessions per week',50],
+      ['max_active_orders','Active orders without a time',50]]) {
+      limits.append(el('label',{text:title},el('input',{type:'number',name,min:'1',max:String(max),
+        inputmode:'numeric',value:application[name]??'',placeholder:'No limit'})));
+    }
+    const error=el('p',{role:'alert'});
+    form.append(limits,error,el('button',{type:'submit',class:'primary',text:'Save'}));
+    form.onsubmit=event=>{
+      event.preventDefault();
+      const input={};
+      for (const [key,value] of new FormData(form)) {
+        input[key]=key==='booking_mode'?value:value?Number(value):null;
+      }
+      save('booking_settings',input,error);
+    };
+    return form;
   }
 
   function verification() {
@@ -736,11 +771,12 @@ export function mountApplication(root, { api, user, openDirectory, openRequests,
 
 const REQUEST_STATUS = { completed:'Completed',expired:'Expired', pending: 'Pending', accepted: 'Accepted', declined: 'Declined', cancelled: 'Cancelled' };
 
-export function mountRequests(root, { api, user, openDirectory, openApplication, openChat, openHistory, selectedId, sellerOnly=false }) {
+export function mountRequests(root, { api, user, openDirectory, openApplication, openChat, openHistory, selectedId, openRequests, sellerOnly=false }) {
   let requests = [];
   let failures = new Map();
 
   const booked=selectedId?.invoice;
+  let notices=[],unseen=0;
   let cursor,next,selected=selectedId?.id || selectedId,games=[];
   const pageTitle=sellerOnly?'Requests':'My bookings';
   async function load(focusId) {
@@ -749,6 +785,9 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
       const mine=await api('mine',cursor?{cursor}:{});
       if (!games.length && mine.requests?.some(r=>r.offer_kind)) {
         try { games=(await api('games')).games; } catch { /* Older games may no longer be listed. */ }
+      }
+      if (!sellerOnly && !cursor && mine.fees) {
+        try { ({notices,unseen}=await api('notices')); } catch { notices=[];unseen=0; }
       }
       next=mine.next;
       requests = Array.isArray(mine?.requests) ? mine.requests : [];
@@ -768,6 +807,7 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
       await api('respond', { id: request.id, status });
     } catch (error) {
       failures.set(request.id, message(error));
+      if (request.paid_request) return load(request.id);
       return render(`#${CSS.escape(`coach-request-${request.id}`)}`);
     }
     failures = new Map();
@@ -1023,6 +1063,11 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
         el('span', { text: ' · '+money(request.price)+(incoming?' · You receive '+money(request.price-request.seller_fee):' + '+money(request.player_fee)+' fee') })),
     );
 
+    const payment=!selected && !incoming && request.returnBy
+      ?releaseText(request.returned,request.returnBy):paymentNote(request);
+    if (payment) li.append(el('p',{class:'order-receipt',text:payment}));
+    if (request.paid_request && status==='pending') li.append(el('small',{
+      text:(incoming?'Respond by ':'Coach response due by ')+formatSlot(request.created+86400)}));
     if (request.invoice) li.append(el('p',{class:'order-receipt',
       text:'Paid '+money(request.paid/100)+' · Receipt '+request.invoice}));
     if (incoming) li.append(el('small',{class:'ds-muted',text:request.playerReviewCount
@@ -1043,7 +1088,7 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
       chat.prepend(icon('message'));
       li.append(chat);
     }
-    if (['completed','expired','cancelled'].includes(status)) {
+    if (['completed','expired','cancelled'].includes(status) && !request.returnBy) {
       li.append(button(status==='cancelled'?'View chat history':'Chat history',()=>openHistory(request)));
     }
     if (!incoming && status==='pending') {
@@ -1080,6 +1125,8 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
     const current=requests.find(r=>r.id===selected);
     if (current) {
       shell(root,heading('Order details',button('All orders',()=>{selected=null;render();}),button('Refresh',()=>load())),
+        current.status==='pending' && selectedId?.confirmation && selected===selectedId.id?
+          el('p',{role:'status',text:selectedId.confirmation}):null,
         booked && selected===selectedId.id?el('p',{role:'status',text:'Booked. Receipt '+booked}):null,
         el('ul',{class:'requests'},item(current)));
       return;
@@ -1088,6 +1135,29 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
     const incoming = requests.filter((request) => request.incoming === true);
     const outgoing = requests.filter((request) => request.incoming !== true);
     const body = [];
+    if (!sellerOnly && !cursor && notices.length) {
+      const list=el('section',{class:'ds-card ds-stack','aria-label':'Notices'},el('h3',{text:'Notices'}));
+      for (const n of notices) {
+        const error=el('p',{role:'alert'});
+        const view=button('View',async()=>{
+          view.disabled=true;
+          try {
+            const {mountDirectory}=await import('./coaches.js');
+            const initialDetail=await api('detail',{coachId:n.coach});
+            if (view.isConnected) mountDirectory(root,{api,user,openDirectory,openApplication,openRequests,initialDetail});
+          } catch(e) {error.textContent=message(e);view.disabled=false;}
+        },'ghost');
+        list.append(el('div',{class:'request-top'},el('span',{text:'A slot opened with @'+n.tag}),view),error);
+      }
+      body.push(list);
+      if (unseen) {
+        api('notices_seen').then(data=>{
+          notices=data.notices;
+          unseen=data.unseen;
+          root.dispatchEvent(new CustomEvent('notices-read',{bubbles:true,detail:data.unseen}));
+        }).catch(()=>{}); // Retry when the player opens My bookings again.
+      }
+    }
     if (sellerOnly) body.push(group('Requests to coach you',incoming,'No incoming requests on this page.'));
     else if (!requests.length) {
       body.push(el('p', { text: 'No session requests yet.' }));

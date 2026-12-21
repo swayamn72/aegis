@@ -1,3 +1,43 @@
+// Home imports the offer helpers before the rest of the marketplace loads.
+// Paint the badge inside the nav icon so it also fits the compact mobile bar.
+let noticeVersion=0;
+export function noticeDot(unseen) {
+  ++noticeVersion;
+  const button=document.querySelector('nav button[data-view="coaches"]');
+  const svg=button?.querySelector('svg');
+  if (!svg) return;
+  svg.querySelector('.notice-dot')?.remove();
+  button.setAttribute('aria-label',unseen?'Coaches, unread notices':'Coaches');
+  if (!unseen) return;
+  const dot=document.createElementNS('http://www.w3.org/2000/svg','circle');
+  for (const [key,value] of Object.entries({class:'notice-dot',cx:'80%',cy:'20%',r:'16%',fill:'var(--accent-soft)',stroke:'var(--bg)'})) {
+    dot.setAttribute(key,value);
+  }
+  svg.append(dot);
+}
+
+export async function checkNotices(api,user) {
+  const version=++noticeVersion;
+  try {
+    const account=user===undefined?await api('me'):user;
+    const unseen=account?.adult?(await api('notices')).unseen:0;
+    if (version===noticeVersion) noticeDot(unseen);
+  } catch { /* Offline training doesn't require marketplace access. */ }
+}
+
+const home=globalThis.document?.getElementById?.('home');
+if (home && globalThis.MutationObserver) {
+  const refresh=async()=>{
+    if (home.hidden || document.hidden) return;
+    const {marketAPI}=await import('./storage.js');
+    await checkNotices(marketAPI);
+  };
+  const observer=new MutationObserver(refresh);
+  observer.observe(home,{attributes:true,attributeFilter:['hidden']});
+  document.addEventListener('visibilitychange',refresh);
+  refresh();
+}
+
 export const kinds = {
   session:'Coaching session', weekly_plan:'Weekly plan', monthly_plan:'Monthly plan',
   gameplay_review:'Gameplay review', match_pack:'Match pack',
@@ -55,6 +95,25 @@ export const formats = ['solo','duo','squad','team'];
 export const focuses = ['aim','positioning','game_sense','communication','mindset','vod_review'];
 
 export const money = value => '₹'+value.toLocaleString('en-IN');
+export function indiaDate(seconds) {
+  return new Date(seconds*1000).toLocaleDateString('en-IN',{dateStyle:'long',timeZone:'Asia/Kolkata'});
+}
+
+export function releaseText(amount,seconds) {
+  return 'Not charged. '+money(amount/100)+' will be returned by '+indiaDate(seconds)+'.';
+}
+
+export function paymentNote(order) {
+  if (order.paymentReview) return 'Payment under review. Please contact Aegis.';
+  if (order.reserved && order.status==='pending') return money(order.reserved/100)+' reserved · not charged yet';
+  if (order.returnBy) return 'Not charged · returns by '+indiaDate(order.returnBy);
+  return '';
+}
+
+export function bookingTimes(open,full=[]) {
+  return [...new Set([...open,...full])].sort((a,b)=>a-b);
+}
+
 export const fee = (price,percent) => Math.floor((price*percent+50)/100);
 export function units(kind) {
   return kind==='match_pack'?'Matches':kind==='gameplay_review'?'Reviews':'Sessions';
