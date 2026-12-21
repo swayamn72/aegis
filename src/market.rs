@@ -1,4 +1,4 @@
-use crate::{JSON, accounts, coaches, limits, live, reports, response, training};
+use crate::{JSON, accounts, coaches, limits, live, payments, reports, response, training};
 use hyper::{
     Body, Method, Request, Response, StatusCode,
     header::{COOKIE, RETRY_AFTER, SET_COOKIE},
@@ -180,6 +180,35 @@ pub(crate) fn resolve_outcome() -> Result<String, (u16, &'static str)> {
     Ok(outcome)
 }
 
+// Fixed windows like the other in-process buckets, keyed by resolved
+// account so opening multiple sessions cannot multiply the allowance.
+fn checkout_limit(id: &str, now: i64) -> Result<(), ActionError> {
+    use std::{
+        collections::HashMap,
+        sync::{LazyLock, Mutex},
+    };
+    type Windows = HashMap<String, (i64, u8)>;
+    static CHECKOUT: LazyLock<Mutex<Windows>> = LazyLock::new(Mutex::default);
+    let mut windows = CHECKOUT.lock().unwrap_or_else(|e| e.into_inner());
+    let limited =
+        |seconds| ActionError::Limited(seconds, "Too many checkouts. Please try again later.");
+    if windows.len() >= 8192 && !windows.contains_key(id) {
+        windows.retain(|_, (end, _)| *end > now);
+        if windows.len() >= 8192 {
+            return Err(limited(60));
+        }
+    }
+    let window = windows.entry(id.into()).or_default();
+    if window.0 <= now {
+        *window = (now + 600, 0);
+    }
+    if window.1 >= 10 {
+        return Err(limited((window.0 - now) as u64));
+    }
+    window.1 += 1;
+    Ok(())
+}
+
 async fn action(
     db: &PgPool,
     body: Value,
@@ -194,6 +223,9 @@ async fn action(
     let birth = body["birthDate"].as_str().unwrap_or_default();
     // Share the existing per-IP and per-session write budget.
     let bucket = match op {
+        "checkout_start" => "checkout",
+        "checkout_confirm" | "checkout_fake" | "payout_request" | "staff_payout" => "post",
+        "checkout_status" | "staff_payouts" => "read",
         "staff_pro_review" | "staff_verify" | "staff_listing" | "staff_resolve"
         | "staff_suspend" | "staff_unsuspend" => "post",
         "staff_overview" | "staff_accounts" | "staff_account" | "staff_reports" | "staff_pros"
@@ -231,7 +263,8 @@ async fn action(
             .map_err(|_| DB_ERROR)?
     };
     if actor.is_none() && matches!(op, "browse" | "detail") {
-        return Ok(coaches::handle(db, op, None, &body, now).await?);
+        let data = coaches::handle(db, op, None, &body, now).await?;
+        return Ok(payments::decorate(db, op, None, &body, data).await?);
     }
     if op == "me" {
         return Ok(json!(actor.map(|(_, user)| user)));
@@ -264,6 +297,21 @@ async fn action(
     }
     if op == "confirm_age" {
         return Ok(accounts::confirm_age(db, &id, birth, now).await?);
+    }
+    if payments::payments_mode() != payments::Mode::Off
+        && matches!(
+            op,
+            "checkout_start"
+                | "checkout_confirm"
+                | "checkout_status"
+                | "checkout_fake"
+                | "payout_request"
+        )
+    {
+        if bucket == "checkout" {
+            checkout_limit(&id, now)?;
+        }
+        return Ok(payments::handle(db, op, &id, &body, now).await?);
     }
     let name = user.username;
     if op == "export" {
@@ -349,7 +397,8 @@ async fn action(
     if op.starts_with("team_") {
         return crate::teammates::handle(db, op, &id, &body, now).await;
     }
-    Ok(coaches::handle(db, op, Some((&id, &name)), &body, now).await?)
+    let data = coaches::handle(db, op, Some((&id, &name)), &body, now).await?;
+    Ok(payments::decorate(db, op, Some(&id), &body, data).await?)
 }
 
 fn problem(status: u16, text: &str) -> Response<Body> {
@@ -470,6 +519,19 @@ mod tests {
         rows[0].1 = true;
         rows[0].2.clear();
         assert!(!schema_current(&rows));
+    }
+
+    #[test]
+    fn checkout_limits_follow_the_account_for_ten_minutes() {
+        for _ in 0..10 {
+            assert!(checkout_limit("payer", 100).is_ok());
+        }
+        assert!(matches!(
+            checkout_limit("payer", 699),
+            Err(ActionError::Limited(1, _))
+        ));
+        assert!(checkout_limit("other", 699).is_ok());
+        assert!(checkout_limit("payer", 700).is_ok());
     }
 
     #[tokio::test]

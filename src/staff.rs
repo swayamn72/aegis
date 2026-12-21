@@ -58,6 +58,18 @@ fn flag(v: &Value) -> Result<bool, Fail> {
 }
 
 pub async fn handle(db: &PgPool, me: &str, op: &str, v: &Value) -> Res {
+    let paid = crate::payments::payments_mode() != crate::payments::Mode::Off;
+    if matches!(op, "staff_payout" | "staff_payouts") && !paid {
+        return Err((404, "Unknown action."));
+    }
+    if op == "staff_payout" {
+        return payout(db, me, v).await;
+    }
+    if op == "staff_overview" && paid {
+        let mut data = read(db, me, op, v).await?;
+        data["payments"] = true.into();
+        return Ok(data);
+    }
     let mut detail = None;
     let cmd = match op {
         "staff_pro_review" => {
@@ -285,6 +297,57 @@ const REPORTS: &str = "SELECT to_jsonb(r) || jsonb_build_object(
     WHERE r.status='open' AND (r.created,r.id)<($2,$3::text::bigint)
     ORDER BY r.created DESC,r.id DESC LIMIT 26";
 
+const PAYOUTS: &str = "SELECT jsonb_build_object('id',p.account_id,'username',u.username,
+    'providerAccount',p.provider_account,'kyc',p.kyc,'updated',p.updated)
+    FROM payout_accounts p JOIN account_users u ON u.id=p.account_id
+    WHERE (p.updated,p.account_id)>($2,$3) ORDER BY p.updated,p.account_id LIMIT 26";
+
+async fn payout(db: &PgPool, me: &str, v: &Value) -> Res {
+    let id = v["id"]
+        .as_str()
+        .and_then(|s| uuid::Uuid::parse_str(s).ok())
+        .ok_or(BAD_ID)?;
+    let status = v["kyc"]
+        .as_str()
+        .filter(|s| matches!(*s, "pending" | "active" | "rejected" | "suspended"))
+        .ok_or((400, "Choose a payout status."))?;
+    let invalid = (400, "Enter a valid Razorpay account ID.");
+    let account = match &v["providerAccount"] {
+        Value::Null => None,
+        Value::String(s) if s.is_empty() => None,
+        Value::String(s)
+            if s.len() == 18
+                && s.starts_with("acc_")
+                && s[4..].bytes().all(|b| b.is_ascii_alphanumeric()) =>
+        {
+            Some(s.as_str())
+        }
+        _ => return Err(invalid),
+    };
+    if status == "active" && account.is_none() {
+        return Err(invalid);
+    }
+    let result=sqlx::query("WITH actor AS (
+        SELECT u.id,u.username FROM staff s JOIN account_users u ON u.id=s.account_id WHERE s.account_id=$1
+    ), changed AS (
+        UPDATE payout_accounts SET provider_account=coalesce($3,provider_account),kyc=$4,
+            updated=floor(extract(epoch FROM statement_timestamp()))
+        WHERE account_id=$2 AND provider='razorpay' AND EXISTS(SELECT 1 FROM actor)
+        RETURNING account_id,updated
+    ) INSERT INTO staff_actions(staff_id,staff_name,action,target_id,target_name,detail,at)
+        SELECT a.id,a.username,'payout',u.id,u.username,$4,c.updated
+        FROM actor a CROSS JOIN changed c JOIN account_users u ON u.id=c.account_id")
+        .bind(me).bind(id.to_string()).bind(account).bind(status).execute(db).await.map_err(|e|{
+            if e.as_database_error().is_some_and(|e|e.is_unique_violation()){
+                (409,"This Razorpay account is already linked.")
+            }else{DB_ERROR}
+        })?;
+    if result.rows_affected() == 0 {
+        return Err(DENIED);
+    }
+    Ok(json!({"kyc":status}))
+}
+
 const LOG: &str = "SELECT to_jsonb(h) FROM staff_actions h
     WHERE (at,id)<($2,$3::text::bigint) ORDER BY at DESC,id DESC LIMIT 51";
 
@@ -344,6 +407,7 @@ async fn read(db: &PgPool, me: &str, op: &str, v: &Value) -> Res {
         }
         _ => {
             let (sql, field, time, size) = match op {
+                "staff_payouts" => (PAYOUTS, "payouts", "updated", 25),
                 "staff_pros" => (PROS, "pros", "applied", 25),
                 "staff_reports" => (REPORTS, "reports", "created", 25),
                 "staff_log" => (LOG, "actions", "at", 50),
@@ -359,7 +423,7 @@ async fn read(db: &PgPool, me: &str, op: &str, v: &Value) -> Res {
         query = query.bind(key);
     }
     if page.is_some() {
-        let pros = op == "staff_pros";
+        let pros = matches!(op, "staff_pros" | "staff_payouts");
         let (at, id) = cursor(&v[if pros { "after" } else { "before" }], pros)?;
         query = query.bind(at).bind(id);
     }

@@ -1,0 +1,8 @@
+.checkout { overflow: auto; overscroll-behavior: contain; }
+.checkout-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); font-variant-numeric: tabular-nums; }
+.checkout-total { border-top: 1px solid var(--border); padding-top: var(--s3); font-size: var(--fs-lg); }
+.checkout a { display: inline-flex; align-items: center; min-height: var(--tap); color: var(--accent-soft); }
+.checkout-live { color: var(--gold); font-size: var(--fs-sm); }
+.checkout-live:empty, .checkout .ds-error:empty { display: none; }
+.checkout .ds-card { background: var(--raised); }
+.checkout button { min-height: var(--tap); }

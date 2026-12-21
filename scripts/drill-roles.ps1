@@ -92,6 +92,9 @@ try {
     Expect-Denied drill_app 'UPDATE reviews SET rating = 5'
     Expect-Denied drill_app 'DELETE FROM account_users'
     Expect-Denied drill_app 'UPDATE payments SET total = 0'
+    Expect-Denied drill_app 'UPDATE payments SET coach_share = 1'
+    Expect-Denied drill_app 'DELETE FROM transfers'
+    Expect-Denied drill_app "UPDATE payout_accounts SET account_id = 'x'"
     Expect-Denied drill_app 'DELETE FROM payments'
     Expect-Denied drill_app 'DELETE FROM refunds'
     Expect-Denied drill_app 'UPDATE refunds SET amount = 1'
@@ -111,7 +114,13 @@ try {
     Step 'marketplace flow as aegis_app, CLI as aegis_operator'
     $env:AEGIS_TEST_SQL_USER = 'drill_admin'
     $env:AEGIS_TEST_PURGE_URL = Url 'drill_purge' 'aegis_retention'
-    foreach ($t in 'market', 'account-delete', 'purge', 'teammates', 'training-sync', 'account-safety', 'offers', 'staff', 'trust', 'payments') {
+    foreach ($t in 'market', 'account-delete', 'purge', 'teammates', 'training-sync', 'account-safety', 'offers', 'staff', 'trust', 'payments', 'checkout') {
+        if ($t -eq 'checkout') {
+            $env:AEGIS_PAYMENTS = 'fake'
+            $env:AEGIS_TEST_CHECKOUT_DB = $db
+        } else {
+            Remove-Item Env:AEGIS_PAYMENTS -ErrorAction SilentlyContinue
+        }
         $server = Start-Server
         $env:DATABASE_URL = Url 'drill_cli' 'aegis_operator'
         Push-Location $root
@@ -119,6 +128,7 @@ try {
         $code = $LASTEXITCODE
         Pop-Location
         Stop-Server $server; $server = $null
+        Remove-Item Env:AEGIS_PAYMENTS,Env:AEGIS_TEST_CHECKOUT_DB -ErrorAction SilentlyContinue
         if ($code -ne 0) { throw "$t failed under least-privilege roles" }
     }
 

@@ -57,6 +57,10 @@ pub struct Payment {
     pub payment_id: String,
 }
 #[derive(Debug, Eq, PartialEq)]
+pub struct Voided {
+    pub early: bool,
+}
+#[derive(Debug, Eq, PartialEq)]
 pub struct Refunded {
     pub refund_id: String,
 }
@@ -78,6 +82,11 @@ pub enum ProviderError {
     NotImplemented,
     InvalidSignature,
     SimulatedFailure,
+    Unavailable,
+    InvalidResponse,
+    Rejected,
+    Expired,
+    NotFound,
 }
 
 pub type ProviderResult<T> = Result<T, ProviderError>;
@@ -85,7 +94,7 @@ pub type ProviderResult<T> = Result<T, ProviderError>;
 pub trait PaymentProvider: Send + Sync {
     async fn create_order(&self, request: CreateOrder) -> ProviderResult<Order>;
     async fn capture(&self, request: Capture) -> ProviderResult<Payment>;
-    async fn void(&self, request: Void) -> ProviderResult<Payment>;
+    async fn void(&self, request: Void) -> ProviderResult<Voided>;
     async fn refund(&self, request: Refund) -> ProviderResult<Refunded>;
     async fn create_linked_account(
         &self,

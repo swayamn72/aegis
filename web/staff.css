@@ -39,3 +39,5 @@
   .staff-metrics { grid-template-columns:repeat(5,minmax(0,1fr)); }
   .staff-accounts { grid-template-columns:minmax(300px,1fr) minmax(0,2fr); }
 }
+
+.staff-payout .ds-input, .staff-tabs .ds-chip:last-child:nth-child(6) { min-height: var(--tap); }

@@ -433,6 +433,18 @@ export function mountApplication(root, { api, user, openDirectory, openRequests,
       if (count && Number.isFinite(application.rating_sum)) metric('Rating',(application.rating_sum/count).toFixed(1)+' / 5');
     }
     panel.append(metrics);
+    if (data.payments && application.status==='approved') {
+      const card=el('section',{class:'ds-card ds-stack'},el('h3',{text:'Get paid'}));
+      const error=el('p',{role:'alert'});
+      if (!data.kyc) card.append(button('Request payouts',()=>save('payout_request',{},error),'primary'));
+      else {
+        const text={active:'Payouts active',rejected:'Rejected',suspended:'Suspended'}[data.kyc]
+          || "Waiting for setup: Aegis staff will send you Razorpay's verification link. Never share bank details in chat.";
+        card.append(el('p',{text}));
+      }
+      panel.append(card);
+      card.append(error);
+    }
     if (data.next || data.afterOffer) panel.append(el('small',{text:'Counts marked + cover only the first page.'}));
     if (application.status==='approved') {
       panel.append(el('h3',{text:'Availability'}),el('p',{text:open.length?'Next open time · '+formatSlot(open[0]):'No open times.'}),
@@ -728,7 +740,8 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
   let requests = [];
   let failures = new Map();
 
-  let cursor,next,selected=selectedId,games=[];
+  const booked=selectedId?.invoice;
+  let cursor,next,selected=selectedId?.id || selectedId,games=[];
   const pageTitle=sellerOnly?'Requests':'My bookings';
   async function load(focusId) {
     shell(root, heading(pageTitle), el('p', { role: 'status', class:'ds-skeleton', text: 'Loading requests…' }));
@@ -1010,6 +1023,8 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
         el('span', { text: ' · '+money(request.price)+(incoming?' · You receive '+money(request.price-request.seller_fee):' + '+money(request.player_fee)+' fee') })),
     );
 
+    if (request.invoice) li.append(el('p',{class:'order-receipt',
+      text:'Paid '+money(request.paid/100)+' · Receipt '+request.invoice}));
     if (incoming) li.append(el('small',{class:'ds-muted',text:request.playerReviewCount
       ? '★ '+request.playerRating+' ('+request.playerReviewCount+') as a player':'New player'}));
     if (incoming ? request.playerVerified : request.coachVerified) {
@@ -1065,6 +1080,7 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
     const current=requests.find(r=>r.id===selected);
     if (current) {
       shell(root,heading('Order details',button('All orders',()=>{selected=null;render();}),button('Refresh',()=>load())),
+        booked && selected===selectedId.id?el('p',{role:'status',text:'Booked. Receipt '+booked}):null,
         el('ul',{class:'requests'},item(current)));
       return;
     }

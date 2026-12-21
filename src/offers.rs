@@ -270,6 +270,12 @@ pub(super) async fn request(db: &PgPool, me: &str, v: &Value, now: i64) -> Res {
     if coach == me {
         return Err((400, "You can't book your own offer."));
     }
+    if crate::payments::payments_mode() != crate::payments::Mode::Off {
+        if !crate::payments::payable(db, coach).await? {
+            return Err(crate::payments::NO_PAYOUT);
+        }
+        return Err((409, "Use checkout to book this offer."));
+    }
     let offer = if v.get("offerId").is_some() {
         Some(text(v, "offerId", 36, "Choose an offer.")?)
     } else {
@@ -589,6 +595,18 @@ pub(super) async fn advance(db: &PgPool, me: &str, action: &str, v: &Value, now:
     }
     if v.get("revision").is_some_and(|n| n != r.revision) {
         return Err(STALE);
+    }
+    if action == "unit"
+        && crate::payments::payments_mode() != crate::payments::Mode::Off
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM payments WHERE request_id=$1 AND status='authorised')",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(fail)?
+    {
+        return Err((409, "Payment is still being confirmed."));
     }
     let old_slot = r.slot;
     let previous_units = r.units_done;

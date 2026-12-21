@@ -1,39 +1,73 @@
 use razorpay::RazorpayProvider;
 use std::{env, ffi::OsString, sync::OnceLock};
 
-// Checkout will consume these interfaces in round 2.
+mod checkout;
+pub use checkout::{decorate, handle, payable, start_worker, webhook};
+pub const NO_PAYOUT: (u16, &str) = (409, "Not taking paid bookings yet");
 #[allow(dead_code)]
 pub mod fake;
 #[allow(dead_code)]
 pub mod money;
 #[allow(dead_code)]
 pub mod provider;
-#[allow(dead_code)]
 pub mod razorpay;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Mode {
     Off,
+    Fake,
     Test,
 }
 
 impl Mode {
     pub fn status(self) -> &'static str {
         match self {
+            Self::Fake => "Payments fake",
             Self::Off => "Payments off",
             Self::Test => "Payments test (rzp_test_…)",
         }
     }
 }
 
-static PROVIDER: OnceLock<Option<RazorpayProvider>> = OnceLock::new();
+enum Backend {
+    Fake(fake::FakeProvider),
+    Test(Box<RazorpayProvider>),
+}
 
-fn configure(
-    get: impl Fn(&str) -> Option<OsString>,
-) -> Result<Option<RazorpayProvider>, &'static str> {
+struct Config {
+    backend: Backend,
+    expiry: i64,
+}
+
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Payments([redacted])")
+    }
+}
+
+static PROVIDER: OnceLock<Option<Config>> = OnceLock::new();
+
+fn configure(get: impl Fn(&str) -> Option<OsString>) -> Result<Option<Config>, &'static str> {
+    let expiry = || match get("AEGIS_CAPTURE_EXPIRY_MINUTES") {
+        None => Ok(4320),
+        Some(v) => v
+            .to_str()
+            .and_then(|s| s.parse::<i64>().ok())
+            .filter(|n| (1..=4320).contains(n))
+            .ok_or("AEGIS_CAPTURE_EXPIRY_MINUTES must be between 1 and 4320."),
+    };
     match get("AEGIS_PAYMENTS").unwrap_or_default().to_str() {
         Some("" | "off") => Ok(None),
         Some("live") => Err("Live payments are not enabled in this version."),
+        Some("fake") => {
+            if get("AEGIS_LOCAL_HTTP").as_deref() != Some(std::ffi::OsStr::new("1")) {
+                return Err("Fake payments require AEGIS_LOCAL_HTTP=1.");
+            }
+            Ok(Some(Config {
+                backend: Backend::Fake(fake::FakeProvider::default()),
+                expiry: expiry()?,
+            }))
+        }
         Some("test") => {
             let required = |name: &'static str| {
                 get(name)
@@ -50,13 +84,15 @@ fn configure(
                 .map_err(|_| "AEGIS_RAZORPAY_KEY_SECRET is required in test mode.")?;
             let webhook = required("AEGIS_RAZORPAY_WEBHOOK_SECRET")
                 .map_err(|_| "AEGIS_RAZORPAY_WEBHOOK_SECRET is required in test mode.")?;
-            Ok(Some(RazorpayProvider::new(
-                id,
-                key.as_bytes(),
-                webhook.as_bytes(),
-            )))
+            let mut provider = RazorpayProvider::new(id, key.as_bytes(), webhook.as_bytes());
+            let expiry = expiry()?;
+            provider.expiry = expiry;
+            Ok(Some(Config {
+                backend: Backend::Test(Box::new(provider)),
+                expiry,
+            }))
         }
-        _ => Err("AEGIS_PAYMENTS must be off, test or live."),
+        _ => Err("AEGIS_PAYMENTS must be off, fake, test or live."),
     }
 }
 
@@ -67,15 +103,29 @@ pub fn init() -> Result<(), &'static str> {
 }
 
 pub fn payments_mode() -> Mode {
-    match PROVIDER.get().expect("payments initialized at startup") {
+    match PROVIDER.get().and_then(Option::as_ref).map(|c| &c.backend) {
         None => Mode::Off,
-        Some(_) => Mode::Test,
+        Some(Backend::Fake(_)) => Mode::Fake,
+        Some(Backend::Test(_)) => Mode::Test,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fake_is_local_and_keyless() {
+        for local in [None, Some("0"), Some("1")] {
+            let result = configure(|name| match name {
+                "AEGIS_PAYMENTS" => Some("fake".into()),
+                "AEGIS_LOCAL_HTTP" => local.map(OsString::from),
+                "AEGIS_CAPTURE_EXPIRY_MINUTES" => None,
+                _ => panic!("unexpected key lookup"),
+            });
+            assert_eq!(result.is_ok(), local == Some("1"));
+        }
+    }
 
     #[test]
     fn fail_closed_before_reading_keys() {
