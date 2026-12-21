@@ -1,7 +1,8 @@
 import {marketAPI as api, socketURL, coachDrafts} from './storage.js';
 import {mountDirectory} from './coaches.js';
 import {mountApplication,mountRequests} from './coach-tools.js';
-import {mountSessionChat} from './session-chat.js';
+import {mountSessionChat,chatBubble} from './session-chat.js';
+import {icon} from './offers.js';
 
 for (const name of ['coaches','coach-tools','session-chat']) {
   const link=document.createElement('link');
@@ -64,7 +65,7 @@ export function recoveryText(username,codes) {
 
 function birthField() {
   const today=new Date().toISOString().slice(0,10);
-  return `<label>Date of birth<input name="birthDate" type="date" required min="1900-01-01" max="${today}" autocomplete="off" aria-describedby="birth-hint"></label>
+  return `<label>Date of birth<input class="ds-input" name="birthDate" type="date" required min="1900-01-01" max="${today}" autocomplete="off" aria-describedby="birth-hint"></label>
     <p id="birth-hint">You must be 18 or older. We only keep confirmation that you are, not your birth date.</p>`;
 }
 
@@ -110,9 +111,12 @@ function accountErrors(form) {
 
 export function mountMarket(root,profile,{start}={}) {
   let user=null, leave, closed=false;
+  root.dataset.directory??=start==='pro'?'pro':'coach';
   const bar=document.createElement('div');
   bar.className='market-bar';
   let panel=document.createElement('div');
+  panel.className='ds-skeleton market-loading';
+  panel.textContent='Opening marketplace…';
   root.replaceChildren(bar,panel);
   function show(mount,request) {
     if (closed) return;
@@ -126,13 +130,19 @@ export function mountMarket(root,profile,{start}={}) {
     title.textContent='Coaches';
     title.onclick=openDirectory;
     bar.append(title);
+    if (mount===mountDirectory && user) {
+      const sessions=document.createElement('button');
+      sessions.textContent='My sessions';
+      sessions.onclick=()=>openRequests();
+      bar.append(sessions);
+    }
     if (user) {
       const tag=document.createElement('span');
       tag.textContent='@'+user.username;
       if (user.verified) {
         const badge=document.createElement('span');
-        badge.className='verified';
-        badge.textContent='✓ Aegis Verified';
+        badge.className='verified ds-badge success';
+        badge.append(icon('verified'),'Verified');
         tag.append(badge);
       }
       const account=document.createElement('button');
@@ -163,7 +173,7 @@ export function mountMarket(root,profile,{start}={}) {
       leave=null;
       return confirmAge(panel,()=>show(mount,request));
     }
-    const cleanup=mount(panel,{api,user,openDirectory,openApplication,openRequests,openAccount,
+    const cleanup=mount(panel,{api,user,mascot:profile.mascot,openDirectory,openApplication,openRequests,openAccount,
       openChat:r=>show(chat,r),socketURL,request});
     leave=typeof cleanup==='function'?cleanup:null;
   }
@@ -180,33 +190,13 @@ export function mountMarket(root,profile,{start}={}) {
     }
     target.textContent='Opening teammates…';
     import('./teammates.js').then(({mountTeammates})=>{
-      if (!closed) leave=mountTeammates(target,{...options,mascot:profile.mascot});
+      if (!closed) leave=mountTeammates(target,options);
     }).catch(error=>{target.textContent=error.message;});
     return ()=>{closed=true;leave?.();};
   }
-  const openRequests=()=>user?show(requests):openAccount(openRequests);
+  const openRequests=id=>user?show(requests,id):openAccount(()=>openRequests(id));
   function requests(target,options) {
-    // The shared list only offers chat on accepted sessions. It replaces its
-    // section on every render, including after a failed accept or decline.
-    let cancelled=[];
-    const observer=new MutationObserver(()=>{
-      for (const r of cancelled) {
-        const row=target.querySelector('#coach-request-'+CSS.escape(r.id));
-        if (!row) continue;
-        const button=document.createElement('button');
-        button.textContent='View chat history';
-        button.className='outline';
-        button.onclick=()=>show(history,r);
-        row.append(button);
-      }
-    });
-    observer.observe(target,{childList:true});
-    mountRequests(target,{...options,api:async (action,input)=>{
-      const data=await api(action,input);
-      if (action==='mine') cancelled=data.requests.filter(r=>r.status==='cancelled');
-      return data;
-    }});
-    return ()=>observer.disconnect();
+    return mountRequests(target,{...options,selectedId:options.request,openHistory:r=>show(history,r)});
   }
   function chat(target,options) {
     const r=options.request;
@@ -220,28 +210,25 @@ export function mountMarket(root,profile,{start}={}) {
   function history(target,{request}) {
     target.className='session-chat';
     target.innerHTML=`<button class="back">Back to sessions</button>
-      <h2 tabindex="-1">Chat with Deleted account</h2>
+      <h2 tabindex="-1"></h2>
       <p role="status">Loading messages…</p><ol class="log" tabindex="0" aria-label="Messages"></ol>`;
-    target.querySelector('button').onclick=openRequests;
+    target.querySelector('button').prepend(icon('arrow-left'));
+    target.querySelector('button').onclick=()=>openRequests();
+    target.querySelector('h2').textContent='Chat with '+(request.incoming?request.player:request.coach);
     target.querySelector('h2').focus();
     const status=target.querySelector('[role=status]');
     api('messages',{id:request.id}).then(({messages})=>{
       status.textContent=messages.length?'Read only · Last 100 messages':'No messages.';
-      for (const m of messages) {
-        const item=document.createElement('li');
-        item.className='bubble';
-        item.textContent=m.author+' · '+new Date(m.at*1000).toLocaleString()+' · '+m.text;
-        target.querySelector('ol').append(item);
-      }
+      target.querySelector('ol').append(...messages.map(m=>chatBubble(m,user.username,'li')));
     }).catch(error=>{status.textContent=error.message;});
   }
   function confirmAge(target,next) {
-    target.className='tile account-form';
-    target.innerHTML=`<div class="account-sky"><img src="./aegi-think.webp" alt=""></div><form>
+    target.className='ds-card account-form';
+    target.innerHTML=`<form>
       <h2 tabindex="-1">Confirm your age</h2>
       ${birthField()}
-      <p role="alert"></p>
-      <button class="primary">Confirm</button>
+      <p class="ds-error" role="alert"></p>
+      <button class="ds-btn primary">Confirm</button>
       <button type="button" class="text-link" hidden>Delete my account</button>
     </form>`;
     const form=target.querySelector('form');
@@ -270,16 +257,16 @@ export function mountMarket(root,profile,{start}={}) {
   function saveCodes(codes,next) {
     show(target=>{
       bar.replaceChildren();
-      target.className='tile account-form';
-      target.innerHTML=`<div class="account-sky"><img src="./aegi-cheer.webp" alt=""></div>
+      target.className='ds-card account-form';
+      target.innerHTML=`
         <h2 tabindex="-1">Save your recovery codes</h2>
         <p>${recoveryHint}</p>
         <div class="recovery-grid"></div>
         <p class="account-hint">Keep these private. You won’t see them again.</p>
-        <div class="code-actions"><button>Copy</button><button>Download .txt</button></div>
+        <div class="code-actions"><button class="ds-btn">Copy</button><button class="ds-btn">Download .txt</button></div>
         <p role="status"></p>
         <label class="saved-codes"><input type="checkbox" required>I saved them</label>
-        <button class="primary" disabled>Continue</button>`;
+        <button class="ds-btn primary" disabled>Continue</button>`;
       const grid=target.querySelector('.recovery-grid');
       for (const code of codes) {
         const item=document.createElement('code');
@@ -312,13 +299,13 @@ export function mountMarket(root,profile,{start}={}) {
     });
   }
   function regenerate(target,{user:{username}}) {
-    target.className='tile account-form';
+    target.className='ds-card account-form';
     target.innerHTML=`<form>
       <h2 tabindex="-1">Create new codes</h2>
       <p>This replaces all your old recovery codes.</p>
-      <label>Current password<input name="password" type="password" required autocomplete="current-password"></label>
-      <p role="alert"></p>
-      <button class="primary">Create new codes</button>
+      <label>Current password<input class="ds-input" name="password" type="password" required autocomplete="current-password"></label>
+      <p class="ds-error" role="alert"></p>
+      <button class="ds-btn primary">Create new codes</button>
       <button type="button" class="text-link">Cancel</button>
     </form>`;
     const form=target.querySelector('form');
@@ -340,15 +327,80 @@ export function mountMarket(root,profile,{start}={}) {
       } finally { form.elements.password.value=''; }
     };
   }
+  // A block hides the coach from discovery, so the player needs a way back
+  // even if the pair never had a session or a chat.
+  function blockedPlayers() {
+    const details=document.createElement('details');
+    details.innerHTML=`<summary>Blocked players</summary>
+      <div class="block-list"></div><p role="status"></p>
+      <button class="text-link">Show more</button><p role="alert" class="ds-error"></p>`;
+    const list=details.querySelector('.block-list');
+    const status=details.querySelector('[role=status]');
+    const error=details.querySelector('[role=alert]');
+    const more=details.querySelector('button');
+    let after;
+    function row(player) {
+      const item=document.createElement('div');
+      const name=document.createElement('strong');
+      name.textContent='@'+player.username;
+      const button=document.createElement('button');
+      button.className='text-link';
+      button.textContent='Unblock';
+      button.onclick=()=>{
+        const cancel=document.createElement('button');
+        cancel.className='text-link';
+        cancel.textContent='Cancel';
+        const confirm=document.createElement('button');
+        confirm.className='ds-btn';
+        confirm.textContent='Confirm unblock';
+        cancel.onclick=()=>{item.replaceChildren(name,button);button.focus();};
+        confirm.onclick=async()=>{
+          cancel.disabled=confirm.disabled=true;
+          error.textContent='';
+          try {
+            await api('unblock',{targetId:player.id});
+            item.remove();
+            status.textContent=player.username+' unblocked.';
+          } catch(e) {
+            error.textContent=e.message;
+            cancel.disabled=confirm.disabled=false;
+          }
+        };
+        item.replaceChildren(name,cancel,confirm);
+        cancel.focus();
+      };
+      item.append(name,button);
+      return item;
+    }
+    more.onclick=async()=>{
+      more.disabled=true;
+      status.textContent='Loading…';
+      error.textContent='';
+      try {
+        const page=await api('blocks',after?{after}:{});
+        list.append(...page.blocks.map(row));
+        after=page.next;
+        more.hidden=!after;
+        more.textContent='Show more';
+        status.textContent=list.childElementCount?'':'No blocked players.';
+      } catch(e) {
+        status.textContent='';
+        error.textContent=e.message;
+        more.textContent='Try again';
+      } finally {more.disabled=false;}
+    };
+    details.addEventListener('toggle',()=>more.click(),{once:true});
+    return details;
+  }
   function accountSafety(section) {
     section.innerHTML=`<h3>Recovery codes</h3>
-      <p class="code-banner" hidden><img src="./aegi-think.webp" alt="">Create recovery codes so you never get locked out.</p>
+      <p class="code-banner" hidden>Create recovery codes so you never get locked out.</p>
       <button class="text-link">Create new codes</button>
-      <p role="alert"></p>
+      <p class="ds-error" role="alert"></p>
       <h3>Signed-in devices</h3>
       <div class="device-list">Checking phones…</div>
       <button class="text-link">Sign out of all devices</button>
-      <p role="alert"></p>`;
+      <p class="ds-error" role="alert"></p>`;
     const [create,all]=section.querySelectorAll('button');
     const [codeError,deviceError]=section.querySelectorAll('[role=alert]');
     const list=section.querySelector('.device-list');
@@ -393,23 +445,23 @@ export function mountMarket(root,profile,{start}={}) {
     }).catch(error=>{list.textContent='';deviceError.textContent=error.message;});
   }
   function settings(target,{user:{username},request}) {
-    target.className='tile account-form';
+    target.className='ds-card account-form';
     target.innerHTML=`<h2 tabindex="-1">Account</h2>
       <section class="account-safety" hidden></section>
       <p>Your download includes private marketplace data, including any coach evidence.</p>
-      <button class="primary">Download my data</button>
+      <button class="ds-btn primary">Download my data</button>
       <p role="status"></p>
-      <p role="alert"></p>
+      <p class="ds-error" role="alert"></p>
       <button class="text-link" aria-expanded="false" aria-controls="delete-account">Delete account</button>
       <form id="delete-account" hidden>
         <p id="delete-warning">This permanently deletes your marketplace account and listing, signs you out everywhere,
         cancels pending and future sessions and removes your chat text. Others keep their own messages.
         Limited report and verification records remain. Your username is reserved for 90 days.
         This does not delete your training data.</p>
-        <label>Current password<input name="password" type="password" required autocomplete="current-password" aria-describedby="delete-warning"></label>
-        <label>Type DELETE to confirm<input name="confirm" required pattern="DELETE" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
-        <p role="alert"></p>
-        <button class="primary">Permanently delete account</button>
+        <label>Current password<input class="ds-input" name="password" type="password" required autocomplete="current-password" aria-describedby="delete-warning"></label>
+        <label>Type DELETE to confirm<input class="ds-input" name="confirm" required pattern="DELETE" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+        <p class="ds-error" role="alert"></p>
+        <button class="ds-btn primary">Permanently delete account</button>
         <button type="button" class="text-link">Cancel</button>
       </form>`;
     const [download,remove,submit,cancel]=target.querySelectorAll('button');
@@ -421,6 +473,7 @@ export function mountMarket(root,profile,{start}={}) {
       const section=target.querySelector('section');
       section.hidden=false;
       accountSafety(section);
+      section.append(blockedPlayers());
     }
     target.querySelector('h2').focus();
     let part=downloadPart();
@@ -471,7 +524,7 @@ export function mountMarket(root,profile,{start}={}) {
       try { await coachDrafts.remove('aegis.coach.'+username.toLowerCase()); }
       catch { draftError=true; }
       show(done=>{
-        done.className='tile account-form';
+        done.className='ds-card account-form';
         done.tabIndex=-1;
         done.textContent='Marketplace account deleted.';
         if (draftError) {
@@ -487,18 +540,18 @@ export function mountMarket(root,profile,{start}={}) {
   function openAccount(next=openDirectory) {
     show(target=>{
       let mode='login';
-      target.className='tile account-form';
-      target.innerHTML=`<div class="account-sky"><img src="./aegi-play.webp" alt=""></div><form>
+      target.className='ds-card account-form';
+      target.innerHTML=`<div class="ds-aegi"><img src="./aegi.png" alt=""></div><form>
         <h2>Sign in</h2>
         <p>One account for playing and coaching. Your training progress follows you on the web.</p>
         <p class="account-hint" hidden>Use 3–20 letters, numbers or underscores and a password of at least 10 characters.</p>
-        <label>Username<input name="username" required pattern="[a-zA-Z0-9_]{3,20}" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
-        <label hidden>Recovery code<input name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX" disabled></label>
-        <label><span>Password</span><input type="password" name="password" required minlength="10" maxlength="128" autocomplete="current-password"></label>
-        <label hidden>Confirm new password<input type="password" name="confirm" required maxlength="128" autocomplete="new-password" disabled></label>
+        <label>Username<input class="ds-input" name="username" required pattern="[a-zA-Z0-9_]{3,20}" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+        <label hidden>Recovery code<input class="ds-input" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX" disabled></label>
+        <label><span>Password</span><input class="ds-input" type="password" name="password" required minlength="10" maxlength="128" autocomplete="current-password"></label>
+        <label hidden>Confirm new password<input class="ds-input" type="password" name="confirm" required maxlength="128" autocomplete="new-password" disabled></label>
         <div hidden></div>
-        <p role="alert"></p>
-        <button class="primary">Sign in</button>
+        <p class="ds-error" role="alert"></p>
+        <button class="ds-btn primary">Sign in</button>
         <button type="button" class="text-link">Forgot password?</button>
         <button type="button" class="text-link">Create an account</button>
       </form>`;
@@ -517,6 +570,7 @@ export function mountMarket(root,profile,{start}={}) {
           'One account for playing and coaching. Your training progress follows you on the web.';
         swap.textContent=register?'I already have an account':recover?'Back to sign in':'Create an account';
         forgot.hidden=mode!=='login';
+        target.querySelector('.ds-aegi').hidden=recover;
         password.value=confirm.value=code.value='';
         password.autocomplete=mode==='login'?'current-password':'new-password';
         form.querySelector('label span').textContent=recover?'New password':'Password';
@@ -556,10 +610,12 @@ export function mountMarket(root,profile,{start}={}) {
   api('me').then(me=>{
     user=me;
     if (start==='apply') openApplication();
+    else if (start==='account' || start==='signin') user?show(settings):openAccount();
+    else if (start==='bookings' || start==='requests') openRequests();
     else if (start==='teammates') openTeammates();
     else openDirectory();
   }).catch(error=>{
-    panel.className='tile account-form';
+    panel.className='ds-card account-form';
     panel.setAttribute('role','alert');
     panel.textContent=error.message;
   });

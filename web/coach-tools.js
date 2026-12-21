@@ -1,6 +1,6 @@
 // Coach application form and session requests list for signed-in users.
 // Server data is untrusted: everything is rendered with textContent, never HTML.
-import {kinds,formats,focuses,summary,money,fee,tracker} from './offers.js';
+import {kinds,formats,focuses,summary,money,fee,tracker,label as displayLabel,gameName,icon,kindIcons} from './offers.js';
 import { coachDrafts } from './storage.js';
 
 const LIMITS = { game: 40, language: 40, specialty: 60, bio: 400, achievement: 160, evidence: 300 };
@@ -37,6 +37,9 @@ function el(tag, props = {}, ...children) {
     else if (key in node && typeof value !== 'string') node[key] = value;
     else node.setAttribute(key, value === true ? '' : value);
   }
+  if (tag==='button' && !['text-link','remove','ds-chip'].includes(props.class)) node.classList?.add('ds-btn');
+  if (tag==='select' || tag==='textarea' || (tag==='input' && !['radio','checkbox'].includes(props.type))) node.classList?.add('ds-input');
+  if (props.role==='alert') node.classList?.add('ds-error');
   for (const child of children) if (child) node.append(child);
   return node;
 }
@@ -51,9 +54,9 @@ function heading(title, ...actions) {
 }
 
 function shell(root, ...children) {
-  const section = el('section', { class: 'coach-tools tile' }, ...children);
+  const section = el('section', { class: 'coach-tools' }, ...children);
   root.replaceChildren(section);
-  section.querySelector('h2')?.focus({ preventScroll: true });
+  section.querySelector('h2')?.focus();
   return section;
 }
 
@@ -227,15 +230,17 @@ function errorList(errors) {
   return box;
 }
 
-export function mountApplication(root, { api, user, openDirectory, openRequests }) {
+export function mountApplication(root, { api, user, openDirectory, openRequests, openChat, openHistory }) {
   const key = 'aegis.coach.' + user.username.toLowerCase();
   const draftNote = el('p', { class: 'small', role: 'status' });
   // A cached client can still be talking to a pre-offer server.
-  let data,modern;
+  let data,modern,games=[];
+  let activeTab='Overview',published=false;
   let application = null;
   let requests = [];
   let open = [];
   let draft = emptyDraft();
+  let edited = false;
   let errors = [];
   let timer;
   let queued;
@@ -272,6 +277,7 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
   }
 
   function changed() {
+    edited=true;
     clearTimeout(timer);
     timer = setTimeout(flush, 300);
   }
@@ -290,12 +296,16 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
   }
 
   async function load() {
-    shell(root, heading('Seller profile'), el('p', { role: 'status', text: 'Loading your application…' }));
+    shell(root, heading('Seller tools'), el('p', { class:'ds-skeleton', role: 'status', text: 'Loading your application…' }));
     try {
       const mine = await api('mine');
       if (closed) return;
       data=mine;
       modern=!!mine.fees;
+      if (modern && mine.offers?.length && !games.length) {
+        try { games=(await api('games')).games; } catch { /* Keep the profile editable offline. */ }
+        if (closed) return;
+      }
       application = mine?.application ?? null;
       requests = Array.isArray(mine?.requests) ? mine.requests : [];
       open = openTimes(application, requests);
@@ -306,12 +316,16 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
         button('Try again', load));
       return;
     }
+    // Changing dashboard sections may refresh metrics. In-memory edits
+    // still belong to this account even if device storage was unavailable.
+    if (edited) return showForm();
     resetForm();
     try {
       await draftWrite;
       const saved = readDraft(await coachDrafts.get(key));
       if (saved) {
         draft = saved;
+        edited=true;
         draftNote.textContent = 'Draft restored from this device. Check your times before sending.';
       }
     } catch {
@@ -377,49 +391,115 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
       list, add);
   }
 
-  function manager() {
-    const list=el('div',{class:'offer-list'});
-    const error=el('p',{role:'alert',class:'error'});
-    const proof=el('textarea',{maxlength:'1000',rows:'4',placeholder:'Rank, achievements, proof links and a short note'});
-    const status=application.pro_status;
-    const pro=el('section',{class:'offer-card'},
-      el('img',{src:'./aegi-think.webp',alt:'',class:'offer-pose'}),
-      el('h3',{text:'Apply to be a pro'}),
-      el('p',{text:'Pro status · '+status+'. Staff approval unlocks match packs. ✓ Verified is separate.'}));
-    if (['none','rejected'].includes(status)) {
+  function tabs() {
+    const bar=el('div',{class:'seller-tabs',role:'group','aria-label':'Seller tools'});
+    for (const name of ['Overview','Requests','Offers','Availability','Profile','Verification']) {
+      const tab=button(name,()=>switchTab(name),'ds-chip');
+      tab.setAttribute('aria-pressed',String(name===activeTab));
+      bar.append(tab);
+    }
+    return bar;
+  }
+
+  function switchTab(name) {
+    if (busy) return;
+    flush();
+    activeTab=name;
+    published=false;
+    errors=[];
+    if (name==='Overview') load();
+    else showForm();
+  }
+
+  function overview() {
+    const panel=el('div',{class:'seller-overview'});
+    if (!application) {
+      panel.append(el('div',{class:'ds-aegi'},
+        el('img',{src:'./aegi.png',alt:''}),
+        el('p',{class:'ds-bubble',text:'Start with a profile so players can get to know you.'})),
+        button('Create seller profile',()=>switchTab('Profile'),'primary'));
+      return panel;
+    }
+    const metrics=el('dl',{class:'seller-metrics'});
+    function metric(text,value,partial=false) {
+      metrics.append(el('div',{class:'ds-card'},el('dt',{text}),el('dd',{text:String(value)+(partial?'+':'')})));
+    }
+    metric('Active offers',data.offers.filter(f=>f.active).length,data.afterOffer);
+    metric('Pending requests',requests.filter(r=>r.incoming && r.status==='pending').length,data.next);
+    metric('Active orders',requests.filter(r=>r.incoming && r.status==='accepted').length,data.next);
+    const count=application.review_count;
+    if (Number.isInteger(count)) {
+      metric('Reviews',count);
+      if (count && Number.isFinite(application.rating_sum)) metric('Rating',(application.rating_sum/count).toFixed(1)+' / 5');
+    }
+    panel.append(metrics);
+    if (data.next || data.afterOffer) panel.append(el('small',{text:'Counts marked + cover only the first page.'}));
+    if (application.status==='approved') {
+      panel.append(el('h3',{text:'Availability'}),el('p',{text:open.length?'Next open time · '+formatSlot(open[0]):'No open times.'}),
+        el('div',{class:'actions'},button('Edit availability',()=>switchTab('Availability')),
+          button('Manage offers',()=>switchTab('Offers'))));
+    } else panel.append(el('p',{text:application.status==='rejected'?'Staff have hidden this profile.':'Profile pending approval.'}));
+    return panel;
+  }
+
+  function verification() {
+    const status=application?.pro_status;
+    const panel=el('section',{class:'ds-stack'});
+    const badge=el('strong',{class:'ds-badge '+(user.verified?'success':'')});
+    if (user.verified) badge.append(icon('verified'));
+    badge.append(user.verified?'Verified':'Not verified');
+    panel.append(badge,el('p',{text:VERIFIED_NOTE}),el('h3',{text:'Apply to be a pro'}));
+    if (status) panel.append(el('p',{text:'Pro status · '+status+'. Staff approval unlocks match packs.'}));
+    if (application?.status!=='approved') panel.append(profileRequired());
+    else if (['none','rejected'].includes(status)) {
+      const proof=el('textarea',{maxlength:'1000',rows:'4',placeholder:'Rank, achievements, proof links and a short note'});
       proof.value=application.proof||'';
-      pro.append(el('label',{text:'Private proof for Aegis staff'},proof),
-        button('Submit proof',()=>save('pro_apply',{proof:proof.value})));
+      const error=el('p',{role:'alert',class:'error'});
+      panel.append(el('label',{text:'Private proof for Aegis staff'},proof),
+        button('Submit proof',()=>save('pro_apply',{proof:proof.value},error),'primary'),error);
     }
-    async function save(action,input) {
-      if (busy) return;
-      busy=true;
-      try {
-        await api(action,input);
-        if (!closed) await load();
-      } catch(e) {
-        error.textContent=message(e);
-        error.scrollIntoView({block:'nearest'});
-      } finally {busy=false;}
-    }
-    const incoming=requests.filter(r=>r.incoming && r.status==='pending').length;
-    const orders=requests.filter(r=>r.incoming && r.status==='accepted').length;
-    list.append(button(incoming+' incoming · '+orders+' active orders',()=>openRequests()));
+    return panel;
+  }
+
+  function profileRequired() {
+    return el('div',{class:'ds-stack'},el('p',{text:'You need an approved seller profile first.'}),
+      button('Go to profile',()=>switchTab('Profile')));
+  }
+
+  async function save(action,input,error) {
+    if (busy) return;
+    busy=true;
+    try {
+      await api(action,input);
+      published=false;
+      if (!closed) await load();
+    } catch(e) {
+      error.textContent=message(e);
+      error.scrollIntoView({block:'nearest'});
+    } finally {busy=false;}
+  }
+
+  function manager() {
+    if (application?.status!=='approved') return profileRequired();
+    const list=el('div',{class:'seller-offers'});
+    const error=el('p',{role:'alert',class:'error'});
+    if (published) list.append(el('div',{class:'ds-aegi',role:'status'},
+      el('img',{src:'./aegi-cheer.webp',alt:''}),el('strong',{text:'Offer published'})));
     const heading=el('h3',{text:'My offers · up to 12 active'});
-    const edit=button('Add offer',()=>editor());
+    const edit=button('Add offer',()=>editor(),'primary');
     if (data.offers.filter(f=>f.active).length>=12) heading.textContent='12 active offers · Pause one to publish another';
-    list.append(heading,edit);
+    list.append(el('div',{class:'heading'},heading,edit));
     function append(page) {
       for (const f of page.offers) {
         const remove=button('Delete',()=>{
-          remove.replaceWith(button('Confirm delete',()=>save('offer_delete',{id:f.id}),'remove'));
+          remove.replaceWith(button('Confirm delete',()=>save('offer_delete',{id:f.id},error),'remove'));
         });
-        list.append(el('article',{class:'offer-card'},
-          el('small',{text:kinds[f.kind]+' · '+(f.active?'Active':'Paused')}),
-          el('h3',{text:f.title}),el('p',{text:summary(f)}),
+        list.append(el('article',{class:'offer-card ds-card ds-stack'},
+          el('small',{class:'ds-row'},icon(kindIcons[f.kind]),kinds[f.kind],el('span',{class:'ds-badge '+(f.active?'success':''),text:f.active?'Active':'Paused'})),
+          el('h3',{text:f.title}),el('p',{text:summary(f,games)}),
           el('strong',{text:money(f.price)+' · You receive '+money(f.price-fee(f.price,data.fees.seller))}),
           el('div',{class:'actions'},button('Edit',()=>editor(f)),
-            button(f.active?'Pause':'Resume',()=>save('offer_pause',{id:f.id,active:!f.active})),remove)));
+            button(f.active?'Pause':'Resume',()=>save('offer_pause',{id:f.id,active:!f.active},error)),remove)));
       }
       if (page.afterOffer) {
         const more=button('More offers',async()=>{
@@ -434,10 +514,12 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
       }
     }
     append(data);
-    return el('div',{class:'offer-list'},list,pro,error);
+    return el('div',{class:'ds-stack'},list,error);
   }
 
   async function editor(f={}) {
+    if (busy) return;
+    published=false;
     flush();
     const form=el('form',{class:'coach-form'});
     const error=el('p',{class:'error',role:'alert'});
@@ -460,7 +542,7 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
     const kind=select('Offer kind','kind',Object.entries(kinds).filter(([k])=>k!=='match_pack'||application.pro_status==='approved'));
     add('Title','title',el('input',{required:true,minlength:'3',maxlength:'60'}));
     const game=select('Game','game',[['','Choose a game']]);
-    select('Format','format',formats.map(x=>[x,x]));
+    select('Format','format',formats.map(x=>[x,displayLabel(x)]));
     number('Matches, sessions or reviews','units',1,20,1);
     const price=number('Whole offer price (₹)','price',50,50000,500);
     const receive=el('strong',{class:'earnings','aria-live':'polite'});
@@ -480,7 +562,7 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
     kind.onchange();
     if (f.valid_days) days.value=f.valid_days;
     const tags=el('fieldset',{class:'focus-picks'},el('legend',{text:'Focus (optional)'}));
-    for (const tag of focuses) tags.append(el('label',{text:tag.replaceAll('_',' ')},
+    for (const tag of focuses) tags.append(el('label',{text:displayLabel(tag)},
       el('input',{type:'checkbox',name:'focus',value:tag,checked:f.focus?.includes(tag)})));
     const active=el('input',{type:'checkbox',checked:f.active??true});
     form.append(tags);
@@ -495,18 +577,34 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
       const input={...Object.fromEntries(values),id:f.id,active:active.checked,focus:values.getAll('focus')};
       for (const k of ['units','price','valid_days','turnaround_days']) if (k in input) input[k]=Number(input[k]);
       try {
-        await api('offer',input);
+        back.disabled=true;
+        const saved=await api('offer',input);
+        published=saved.active;
         if (!closed) load();
-      } catch(e) {error.textContent=message(e);submit.disabled=false;}
+      } catch(e) {error.textContent=message(e);submit.disabled=back.disabled=false;}
     };
     try {
-      const {games}=await api('games');
+      games=(await api('games')).games;
       for (const g of games) game.append(new Option(g.name,g.slug));
       game.value=f.game||'';
     } catch(e) {error.textContent=message(e);}
   }
 
   function showForm(focusSelector = null) {
+    const availability=modern && activeTab==='Availability';
+    function dashboard(...content) {
+      const bar=tabs();
+      shell(root,heading('Seller tools',button('My bookings',()=>openRequests(),'text-link')),bar,...content);
+      bar.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+    }
+    if (modern && !availability && activeTab!=='Profile') {
+      if (activeTab==='Requests') {
+        const target=el('div');
+        dashboard(target);
+        mountRequests(target,{api,user,openDirectory,openChat,openHistory,sellerOnly:true});
+      } else dashboard(activeTab==='Overview'?overview():activeTab==='Offers'?manager():verification());
+      return;
+    }
     const form = el('form', { class: 'coach-form', novalidate: true });
     form.addEventListener('submit', (event) => {
       event.preventDefault();
@@ -514,6 +612,7 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
       const result = check(draft,modern);
       errors = result.errors ?? [];
       if (errors.length) {
+        if (modern) activeTab=errors.some(text=>Object.values(LABELS).some(label=>text.startsWith(label)))?'Profile':'Availability';
         showForm();
         root.querySelector('.errors')?.focus();
       } else {
@@ -521,7 +620,8 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
       }
     });
     if (errors.length) form.append(errorList(errors));
-    form.append(draftNote,
+    form.append(draftNote);
+    if (!availability) form.append(
       field('game', 'The game you coach.'),
       field('language', 'The language you coach in.'),
       field('specialty', 'For example a role, map pool or skill you focus on.'),
@@ -532,18 +632,20 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
         el('legend', { text: 'Price per hour' }),
         el('div', { class: 'pair' }, price('solo', 'Solo (₹)'), price('team', 'Team (₹)')),
         el('small', { id: 'coach-price-hint', text: `Enter 0 for a session type you don't offer. Up to ${rupees.format(MAX_PRICE)}.` }))],
-      slotList(),
-      el('button', { type: 'submit', class: 'primary', text: modern?'Preview profile':'Review application' }),
     );
+    if (!modern || availability) form.append(slotList());
+    if (modern) form.append(button(availability?'Edit profile':'Edit availability',()=>switchTab(availability?'Profile':'Availability')));
+    form.append(el('button', { type: 'submit', class: 'primary', text: modern?'Preview profile':'Review application' }));
     const edit = () => root.querySelector('#coach-slot-0')?.focus();
     const status = modern ? el('div',{class:'status-card'},
       el('p',{text:application?.status==='rejected'?'Staff have hidden this profile.':
         'Coaching offers go live immediately. Add times for live sessions or leave them blank for recording reviews.'}),
-      application?button('Edit availability',edit):null) : statusBlock(application, user, open, edit);
+      el('small',{text:'Your profile and availability are published together.'})) : statusBlock(application, user, open, edit);
     if (application?.status === 'approved' && requests.length >= 200) {
       status.append(el('p', { class: 'small', text: 'Only the latest 200 requests are available here. Some times may already be reserved.' }));
     }
-    shell(root, heading('Seller profile', requestsButton()),status,modern&&application?.status==='approved'?manager():null,form);
+    if (modern) dashboard(status,form);
+    else shell(root, heading('Seller profile', requestsButton()),status,form);
     if (focusSelector) root.querySelector(focusSelector)?.focus();
   }
 
@@ -569,10 +671,14 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
         if (!closed) showPreview(input, message(failure));
         return;
       }
+      edited=false;
       await writeDraft(null);
       busy = false;
       errors = [];
-      if (!closed) { if (modern) load(); else showDone(); }
+      if (!closed) {
+        if (modern) {activeTab='Offers';load();}
+        else showDone();
+      }
     });
     shell(root,
       heading(modern?'Check your profile':'Check your application'),
@@ -618,19 +724,23 @@ export function mountApplication(root, { api, user, openDirectory, openRequests 
 
 const REQUEST_STATUS = { completed:'Completed',expired:'Expired', pending: 'Pending', accepted: 'Accepted', declined: 'Declined', cancelled: 'Cancelled' };
 
-export function mountRequests(root, { api, user, openDirectory, openApplication, openChat }) {
+export function mountRequests(root, { api, user, openDirectory, openApplication, openChat, openHistory, selectedId, sellerOnly=false }) {
   let requests = [];
   let failures = new Map();
 
-  let cursor,next,selected;
+  let cursor,next,selected=selectedId,games=[];
+  const pageTitle=sellerOnly?'Requests':'My bookings';
   async function load(focusId) {
-    shell(root, heading('Session requests'), el('p', { role: 'status', text: 'Loading requests…' }));
+    shell(root, heading(pageTitle), el('p', { role: 'status', class:'ds-skeleton', text: 'Loading requests…' }));
     try {
       const mine=await api('mine',cursor?{cursor}:{});
+      if (!games.length && mine.requests?.some(r=>r.offer_kind)) {
+        try { games=(await api('games')).games; } catch { /* Older games may no longer be listed. */ }
+      }
       next=mine.next;
       requests = Array.isArray(mine?.requests) ? mine.requests : [];
     } catch (error) {
-      shell(root, heading('Session requests'),
+      shell(root, heading(pageTitle),
         el('p', { class: 'error', role: 'alert', text: message(error) }),
         button('Try again', load));
       return;
@@ -706,7 +816,18 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
         await load(r.id);
       } catch(e) {error.textContent=message(e);pending=false;}
     }));
-    body.append(el('strong',{text:tracker(r)}),el('progress',{value:r.units_done,max:r.units_total}));
+    const segments=el('div',{class:'order-segments','aria-hidden':'true'});
+    for (let i=0;i<r.units_total;i++) {
+      const fill=el('i');
+      fill.style.width=i<r.units_done?'100%':'0%';
+      segments.append(el('span',{class:'ds-progress'},fill));
+    }
+    body.append(el('strong',{text:tracker(r)}),segments);
+    if (r.status==='pending') note(seller?'Waiting for your response.':'Waiting for coach approval.');
+    if (r.status==='accepted' && !review) {
+      body.append(el('h3',{text:r.offer_kind==='match_pack'?'Next match':'Next session'}));
+      if (r.slot) body.append(el('strong',{class:'ds-row'},icon('calendar'),formatSlot(r.slot)));
+    }
     if (r.expires) note('Valid until '+formatSlot(r.expires));
     if (review && r.units_done && ![r.coach,r.player].includes('Deleted account')) {
       const history=button('Previous feedback',async()=>{
@@ -747,6 +868,7 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
       if (r.slot) {
         if (r.slot>=now()+86400) run('Cancel time','cancel');
         if (r.slot<=now()) {
+          note('Player · '+(r.player_done?'Confirmed':'Waiting')+' / Coach · '+(r.seller_done?'Confirmed':'Waiting'));
           if (seller?r.seller_done:r.player_done) note('Waiting for the other person to confirm.');
           else run(r.offer_kind==='match_pack'?'Match played':'Session done','done');
         }
@@ -774,36 +896,33 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
 
     const title = request.title ? request.title+(incoming?' for ':' with ')+other : incoming ? `${kind} session for ${other}` : `${kind} session with ${other}`;
     const chipText = status === 'pending' && past ? 'Pending · time passed' : (REQUEST_STATUS[status] ?? status);
-    const li = el('li', { class: 'request', id: `coach-request-${id}`, tabindex: '-1' },
+    const li = el('li', { class: 'request ds-card', id: `coach-request-${id}`, tabindex: '-1' },
       el('div', { class: 'request-top' },
         el('strong', { text: title }),
-        el('span', { class: `chip ${REQUEST_STATUS[status] ? status : ''}`, text: chipText })),
+        el('span', { class: `ds-badge chip ${REQUEST_STATUS[status] ? status : ''}`, text: chipText })),
       el('p', {},
         el('time', { datetime: Number.isInteger(request.slot) ? new Date(request.slot * 1000).toISOString() : undefined, text: request.offer_kind==='gameplay_review'?'Recording review':formatSlot(request.slot) }),
         el('span', { text: ' · '+money(request.price)+(incoming?' · You receive '+money(request.price-request.seller_fee):' + '+money(request.player_fee)+' fee') })),
     );
 
     if (incoming ? request.playerVerified : request.coachVerified) {
-      li.querySelector('strong').append(el('span',{class:'verified',text:'✓ Aegis Verified'}));
+      li.querySelector('strong').append(el('span',{class:'verified ds-badge success'},icon('verified'),'Verified'));
     }
     if (request.offer_kind) {
       if (!selected) li.append(el('strong',{text:tracker(request)}),button('View order',()=>{selected=id;render();}));
       else {
-        li.append(el('p',{text:[kinds[request.offer_kind],request.game,request.kind].join(' · ')}));
+        li.append(el('p',{text:[kinds[request.offer_kind],gameName(request.game,games),displayLabel(request.kind)].join(' · ')}));
         order(li,request);
       }
     }
-    if (status === 'accepted') li.append(button('Open session chat',()=>openChat({...request,
-      slot:request.slot||request.created,kind:request.slot?request.kind:'Order placed'}),'outline'));
-    if (['completed','expired'].includes(status)) {
-      const history=button('Chat history',async()=>{
-        try {
-          const {messages}=await api('messages',{id});
-          history.replaceWith(el('div',{class:'order-body'},el('small',{text:'Read only · Last 100 messages'}),
-            ...messages.map(m=>el('p',{text:m.author+' · '+m.text}))));
-        } catch(e) {history.textContent=message(e);}
-      });
-      li.append(history);
+    if (status === 'accepted') {
+      const chat=button('Open session chat',()=>openChat({...request,
+        slot:request.slot||request.created,kind:request.slot?displayLabel(request.kind):'Order placed'}));
+      chat.prepend(icon('message'));
+      li.append(chat);
+    }
+    if (['completed','expired','cancelled'].includes(status)) {
+      li.append(button(status==='cancelled'?'View chat history':'Chat history',()=>openHistory(request)));
     }
     if (!incoming && status==='pending') {
       const cancel=button('Cancel request',()=>respond(request,'cancelled',[cancel]));
@@ -846,7 +965,8 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
     const incoming = requests.filter((request) => request.incoming === true);
     const outgoing = requests.filter((request) => request.incoming !== true);
     const body = [];
-    if (!requests.length) {
+    if (sellerOnly) body.push(group('Requests to coach you',incoming,'No incoming requests on this page.'));
+    else if (!requests.length) {
       body.push(el('p', { text: 'No session requests yet.' }));
       body.push(el('div', { class: 'actions' }, button('Browse coaches', () => openDirectory())));
     } else {
@@ -854,7 +974,7 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
       body.push(group('Sessions you requested', outgoing, 'You haven’t requested any sessions yet.'));
     }
     shell(root,
-      heading('My orders',button('Refresh',()=>load()), button('Seller tools', () => openApplication(), 'text-link')),
+      heading(pageTitle,button('Refresh',()=>load()), !sellerOnly && button('Seller tools', () => openApplication(), 'text-link')),
       user?.username ? el('p', { class: 'small', text: `Signed in as ${user.username}. Times are in your local time.` }) : null,
       ...body,
       next?button('Older orders',()=>{cursor=next;load();}):null,

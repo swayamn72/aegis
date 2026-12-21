@@ -58,7 +58,7 @@ async function profile(goal,handle) {
   await p.getByRole('button',{name:'Create account'}).click();
   await p.getByLabel('I saved them').check();
   await p.locator('.account-form').getByRole('button',{name:'Continue',exact:true}).click();
-  await p.getByText('@'+handle,{exact:true}).waitFor();
+  await p.locator('.market-bar').getByText('@'+handle,{exact:true}).waitFor();
   return p;
 }
 
@@ -74,7 +74,10 @@ async function registrationLimit() {
 }
 
 async function application(c,slot) {
-  const open=()=>button(c.locator('.dir-top'),'Seller tools').click();
+  const open=async()=>{
+    await button(c.locator('.dir-top'),'Seller tools').click();
+    await button(c.locator('.seller-tabs'),'Profile').click();
+  };
   const key='aegis.coach.'+coach.toLowerCase();
   const fields={game,language:game,specialty:'Aim practice'};
   await open();
@@ -91,6 +94,7 @@ async function application(c,slot) {
   await c.fill('#coach-achievement','Regional finalist');
 
   const time=s=>new Date(s*1000).toISOString().slice(0,16);
+  await button(c.locator('.seller-tabs'),'Availability').click();
   await c.fill('#coach-slot-0',time(slot));
   await c.click('#coach-add-slot');
   await c.fill('#coach-slot-1',time(slot+7200));
@@ -109,7 +113,8 @@ async function application(c,slot) {
 
 async function directory(p) {
   await button(p.locator('.market-bar'),'Coaches').click();
-  await p.locator('input[list=dir-language]').fill(game);
+  await button(p,'Filters').click();
+  await p.locator('dialog[open] input[list=dir-language]').fill(game);
   await button(p,'Apply filters').click();
 }
 
@@ -118,16 +123,17 @@ async function book(p,slot) {
   const card=p.locator('.dir-card').filter({hasText:coach});
   const coachId=await card.getAttribute('data-coach');
   await card.click();
-  await button(p,'Book').click();
-  await p.getByText('You pay ₹420').waitFor();
+  await button(p,'Book a session').click();
+  assert.equal(await p.locator('.dir-total strong').textContent(),'₹420');
   await p.locator(`input[name=dir-slot][value="${slot}"]`).check();
   await button(p,'Request booking').click();
-  await p.getByRole('heading',{name:'Request sent'}).waitFor();
+  await p.getByRole('heading',{name:'Booking request sent!'}).waitFor();
   return coachId;
 }
 
 async function openChat(p) {
-  await button(p,'My sessions').click();
+  await button(p.locator('.market-bar'),'Coaches').click();
+  await button(p,'My bookings').click();
   await button(p,'Open session chat').click();
   await p.getByRole('log').getByText('No messages yet. Say hello and plan your session.').waitFor();
 }
@@ -177,12 +183,15 @@ async function block(p,c,id,coachId,slot) {
 
   // The second time is still free. A stale listing must not allow a new request.
   await directory(p);
-  await p.getByText('No sellers match these filters.').waitFor();
+  await p.getByText('No coaches found').waitFor();
   assert.equal(await p.locator('.dir-card').count(),0);
   const denied=await api(p.request,'request',{coachId,kind:'solo',slot},409);
   assert.equal(denied.error,"This session isn't available.");
   assert.equal((await api(c.request,'mine')).requests.length,1);
   await snap(p,'hidden-coach');
+  await button(p.locator('.market-bar'),'Account').click();
+  await p.locator('.account-safety summary').click();
+  await p.locator('.block-list').getByText('@'+coach,{exact:true}).waitFor();
 
   await openChat(p);
   await menu.locator('summary').click();

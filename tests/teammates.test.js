@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {timeLabels,timeMask,validNote,viewState,relativeTime,profileUrl} from '../web/teammates.js';
+import {timeLabels,timeMask,validNote,viewState,relativeTime,profileUrl,postTitle} from '../web/teammates.js';
+import {avatarPath} from '../web/offers.js';
 
 test('play times preserve all four bits in display order',()=>{
   assert.deepEqual(timeLabels(5),['Mornings','Evenings']);
@@ -53,4 +54,14 @@ test('profile links preserve handles and require the exact site and path',()=>{
   for (const path of ['@','watch?v=x','channel/..','user/','p','@p/a']) {
     assert.equal(profileUrl('youtube','https://youtube.com/'+path),null,path);
   }
+});
+
+
+test('player avatars use only bundled colours and default to blue',()=>{
+  for (const colour of ['red','yellow','orange']) assert.equal(avatarPath(colour),'aegi-'+colour+'.png');
+  for (const other of ['blue',undefined,'../../unknown']) assert.equal(avatarPath(other),'aegi.png');
+});
+
+test('post and invitation headings preserve the roles and rank band',()=>{
+  assert.equal(postTitle({roles:['support','shotcaller'],rankBand:'mid'}),'Support, Shotcaller · Mid');
 });

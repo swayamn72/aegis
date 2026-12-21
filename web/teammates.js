@@ -1,5 +1,7 @@
 import {mountSessionChat,reportMenu} from './session-chat.js';
 
+import {icon,avatarPath} from './offers.js';
+
 const times=['Mornings','Afternoons','Evenings','Late'];
 const roles=['entry','support','flex','shotcaller'];
 const ranks=['new','mid','high','top'];
@@ -52,6 +54,8 @@ function node(tag,text,cls) {
   const el=document.createElement(tag);
   if (text) el.textContent=text;
   if (cls) el.className=cls;
+  if (cls==='primary') el.classList.add('ds-btn');
+  if (tag==='select'||tag==='textarea') el.classList.add('ds-input');
   return el;
 }
 
@@ -70,24 +74,22 @@ function image(path) {
 }
 
 function avatar(mascot) {
-  return image(mascot==='blue'?'aegi.png':'aegi-'+mascot+'.png');
+  return image(avatarPath(mascot));
 }
 
 function title(s) { return s[0].toUpperCase()+s.slice(1); }
 
 function banner(edit) {
-  const header=node('header','','team-sky');
-  const bubble=node('div','','speech');
+  const header=node('header','','team-greeting ds-aegi');
+  const bubble=node('div','','ds-bubble');
   bubble.append(node('h2',edit?'Your player card':'Find teammates'),
     node('p',edit?'Who do you want to play with?':'Chat opens when you both agree.'));
-  header.append(image('aegi-think.webp'),bubble);
+  header.append(image('aegi-play.webp'),bubble);
   return header;
 }
 
-function empty(text,mood='sleep') {
-  const box=node('div','','team-empty');
-  box.append(image('aegi-'+mood+'.webp'),node('p',text));
-  return box;
+function empty(text) {
+  return node('p',text,'team-empty');
 }
 
 function toggle(label,name,checked) {
@@ -113,7 +115,7 @@ function chips(label,name,options,selected) {
     input.type=name==='times'||name==='roles'?'checkbox':'radio';
     input.required=input.type==='radio';
     input.checked=name==='times'?timeLabels(selected).includes(value):selected===value;
-    item.append(input,node('span',title(value)));
+    item.append(input,node('span',title(value),'ds-chip'));
     list.append(item);
   }
   group.append(list);
@@ -133,14 +135,14 @@ function gameField(games,current) {
 }
 
 function warning(text='') {
-  const error=node('p',text,'team-error');
+  const error=node('p',text,'team-error ds-error');
   error.setAttribute('role','alert');
   return error;
 }
 
 function field(text,name,value='',placeholder='') {
   const label=node('label',text,'team-field');
-  const input=node('input');
+  const input=node('input','','ds-input');
   input.name=name;
   input.value=value;
   input.placeholder=placeholder;
@@ -149,7 +151,7 @@ function field(text,name,value='',placeholder='') {
 }
 
 function editor(games,card,mascot,save,cancel) {
-  const form=node('form','','tile team-form');
+  const form=node('form','','ds-card team-form');
   const achievements=node('fieldset');
   achievements.append(node('legend','Achievements (up to 3)'));
   for (let i=0;i<3;i++) achievements.append(field('Achievement '+(i+1),'achievement',card?.achievements?.[i]));
@@ -167,7 +169,7 @@ function editor(games,card,mascot,save,cancel) {
     links.append(row,issue);
   }
   const buddy=node('div','','team-buddy');
-  buddy.append(avatar(mascot),node('strong',title(mascot)+' Aegi'),node('small','From your profile'));
+  buddy.append(node('strong',title(mascot)+' Aegi'),node('small','From your profile'));
   const error=warning();
   const submit=node('button','Save','primary');
   form.append(gameField(games,card?.game),
@@ -217,7 +219,7 @@ function editor(games,card,mascot,save,cancel) {
 }
 
 function player(p,open) {
-  const card=node('article','','tile team-player');
+  const card=node('article','','ds-card team-player');
   const top=button('',open,'team-person');
   const info=node('span');
   info.append(node('strong','@'+p.tag),
@@ -227,7 +229,7 @@ function player(p,open) {
   if (p.reasons) {
     top.append(node('strong',p.score+'%','team-score'));
     const why=node('div','','team-reasons');
-    for (const reason of p.reasons) why.append(node('span',reason));
+    for (const reason of p.reasons) why.append(node('span',reason,'ds-badge'));
     card.append(why);
   } else {
     info.append(node('small',title(p.vibe)+(p.voice?' · Voice':'')));
@@ -237,12 +239,12 @@ function player(p,open) {
   return card;
 }
 
-function postTitle(p) {
+export function postTitle(p) {
   return p.roles.map(title).join(', ')+' · '+title(p.rankBand);
 }
 
 function postEditor(games,filter,card,save,cancel) {
-  const form=node('form','','tile team-form');
+  const form=node('form','','ds-card team-form');
   const kind=node('label','Post type');
   const select=node('select');
   select.name='kind';
@@ -300,13 +302,14 @@ export function mountTeammates(root,{api,user,socketURL,mascot}) {
 
   async function profile(p) {
     const current=++revision;
-    const back=button('‹ Back',()=>load(tab));
-    display(back,node('p','Loading profile…'));
+    const back=button('Back',()=>load(tab));
+    back.prepend(icon('arrow-left'));
+    display(back,node('p','Loading profile…','ds-skeleton'));
     back.focus();
     try {
       const {profile:q}=await api('team_profile',{tag:p.tag});
       if (current!==revision) return;
-      const view=node('article','','tile team-profile');
+      const view=node('article','','ds-card team-profile');
       view.append(avatar(q.mascot),node('h2','@'+q.tag),node('strong',[q.game,title(q.role),title(q.rankBand)].join(' · ')),
         node('p',timeLabels(q.times).join(', ')+' · '+title(q.vibe)+(q.voice?' · Voice':' · No voice')));
       if (q.achievements.length) {
@@ -337,7 +340,7 @@ export function mountTeammates(root,{api,user,socketURL,mascot}) {
   }
 
   function sheet(p,invite) {
-    const dialog=node('dialog','','team-sheet');
+    const dialog=node('dialog','','team-sheet ds-sheet');
     const close=button('Close',()=>dialog.close());
     const heading=node('div','','heading');
     const name=node('h3',(invite?'Invite ':'')+'@'+p.tag);
@@ -363,7 +366,7 @@ export function mountTeammates(root,{api,user,socketURL,mascot}) {
         input.value=text;
         input.oninput();
         input.focus();
-      },''));
+      },'ds-chip'));
       const count=node('small');
       const error=warning();
       const send=node('button','Send','primary');
@@ -432,7 +435,7 @@ export function mountTeammates(root,{api,user,socketURL,mascot}) {
   }
 
   function chatRow(p) {
-    const row=node('article','','tile team-thread');
+    const row=node('article','','ds-card team-thread');
     const who=button('',()=>profile(p),'team-who');
     who.setAttribute('aria-label','View profile of '+p.tag);
     who.append(avatar(p.mascot));
@@ -448,9 +451,9 @@ export function mountTeammates(root,{api,user,socketURL,mascot}) {
   }
 
   function postCard(p) {
-    const item=node('article','','tile team-player');
+    const item=node('article','','ds-card team-player');
     const header=node('div','','heading');
-    header.append(node('span',p.kind==='need_team'?'Looking for a team':'Needs players','team-kind'),
+    header.append(node('span',p.kind==='need_team'?'Looking for a team':'Needs players','team-kind ds-badge success'),
       node('small',relativeTime(p.created)));
     item.append(header);
     if (p.tag) {
@@ -495,7 +498,7 @@ export function mountTeammates(root,{api,user,socketURL,mascot}) {
     root.append(head);
     if (!card.visible) root.append(node('p','Show your card to publish posts and connect.'));
     else if (mine.length>=2) root.append(node('p','Close a post to make room for another.'));
-    const feed=node('div');
+    const feed=node('div','','team-grid');
     const groups=[];
     function filters(name,label,options,cls) {
       const row=node('div','',cls);
@@ -506,7 +509,7 @@ export function mountTeammates(root,{api,user,socketURL,mascot}) {
           filter[name]=value;
           groups.forEach(update=>update());
           page();
-        },'');
+        },'ds-chip');
         const update=()=>option.setAttribute('aria-pressed',String(filter[name]===value));
         update();
         groups.push(update);
@@ -519,7 +522,7 @@ export function mountTeammates(root,{api,user,socketURL,mascot}) {
     let latest=0;
     async function page(after) {
       const call=++latest;
-      const status=node('p','Loading posts…');
+      const status=node('p','Loading posts…','ds-skeleton');
       if (!after) feed.replaceChildren();
       feed.append(status);
       try {
@@ -528,7 +531,7 @@ export function mountTeammates(root,{api,user,socketURL,mascot}) {
         status.remove();
         const cards=posts.map(postCard);
         feed.append(...cards);
-        if (!feed.childElementCount) feed.append(empty('No posts yet. Try another game or role.','think'));
+        if (!feed.childElementCount) feed.append(empty('No posts yet. Try another game or role.'));
         if (after && cards.length) cards[0].querySelector('button').focus();
         if (next) {
           const more=button('Show more',()=>{more.remove();page(next);});
@@ -546,7 +549,7 @@ export function mountTeammates(root,{api,user,socketURL,mascot}) {
     filters('role','Role',[[undefined,'All roles'],...roles.map(r=>[r,title(r)])],'team-filter');
     root.append(feed);
     if (games.length) page();
-    else feed.append(empty('No games available.','think'));
+    else feed.append(empty('No games available.'));
   }
 
   function list(state,result,sent,game) {
@@ -571,16 +574,18 @@ export function mountTeammates(root,{api,user,socketURL,mascot}) {
     const unread=chats.filter(p=>p.unread).length;
     for (const [key,label,count] of [['matches','Players'],['posts','Posts'],
       ['invites','Requests',inbox.incoming.length],['chats','Chats',unread]]) {
-      const buttonTab=button(label+(count?' ('+count+')':''),()=>load(key),'');
+      const buttonTab=button(label+(count?' ('+count+')':''),()=>load(key),'ds-chip');
       buttonTab.setAttribute('aria-pressed',String(tab===key));
       tabs.append(buttonTab);
     }
     display(banner(false),head,error,tabs);
-    tabs.querySelector('[aria-pressed=true]').focus({preventScroll:true});
+    const selected=tabs.querySelector('[aria-pressed=true]');
+    selected.focus({preventScroll:true});
+    selected.scrollIntoView({block:'nearest',inline:'nearest'});
     if (sent) {
       const toast=node('div','','team-toast');
       toast.setAttribute('role','status');
-      toast.append(image('aegi-cheer.webp'),node('strong',sent));
+      toast.append(icon('check'),node('strong',sent));
       root.append(toast);
       timer=setTimeout(()=>toast.remove(),5000);
     }
@@ -591,16 +596,24 @@ export function mountTeammates(root,{api,user,socketURL,mascot}) {
     } else if (state==='invites') {
       const groups=[['Incoming',inbox.incoming,true],['Sent',inbox.outgoing,false]];
       for (const [label,players,incoming] of groups) {
-        if (players.length) root.append(node('h3',label,'team-group'),...players.map(p=>inviteCard(p,incoming)));
+        if (players.length) {
+          const grid=node('div','','team-grid');
+          grid.append(...players.map(p=>inviteCard(p,incoming)));
+          root.append(node('h3',label,'team-group'),grid);
+        }
       }
       if (!inbox.incoming.length && !inbox.outgoing.length) root.append(empty('No requests yet.'));
     } else if (!game) root.append(empty('That game is unavailable. Edit your card to choose another.'));
     else if (state==='hidden') root.append(empty('Your card is hidden. Show it to see matches.'));
     else if (!result.matches.length) root.append(empty('No matches yet. Check back later.'));
-    else for (const p of result.matches) {
-      const item=player(p,()=>profile(p));
-      item.append(connect(p));
-      root.append(item);
+    else {
+      const grid=node('div','','team-grid');
+      for (const p of result.matches) {
+        const item=player(p,()=>profile(p));
+        item.append(connect(p));
+        grid.append(item);
+      }
+      root.append(grid);
     }
   }
 
@@ -613,7 +626,7 @@ export function mountTeammates(root,{api,user,socketURL,mascot}) {
   async function load(target='matches',sent='') {
     if (closed) return;
     const current=++revision;
-    display(node('p','Loading teammates…'));
+    display(node('p','Loading teammates…','ds-skeleton'));
     try {
       const [mine,catalog]=await Promise.all([api('team_card_get'),games && target!=='edit'?{games}:api('games')]);
       if (current!==revision) return;

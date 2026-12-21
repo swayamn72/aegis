@@ -1,5 +1,7 @@
 // Private text chat for one accepted session. Messages live on the server.
 // A WebSocket only says "refresh"; fallback polling covers outages.
+import {icon} from './offers.js';
+
 const maxLength=1000;
 const pollEvery=15000;
 const maxBackoff=30000;
@@ -18,8 +20,9 @@ function when(seconds,options) {
 export function reportMenu(api,other,target,onBlock) {
   const menu=make('details','safety');
   const summary=make('summary','',onBlock?'Report or block':'Report');
+  summary.prepend(icon('more'));
   const form=make('form');
-  const reason=make('select');
+  const reason=make('select','ds-input');
   reason.required=true;
   for (const [value,label] of [
     ['','Choose a reason'],['harassment','Harassment'],['scam_or_payment','Scam or payment issue'],
@@ -27,20 +30,20 @@ export function reportMenu(api,other,target,onBlock) {
   ]) reason.append(new Option(label,value));
   const why=make('label','','Reason for reporting '+other);
   why.append(reason);
-  const note=make('textarea');
+  const note=make('textarea','ds-input');
   note.rows=3;
   note.maxLength=500;
   const label=make('label','','Note (optional, up to 500 characters)');
   label.append(note);
-  const report=make('button','safety-action','Review report');
+  const report=make('button','safety-action ds-btn primary','Review report');
   report.type='submit';
   form.append(why,label,make('p','','Leave out personal and financial details.'),report);
 
-  const block=make('button','safety-block','Block '+other);
+  const block=make('button','safety-block ds-btn ghost','Block '+other);
   const review=make('div','safety-review');
   const prompt=make('p');
-  const confirm=make('button','safety-action');
-  const cancel=make('button','','Cancel');
+  const confirm=make('button','safety-action ds-btn primary');
+  const cancel=make('button','ds-btn','Cancel');
   prompt.id='safety-question';
   confirm.setAttribute('aria-describedby',prompt.id);
   block.type=confirm.type=cancel.type='button';
@@ -109,13 +112,22 @@ export function reportMenu(api,other,target,onBlock) {
   return {menu,setBlocked};
 }
 
+export function chatBubble({author,text,at},username,tag='div') {
+  const mine=author===username;
+  const item=make(tag,'message'+(mine?' mine':''));
+  const meta=make('p','meta',(mine?'You':author)+' · '+when(at,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}));
+  item.append(meta,make('p','bubble',text));
+  return item;
+}
+
 export function mountSessionChat(root,{api,user,request,openRequests,socketURL,team=false}) {
   const other=team ? request.tag : request.incoming ? request.player : request.coach;
   const action=name=>team?'team_'+name:name;
   const wrap=make('section','session-chat');
   wrap.setAttribute('aria-label',(team?'Teammate':'Session')+' chat with '+other);
 
-  const back=make('button','back',team?'‹ Back to chats':'‹ Back to sessions');
+  const back=make('button','back',team?'Back to chats':'Back to sessions');
+  back.prepend(icon('arrow-left'));
   back.type='button';
   back.onclick=()=>openRequests();
   const title=make('h2','','Chat with '+other);
@@ -128,19 +140,19 @@ export function mountSessionChat(root,{api,user,request,openRequests,socketURL,t
   log.setAttribute('aria-live','polite');
   log.setAttribute('aria-label','Messages');
   log.tabIndex=0;
-  const error=make('p','error');
+  const error=make('p','error ds-error');
   error.setAttribute('role','alert');
 
   const form=make('form','composer');
   const label=make('label','hidden','Message '+other);
   label.htmlFor='session-chat-input';
-  const input=make('textarea');
+  const input=make('textarea','ds-input');
   input.id='session-chat-input';
   input.rows=2;
   input.maxLength=maxLength;
   input.placeholder='Write a message…';
   input.autocomplete='off';
-  const send=make('button','send','Send');
+  const send=make('button','send ds-btn primary','Send');
   send.type='submit';
   const hint=make('p','hint','Enter to send · Shift+Enter for a new line');
   const notice=make('p','detail');
@@ -171,13 +183,7 @@ export function mountSessionChat(root,{api,user,request,openRequests,socketURL,t
     return a.author===b.author && a.text===b.text && a.at===b.at;
   }
 
-  function bubble({author,text,at}) {
-    const mine=author===user.username;
-    const item=make('div','message'+(mine ? ' mine' : ''));
-    const meta=make('p','meta',(mine ? 'You' : author)+' · '+when(at,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}));
-    item.append(meta,make('p','bubble',text));
-    return item;
-  }
+  const bubble=message=>chatBubble(message,user.username);
 
   function render(messages,stick) {
     const near=log.scrollHeight-log.scrollTop-log.clientHeight<60;
