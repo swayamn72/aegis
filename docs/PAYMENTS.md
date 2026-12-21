@@ -21,8 +21,14 @@ below is built and tested first in **test mode, switched off by default**.
    `hold_until`; the existing overlap constraint still prevents double booking.
 4. **First to pay wins.** On payment the lock becomes the booking. If checkout
    is abandoned or fails, the lock expires and the slot reopens.
-5. Late payment (provider confirms after the lock expired and someone else
-   took the slot): full automatic refund, and the player is told why.
+5. Late payments are prevented rather than refunded:
+   - Razorpay Checkout closes itself after 8 minutes, inside the 10-minute lock.
+   - Every payment is authorised first and **captured only after the server
+     confirms the slot is still this player's**. If it is not, the
+     authorisation is released instead of captured and refunded, so no
+     gateway fee is lost (to confirm with Razorpay).
+   - Only if a payment was somehow captured anyway: full automatic refund;
+     Aegis absorbs the fee and the player is told why.
 
 Offers without a slot (match packs, weekly and monthly plans, gameplay reviews)
 are paid at purchase; units are scheduled afterwards as today. They count
@@ -124,6 +130,7 @@ For coaches who want to vet players (for example team scrims):
   inside the WebView, or the Capacitor plugin).
 - Success callback: verify the signature server-side, but the
   `payment.captured` webhook is the source of truth. Both are idempotent.
+- On authorisation: capture only if the lock is still this player's, else void.
 - On capture: booking confirmed, lock converted, transfer to the coach created
   with `on_hold=true` and `release_after` = slot end + 3 days (packs: per unit).
 - Lock expiry and late-payment refund handled by the background loop.
