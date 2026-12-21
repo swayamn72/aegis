@@ -96,6 +96,8 @@ try {
     Expect-Denied drill_app 'DELETE FROM transfers'
     Expect-Denied drill_app "UPDATE payout_accounts SET account_id = 'x'"
     Expect-Denied drill_app 'DELETE FROM payments'
+    Expect-Denied drill_app 'DELETE FROM coach_strikes'
+    Expect-Denied drill_app 'UPDATE disputes SET amount = 1'
     Expect-Denied drill_app 'DELETE FROM refunds'
     Expect-Denied drill_app 'UPDATE refunds SET amount = 1'
     Expect-Denied drill_app "UPDATE fee_invoices SET number = 'x'"
@@ -115,16 +117,18 @@ try {
     Step 'marketplace flow as aegis_app, CLI as aegis_operator'
     $env:AEGIS_TEST_SQL_USER = 'drill_admin'
     $env:AEGIS_TEST_PURGE_URL = Url 'drill_purge' 'aegis_retention'
-    foreach ($t in 'market', 'account-delete', 'purge', 'teammates', 'training-sync', 'account-safety', 'offers', 'staff', 'trust', 'payments', 'checkout', 'booking-rules') {
+    foreach ($t in 'market', 'account-delete', 'purge', 'teammates', 'training-sync', 'account-safety', 'offers', 'staff', 'trust', 'payments', 'checkout', 'booking-rules', 'refunds') {
         if ($t -eq 'booking-rules') {
             # The CHECK needs an existing profile from the preceding checkout fixture.
             Expect-Denied drill_app "UPDATE coach_profiles SET booking_mode='x'"
+        }
+        if ($t -in 'booking-rules','refunds') {
             $previousRegister = $env:AEGIS_REGISTER_PER_HOUR
             $previousWrites = $env:AEGIS_WRITES_PER_MIN
             $env:AEGIS_REGISTER_PER_HOUR = '10'
             $env:AEGIS_WRITES_PER_MIN = '150'
         }
-        if ($t -in 'checkout','booking-rules') {
+        if ($t -in 'checkout','booking-rules','refunds') {
             $env:AEGIS_PAYMENTS = 'fake'
             $env:AEGIS_TEST_CHECKOUT_DB = $db
         } else {
@@ -133,7 +137,7 @@ try {
         try {
             $server = Start-Server
         } finally {
-            if ($t -eq 'booking-rules') {
+            if ($t -in 'booking-rules','refunds') {
                 $env:AEGIS_REGISTER_PER_HOUR = $previousRegister
                 $env:AEGIS_WRITES_PER_MIN = $previousWrites
             }

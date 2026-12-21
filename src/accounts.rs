@@ -590,7 +590,7 @@ fn export_cursor<'a>(
         // Each order can contribute two reviews. Seek by UUID plus direction.
         let key = if field == "reviews" && s.len() == 37 {
             s.strip_suffix(['0', '1']).ok_or(BAD_CURSOR)?
-        } else if field == "refunds" && s.len() == 72 {
+        } else if matches!(field, "refunds" | "disputes") && s.len() == 72 {
             let (payment, refund) = s.split_at_checked(36).ok_or(BAD_CURSOR)?;
             if !Uuid::parse_str(payment).is_ok_and(|u| u.to_string() == payment) {
                 return Err(BAD_CURSOR);
@@ -612,7 +612,9 @@ fn export_page(mut rows: Vec<(String, Value)>, field: &str, next: &mut Value) ->
     // Empty refund probes count towards the work limit but contain no export data.
     Value::Array(
         rows.into_iter()
-            .filter_map(|(_, data)| (field != "refunds" || !data.is_null()).then_some(data))
+            .filter_map(|(_, data)| {
+                (!matches!(field, "refunds" | "disputes") || !data.is_null()).then_some(data)
+            })
             .collect(),
     )
 }
@@ -680,6 +682,19 @@ pub async fn export(db: &PgPool, id: &str, body: &Value) -> Outcome {
             ORDER BY id LIMIT $3
           ) p LEFT JOIN LATERAL (
             SELECT id,amount,reason,status,created,updated FROM refunds WHERE payment_id=p.id
+              AND id>CASE WHEN p.id=left($2,36) THEN substr($2,37) ELSE '' END ORDER BY id LIMIT $3
+          ) r ON true ORDER BY p.id,r.id LIMIT $3"),
+        ("disputes",
+         "SELECT p.id||coalesce(r.id,''), CASE WHEN r.id IS NULL THEN 'null'::jsonb ELSE
+            jsonb_build_object('id',r.id,'payment_id',p.id,'title',p.title,'amount',r.amount,
+                'reason',r.reason,'respond_by',r.respond_by,'status',r.status,'created',r.created,'updated',r.updated) END
+          FROM (
+            (SELECT id,title FROM payments WHERE player=$1 AND id>=left($2,36) AND id<>$2 ORDER BY id LIMIT $3)
+            UNION ALL
+            (SELECT id,title FROM payments WHERE coach=$1 AND id>=left($2,36) AND id<>$2 ORDER BY id LIMIT $3)
+            ORDER BY id LIMIT $3
+          ) p LEFT JOIN LATERAL (
+            SELECT id,amount,reason,respond_by,status,created,updated FROM disputes WHERE payment_id=p.id
               AND id>CASE WHEN p.id=left($2,36) THEN substr($2,37) ELSE '' END ORDER BY id LIMIT $3
           ) r ON true ORDER BY p.id,r.id LIMIT $3"),
         ("requests",

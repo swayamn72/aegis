@@ -249,10 +249,10 @@ async fn action(
         "checkout_start" => "checkout",
         "checkout_confirm" | "checkout_fake" | "payout_request" | "staff_payout" => "post",
         "checkout_status" | "staff_payouts" => "read",
-        "staff_pro_review" | "staff_verify" | "staff_listing" | "staff_resolve"
-        | "staff_suspend" | "staff_unsuspend" => "post",
+        "staff_payment" | "staff_dispute_chat" | "staff_pro_review" | "staff_verify"
+        | "staff_listing" | "staff_resolve" | "staff_suspend" | "staff_unsuspend" => "post",
         "staff_overview" | "staff_accounts" | "staff_account" | "staff_reports" | "staff_pros"
-        | "staff_log" => "read",
+        | "staff_log" | "staff_payments" => "read",
         "recover" | "refresh" => "login",
         "offer" | "offer_pause" | "offer_delete" | "pro_apply" | "unit" => "post",
         "recovery_regenerate" | "device_revoke" | "logout_all" => "post",

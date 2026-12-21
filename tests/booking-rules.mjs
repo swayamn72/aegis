@@ -97,6 +97,9 @@ assert.match(sql(`SELECT t.status,i.number FROM transfers t JOIN fee_invoices i 
   WHERE t.payment_id='${first.paymentId}'`),/^held\|AEG\//);
 await respond(pending,'accepted',409);
 await cancelled(a,pending);
+assert.equal(state(pending.requestId),'cancelled|partly_refunded');
+assert.equal(holds(pending.requestId),'0');
+assert.equal((await mine(a,pending)).refundAmount,30000);
 
 const decline=await pay(b,1);
 await respond(decline,'declined');
@@ -213,8 +216,8 @@ assert.equal((await detail(e)).waitlisted,false);
 assert.equal(winner.state,'booked');
 
 const review=(await seller.api('offer',{...offer,kind:'gameplay_review',turnaround_days:2})).id;
-// End the earlier accepted reschedules so the review is the only active order without a time.
-sql(`UPDATE coach_requests SET status='expired',expires=1 WHERE coach_id='${coachId}' AND slot IS NULL AND status='accepted'`);
+// Paid cancellations end the order instead of leaving an unscheduled unit.
+assert.equal(sql(`SELECT count(*) FROM coach_requests WHERE coach_id='${coachId}' AND slot IS NULL AND status='accepted'`),'0');
 await settings({max_active_orders:1});
 const reviewOrder=async who=>who.api('checkout_confirm',await sign(who,await who.api('checkout_start',{offerId:review})));
 assert.equal((await reviewOrder(f)).state,'booked');

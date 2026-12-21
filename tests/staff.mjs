@@ -70,6 +70,7 @@ for (const [op,args] of Object.entries({
   overview:{},pros:{},pro_review:approve,accounts:{query:username},account:{username},
   verify:{username,verified:true},listing:{username,hidden:true},reports:{},
   resolve:{id:report.id,outcome:'dismissed'},suspend,unsuspend:{username},log:{},
+  payments:{},payment:{},dispute_chat:{},
 })) await player.api('staff_'+op,args,403);
 await client()('staff_overview',{},403);
 assert.equal(psql("SELECT count(*) FROM staff_actions WHERE target_name='"+username+"'"),'0');

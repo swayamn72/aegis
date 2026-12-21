@@ -78,8 +78,10 @@ impl PaymentProvider for FakeProvider {
         Ok(Voided { early: false })
     }
     async fn refund(&self, request: Refund) -> ProviderResult<Refunded> {
-        let id = self.record(Call::Refund(request))?;
+        let id = request.idempotency_key.clone();
+        self.record(Call::Refund(request))?;
         Ok(Refunded {
+            processed: true,
             refund_id: format!("rfnd_{id}"),
         })
     }
@@ -105,7 +107,8 @@ impl PaymentProvider for FakeProvider {
         Ok(Transfer { transfer_id })
     }
     async fn reverse_transfer(&self, request: ReverseTransfer) -> ProviderResult<Reversal> {
-        let id = self.record(Call::ReverseTransfer(request))?;
+        let id = format!("{}_{}", request.transfer_id, request.target);
+        self.record(Call::ReverseTransfer(request))?;
         Ok(Reversal {
             reversal_id: format!("rev_{id}"),
         })
@@ -124,8 +127,9 @@ impl PaymentProvider for FakeProvider {
             signature,
         )
     }
-    fn verify_webhook_signature(&self, _: &[u8], _: &str) -> ProviderResult<()> {
-        Err(ProviderError::NotImplemented)
+    fn verify_webhook_signature(&self, body: &[u8], signature: &str) -> ProviderResult<()> {
+        self.record(Call::VerifyWebhook)?;
+        super::razorpay::verify(&local_key(), body, signature)
     }
 }
 
@@ -166,7 +170,7 @@ mod tests {
         );
         assert_eq!(
             fake.refund(refund.clone()).await.unwrap().refund_id,
-            "rfnd_3"
+            "rfnd_retry"
         );
         assert_eq!(
             fake.calls(),

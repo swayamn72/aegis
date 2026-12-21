@@ -46,7 +46,8 @@ const SESSIONS: &str = "expires_at <= $1";
 const FAILURES: &str = "locked_until <= $1 AND updated_at < $1::bigint - 15 * 60";
 const HOLDS: &str = "release_at <= $1";
 const PROFILES: &str = "status = 'rejected' AND updated < $1";
-const REPORTS: &str = "status = 'resolved' AND purge_after < $1";
+const REPORTS: &str = "status = 'resolved' AND purge_after < $1 AND NOT EXISTS
+    (SELECT 1 FROM unsettled_bookings p WHERE p.request_id=reports.request_id)";
 const USAGE: &str = "day < $1";
 const DEVICES: &str = "updated_at < to_timestamp($1::bigint)";
 // Expiry is created + 14 days. Account closure cascades immediately.
@@ -100,6 +101,7 @@ async fn sweep(
 // then check reports in a fresh READ COMMITTED snapshot before touching chat.
 const ROOMS: &str = "SELECT id, coalesce(completed_at,expires,slot,created) FROM coach_requests r
     WHERE (coalesce(completed_at,expires,slot,created), id) > ($1, $2) AND coalesce(completed_at,expires,slot,created) <= $3
+    AND NOT EXISTS (SELECT 1 FROM unsettled_bookings p WHERE p.request_id=r.id)
     AND NOT EXISTS (SELECT 1 FROM reports WHERE request_id = r.id AND status = 'open')
     AND (EXISTS (SELECT 1 FROM session_messages WHERE room = r.id)
          OR EXISTS (SELECT 1 FROM reserved_slots WHERE request_id = r.id)
@@ -109,6 +111,7 @@ const ROOMS: &str = "SELECT id, coalesce(completed_at,expires,slot,created) FROM
     ORDER BY coalesce(completed_at,expires,slot,created), id LIMIT 500 FOR UPDATE SKIP LOCKED";
 const CHILDREN: &str = "WITH eligible AS (
         SELECT id FROM coach_requests r WHERE id = ANY($1)
+        AND NOT EXISTS (SELECT 1 FROM unsettled_bookings p WHERE p.request_id=r.id)
         AND NOT EXISTS (SELECT 1 FROM reports WHERE request_id = r.id AND status = 'open')
     ), chat AS MATERIALIZED (
         SELECT seq FROM session_messages WHERE room IN (SELECT id FROM eligible)
@@ -128,6 +131,7 @@ const CHILDREN: &str = "WITH eligible AS (
 // profile already includes these units and must not count them again.
 const REQUESTS: &str = "WITH removed AS (
     DELETE FROM coach_requests r WHERE id = ANY($1)
+    AND NOT EXISTS (SELECT 1 FROM unsettled_bookings p WHERE p.request_id=r.id)
     AND NOT EXISTS (SELECT 1 FROM reports WHERE request_id = r.id)
     AND NOT EXISTS (SELECT 1 FROM reviews WHERE request_id = r.id)
     AND NOT EXISTS (SELECT 1 FROM player_reviews WHERE request_id = r.id)
@@ -221,12 +225,15 @@ async fn placeholders(db: &PgPool) -> Result<i64, sqlx::Error> {
 const PREVIEW: &str = "WITH
     reports AS NOT MATERIALIZED (
         SELECT reporter, target, request_id, status FROM public.reports
-        WHERE status = 'open' OR purge_after >= $2),
+        WHERE status = 'open' OR purge_after >= $2 OR EXISTS
+            (SELECT 1 FROM unsettled_bookings p WHERE p.request_id=reports.request_id)),
     expired AS NOT MATERIALIZED (
         SELECT id FROM public.coach_requests r WHERE coalesce(completed_at,expires,slot,created) <= $1
+        AND NOT EXISTS (SELECT 1 FROM unsettled_bookings p WHERE p.request_id=r.id)
         AND NOT EXISTS (SELECT 1 FROM reports WHERE request_id = r.id AND status = 'open')),
     coach_requests AS NOT MATERIALIZED (
         SELECT coach_id,player_id,offer_id FROM public.coach_requests r WHERE coalesce(completed_at,expires,slot,created) > $1
+        OR EXISTS (SELECT 1 FROM unsettled_bookings p WHERE p.request_id=r.id)
         OR EXISTS (SELECT 1 FROM reports WHERE request_id = r.id)
         OR EXISTS (SELECT 1 FROM reviews WHERE request_id = r.id)
         OR EXISTS (SELECT 1 FROM player_reviews WHERE request_id = r.id)),
@@ -351,6 +358,13 @@ pub async fn purge(db: &PgPool, preview: bool) -> Result<Value, sqlx::Error> {
             "received_at",
             "received_at < $1",
             c.now - 180 * DAY,
+        ),
+        (
+            "coach_strikes",
+            "id",
+            "created",
+            "created < $1",
+            c.now - 90 * DAY,
         ),
         ("waitlist", "ctid", "expires", "expires <= $1", c.now),
         ("notices", "id", "created", "created < $1", c.now - 30 * DAY),

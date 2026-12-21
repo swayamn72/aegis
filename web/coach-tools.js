@@ -1,6 +1,6 @@
 // Coach application form and session requests list for signed-in users.
 // Server data is untrusted: everything is rendered with textContent, never HTML.
-import {paymentNote,releaseText,problems,reviewNotice,starState,kinds,formats,focuses,summary,money,fee,tracker,label as displayLabel,gameName,icon,kindIcons} from './offers.js';
+import {cancelPrompt,paymentNote,releaseText,problems,reviewNotice,starState,kinds,formats,focuses,summary,money,fee,tracker,label as displayLabel,gameName,icon,kindIcons} from './offers.js';
 import { coachDrafts } from './storage.js';
 
 const LIMITS = { game: 40, language: 40, specialty: 60, bio: 400, achievement: 160, evidence: 300 };
@@ -433,6 +433,8 @@ export function mountApplication(root, { api, user, openDirectory, openRequests,
       if (count && Number.isFinite(application.rating_sum)) metric('Rating',(application.rating_sum/count).toFixed(1)+' / 5');
     }
     panel.append(metrics);
+    if (data.strikeWarning) panel.append(el('p',{class:'ds-card',role:'status',
+      text:'3 cancellations or no-shows in 90 days. Staff will review your account.'}));
     if (application.status==='approved') panel.append(bookingSettings());
     if (data.payments && application.status==='approved') {
       const card=el('section',{class:'ds-card ds-stack'},el('h3',{text:'Get paid'}));
@@ -966,7 +968,7 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
     const body=el('section',{class:'order-body'});
     const note=text=>body.append(el('p',{text}));
     let pending=false;
-    const run=(label,op,extra=()=>({}))=>body.append(button(label,async()=>{
+    const run=(label,op,extra=()=>({}),container=body)=>container.append(button(label,async()=>{
       if (pending) return;
       pending=true;
       try {
@@ -1011,7 +1013,7 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
           if (!seller) run('Confirm receipt','confirm');
         } else if (r.due<now()) {
           note('Delivery overdue.');
-          if (!seller) run('Cancel overdue review','cancel');
+          if (!seller && !r.paid) run('Cancel overdue review','cancel');
         } else {
           note('Feedback due '+formatSlot(r.due));
           if (seller) {
@@ -1022,9 +1024,9 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
         }
       }
     } else if (r.status==='accepted') {
-      note('Cancel at least 24 hours before the start to reschedule for free. Later cancellations are unavailable.');
+      if (!r.paid) note('Cancel at least 24 hours before the start to reschedule for free. Later cancellations are unavailable.');
       if (r.slot) {
-        if (r.slot>=now()+86400) run('Cancel time','cancel');
+        if (!r.paid && r.slot>=now()+86400) run('Cancel time','cancel');
         if (r.slot<=now()) {
           note('Player · '+(r.player_done?'Confirmed':'Waiting')+' / Coach · '+(r.seller_done?'Confirmed':'Waiting'));
           if (seller?r.seller_done:r.player_done) note('Waiting for the other person to confirm.');
@@ -1039,6 +1041,19 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
         body.append(el('label',{text:'Next time (local)'},time));
         run('Propose time','propose',()=>({slot:fromLocalInput(time.value)}));
       }
+    }
+    if (r.cancelQuote) {
+      note(seller?'Cancelling counts as a strike. The player gets a full refund for an unused order or a refund for undelivered units.':
+        'Cancel at least 24 hours before the start or before scheduling for a refund minus the service fee. Inside 24 hours you get 50% of the offer price. After partial delivery you get a refund for unused units.');
+      const box=el('div',{class:'ds-stack'});
+      const start=button('Cancel booking',()=>{
+        const keep=button('Keep booking',()=>{box.replaceChildren(start);start.focus();});
+        box.replaceChildren(el('p',{role:'status',text:cancelPrompt(r)}),keep);
+        run('Confirm cancellation','cancel',()=>({cancelReason:r.cancelQuote.reason}),box);
+        keep.focus();
+      });
+      box.append(start);
+      body.append(box);
     }
     body.append(error);
     row.append(body);
@@ -1060,7 +1075,7 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
         el('span', { class: `ds-badge chip ${REQUEST_STATUS[status] ? status : ''}`, text: chipText })),
       el('p', {},
         el('time', { datetime: Number.isInteger(request.slot) ? new Date(request.slot * 1000).toISOString() : undefined, text: request.offer_kind==='gameplay_review'?'Recording review':formatSlot(request.slot) }),
-        el('span', { text: ' · '+money(request.price)+(incoming?' · You receive '+money(request.price-request.seller_fee):' + '+money(request.player_fee)+' fee') })),
+        el('span', { text: ' · '+money(request.price)+(incoming?(request.paid?'':' · You receive '+money(request.price-request.seller_fee)):' + '+money(request.player_fee)+' fee') })),
     );
 
     const payment=!selected && !incoming && request.returnBy

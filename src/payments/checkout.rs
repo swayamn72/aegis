@@ -12,10 +12,10 @@ const NOT_FOUND: Fail = (404, "Checkout not found.");
 const UNAVAILABLE: Fail = (409, "This offer isn't available.");
 const TAKEN: Fail = (409, "That time is already booked.");
 const SIGNATURE: Fail = (401, "Invalid payment signature.");
-const DB: Fail = (503, "Service temporarily unavailable.");
+pub(super) const DB: Fail = (503, "Service temporarily unavailable.");
 const DAY: i64 = 86400;
 
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -28,13 +28,13 @@ pub(crate) fn mode() -> &'static str {
         Mode::Off => "off",
     }
 }
-fn db_error(_: sqlx::Error) -> Fail {
+pub(super) fn db_error(_: sqlx::Error) -> Fail {
     DB
 }
-fn config() -> Result<&'static super::Config> {
+pub(super) fn config() -> Result<&'static super::Config> {
     PROVIDER.get().and_then(Option::as_ref).ok_or(NOT_FOUND)
 }
-fn field<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
+pub(super) fn field<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
     v[k].as_str()
         .filter(|s| razorpay::valid_id(s))
         .ok_or((400, "Invalid identifier."))
@@ -68,17 +68,35 @@ pub async fn decorate(
                 .await
                 .map_err(db_error)?
             );
+            data["strikeWarning"] = json!(
+                sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT 1 FROM coach_review WHERE coach=$1 AND third_at>=$2)"
+                )
+                .bind(me)
+                .bind(now() - 90 * DAY)
+                .fetch_one(db)
+                .await
+                .map_err(db_error)?
+            );
             if let Some(rows) = data["requests"].as_array_mut() {
                 let ids: Vec<_> = rows.iter().filter_map(|r| r["id"].as_str()).collect();
                 let receipts:std::collections::HashMap<String,Value>=sqlx::query_as(
                     "SELECT p.request_id,CASE
                      WHEN p.capture_review THEN jsonb_build_object('paymentReview',true)
-                     WHEN p.status='captured' THEN jsonb_build_object('paid',p.total,'invoice',i.number)
+                     WHEN p.status IN ('captured','refunded','partly_refunded','disputed') THEN
+                       jsonb_build_object('paid',p.total,'invoice',i.number,'disputed',p.status='disputed',
+                        'refundStatus',CASE WHEN f.denied THEN 'denied' ELSE f.status END,
+                        'refundAmount',CASE WHEN f.denied OR f.status='failed' THEN f.amount ELSE p.refunded END,
+                        'payoutStatus',t.status,'payoutAmount',t.amount-greatest(t.reversed,p.reverse_due),
+                        'releaseAfter',t.release_after,'settled',p.decision IS NOT NULL AND p.decision<>'dismissed')
                      WHEN p.status='authorised' THEN jsonb_build_object('reserved',p.total)
                      WHEN p.status='voided' THEN jsonb_build_object('returned',p.total,
                        'returnBy',p.authorised_at+p.capture_minutes*60+864000)
                      ELSE '{}'::jsonb END
                      FROM payments p LEFT JOIN fee_invoices i ON i.payment_id=p.id
+                     LEFT JOIN transfers t ON t.payment_id=p.id
+                     LEFT JOIN LATERAL (SELECT status,denied FROM refunds WHERE payment_id=p.id
+                        ORDER BY created DESC,id DESC LIMIT 1) f ON true
                      WHERE p.request_id=ANY($1) AND p.checkout_env IS NOT NULL LIMIT 200")
                     .bind(&ids).fetch_all(db).await.map_err(db_error)?.into_iter().collect();
                 for r in rows {
@@ -86,6 +104,9 @@ pub async fn decorate(
                         r.as_object_mut()
                             .unwrap()
                             .extend(receipt.as_object().unwrap().clone());
+                        if r["paid"].is_number() && r["settled"] != true && r["disputed"] != true {
+                            r["cancelQuote"] = json!(super::refunds::quote(r, now()));
+                        }
                     }
                 }
             }
@@ -315,7 +336,7 @@ async fn outcome(db: &PgPool, id: &str, player: &str) -> Result<Value> {
         "voided" if c.mode == "approve_first" => json!({"state":"voided","amount":c.total,
             "returnBy":return_by(c.authorised_at.ok_or(DB)?,c.capture_minutes)}),
         "voided" => json!({"state":"voided"}),
-        "captured" => {
+        "captured" | "disputed" | "partly_refunded" | "refunded" => {
             let invoice: String =
                 sqlx::query_scalar("SELECT number FROM fee_invoices WHERE payment_id=$1")
                     .bind(id)
@@ -679,6 +700,13 @@ async fn complete(
         SELECT p.id,p.coach,p.coach_share,'pending',coalesce(p.slot+3600,r.expires)+259200,$2,$2
         FROM payments p JOIN coach_requests r ON r.id=p.request_id WHERE p.id=$1 RETURNING id,release_after")
         .bind(&c.id).bind(at).fetch_one(&mut *tx).await.map_err(db_error)?;
+    sqlx::query("UPDATE payments SET settle_at=$2,lease_until=$3 WHERE id=$1")
+        .bind(&c.id)
+        .bind(release_after)
+        .bind(at + 90)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
     sqlx::query("SELECT issue_fee_invoice($1,$2)")
         .bind(&c.id)
         .bind(at)
@@ -698,13 +726,28 @@ async fn complete(
         Backend::Fake(p) => p.create_held_transfer(req).await,
         Backend::Test(p) => p.create_held_transfer(req).await,
     };
+    let mut tx = db.begin().await.map_err(db_error)?;
+    sqlx::query("UPDATE payments SET lease_until=NULL WHERE id=$1 AND lease_until=$2")
+        .bind(&c.id)
+        .bind(at + 90)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
     if let Ok(t) = transfer {
         sqlx::query("UPDATE transfers SET status='held',provider_transfer=$2,updated=$3 WHERE id=$1 AND status='pending'")
-            .bind(id).bind(t.transfer_id).bind(now()).execute(db).await.map_err(db_error)?;
+            .bind(id).bind(t.transfer_id).bind(now()).execute(&mut *tx).await.map_err(db_error)?;
     } else {
+        sqlx::query(
+            "UPDATE payments SET needs_recovery=true WHERE id=$1 AND EXISTS
+            (SELECT 1 FROM transfers WHERE payment_id=$1 AND status='pending')",
+        )
+        .bind(&c.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
         eprintln!("Held transfer pending reconciliation");
     }
-    Ok(())
+    tx.commit().await.map_err(db_error)
 }
 
 pub async fn handle(db: &PgPool, op: &str, me: &str, v: &Value, at: i64) -> Result<Value> {
@@ -782,7 +825,7 @@ pub async fn handle(db: &PgPool, op: &str, me: &str, v: &Value, at: i64) -> Resu
 
 async fn verified_event(
     mut req: Request<Body>,
-    provider: &razorpay::RazorpayProvider,
+    provider: &impl PaymentProvider,
 ) -> Result<(String, Value)> {
     if req.method() != Method::POST {
         return Err((405, "Method not allowed."));
@@ -808,11 +851,17 @@ async fn verified_event(
 }
 
 async fn receive(req: Request<Body>) -> Result<()> {
-    let Backend::Test(provider) = &config()?.backend else {
-        return Err(NOT_FOUND);
-    };
     let bad = (400, "Invalid event.");
-    let (event_id, data) = verified_event(req, provider).await?;
+    let (event_id, data) = match &config()?.backend {
+        Backend::Test(p) => verified_event(req, p.as_ref()).await?,
+        Backend::Fake(p) => verified_event(req, p).await?,
+    };
+    // Simulator IDs must never consume a test provider event.
+    let event_id = if mode() == "fake" {
+        format!("fake:{event_id}")
+    } else {
+        event_id
+    };
     let kind = data["event"]
         .as_str()
         .filter(|s| !s.is_empty() && s.len() <= 128 && !s.contains('\0'))
@@ -824,17 +873,7 @@ async fn receive(req: Request<Body>) -> Result<()> {
         "payment.authorized" | "payment.captured" | "payment.failed"
     ) || e["order_id"].is_null()
     {
-        sqlx::query(
-            "INSERT INTO payment_events(provider,event_id,kind,received_at,processed_at)
-            VALUES('razorpay',$1,$2,$3,$3) ON CONFLICT DO NOTHING",
-        )
-        .bind(event_id)
-        .bind(kind)
-        .bind(now())
-        .execute(db)
-        .await
-        .map_err(db_error)?;
-        return Ok(());
+        return super::events::receive(db, &event_id, kind, &data["payload"]).await;
     }
     if e["currency"] != "INR" {
         return Err(bad);
@@ -888,7 +927,7 @@ async fn sweep(db: &PgPool) -> Result<()> {
             }
         })
         .await;
-    Ok(())
+    super::refunds::sweep(db, at).await
 }
 
 pub fn start_worker() {

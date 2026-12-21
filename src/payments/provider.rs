@@ -44,6 +44,8 @@ pub struct ReleaseTransfer {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReverseTransfer {
+    pub reconcile_only: bool,
+    pub target: i64,
     pub transfer_id: String,
     pub amount: i64,
 }
@@ -62,6 +64,7 @@ pub struct Voided {
 }
 #[derive(Debug, Eq, PartialEq)]
 pub struct Refunded {
+    pub processed: bool,
     pub refund_id: String,
 }
 #[derive(Debug, Eq, PartialEq)]
@@ -79,6 +82,7 @@ pub struct Reversal {
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum ProviderError {
+    Uncertain,
     NotImplemented,
     InvalidSignature,
     SimulatedFailure,

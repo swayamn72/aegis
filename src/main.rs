@@ -119,7 +119,7 @@ fn response(status: StatusCode, mime: &str, body: impl Into<Body>) -> Response<B
 
 async fn serve(req: Request<Body>, peer: IpAddr) -> Result<Response<Body>, Infallible> {
     let result = if req.uri().path() == "/webhooks/razorpay"
-        && payments::payments_mode() == payments::Mode::Test
+        && payments::payments_mode() != payments::Mode::Off
     {
         Ok(payments::webhook(req).await)
     } else if req.uri().path() == "/api/profile" {
