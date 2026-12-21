@@ -31,7 +31,7 @@ function client() {
 }
 async function account(name) {
   const api=client(), password=randomUUID();
-  const r=await api('register',{username:name,password,birthDate:'1995-05-05'});
+  const r=await api('register',{username:name,password,birthDate:'1995-05-05',acceptTerms:true});
   assert.equal(r.status,200,JSON.stringify(r.body));
   return {api,name,password};
 }

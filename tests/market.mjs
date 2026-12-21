@@ -18,13 +18,21 @@ try {
       return {status:res.status(),body:await res.json()};
     };
     const password=randomUUID();
-    const login=await api('register',{username:name,password,birthDate:'1995-05-05'});
+    const login=await api('register',{username:name,password,birthDate:'1995-05-05',acceptTerms:true});
     assert.equal(login.status,200,JSON.stringify(login.body));
     assert.equal(login.body.token,undefined);
     assert.equal((await api('me')).body.username,name);
     return {p,api,name,password};
   }
   const coach=await client('NovaQA');
+  // Sign-up needs an explicit boolean agreement, and the accepted version is recorded.
+  for (const acceptTerms of [undefined,'on']) {
+    const refused=await coach.api('register',{username:'NoTerms'+coach.name.slice(-6),password:randomUUID(),birthDate:'1995-05-05',acceptTerms});
+    assert.equal(refused.status,400,'register without agreeing to the terms');
+  }
+  const consent=(await coach.api('export')).body.account;
+  assert.equal(consent.terms_version,'2026-12-21');
+  assert.ok(consent.terms_accepted_at>0);
   const a=await client('SkyQA');
   const b=await client('MiraQA');
   const slot=Math.ceil(Date.now()/60000)*60+86400;

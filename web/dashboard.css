@@ -231,3 +231,8 @@ body:has(#sheet[open]) { overflow: hidden; }
 .account-form [aria-controls=delete-account], .account-form [role=alert], .market-bar [role=alert] { color: var(--error); }
 .account-form :is([role=status],[role=alert]):empty { display: none; }
 #market .account-form input[aria-invalid] { border-color: var(--error); outline-color: var(--error); }
+
+/* Legal links at the foot of the profile menu */
+.legal-links { margin: var(--s4) 0 0; padding-top: var(--s3); border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--text-2); text-align: center; }
+.legal-links a { color: var(--text-2); }
+.legal-links a:hover { color: var(--text); }

@@ -66,7 +66,9 @@ export function recoveryText(username,codes) {
 function birthField() {
   const today=new Date().toISOString().slice(0,10);
   return `<label>Date of birth<input class="ds-input" name="birthDate" type="date" required min="1900-01-01" max="${today}" autocomplete="off" aria-describedby="birth-hint"></label>
-    <p id="birth-hint">You must be 18 or older. We only keep confirmation that you are, not your birth date.</p>`;
+    <p id="birth-hint">You must be 18 or older. We only keep confirmation that you are, not your birth date.</p>
+    <label class="terms-consent"><input type="checkbox" name="acceptTerms" required>
+      <span>I agree to the <a href="terms.html" target="_blank" rel="noopener">Terms</a>, the <a href="rules.html" target="_blank" rel="noopener">Community rules</a> and the <a href="privacy.html" target="_blank" rel="noopener">Privacy notice</a>.</span></label>`;
 }
 
 function accountChanged() {
@@ -591,6 +593,8 @@ export function mountMarket(root,profile,{start}={}) {
         errorMessage();
         try {
           const input=Object.fromEntries(new FormData(form));
+          if (mode==='register') input.acceptTerms=form.elements.acceptTerms.checked;
+          else delete input.acceptTerms;
           if (mode==='recover') {
             input.code=normalizeCode(input.code);
             delete input.confirm;

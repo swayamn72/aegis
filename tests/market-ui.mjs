@@ -37,6 +37,7 @@ async function profile(goal,handle) {
   await p.fill('input[name=username]',handle);
   await p.fill('input[name=password]',randomUUID());
   await p.fill('input[name=birthDate]','1995-05-05');
+  await p.check('input[name=acceptTerms]');
   await p.getByRole('button',{name:'Create account'}).click();
   assert.ok(await p.locator('.account-form').getByRole('button',{name:'Continue',exact:true}).isDisabled());
   await p.getByLabel('I saved them').check();

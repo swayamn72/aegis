@@ -32,7 +32,7 @@ function client() {
 }
 async function account(username, password = randomUUID()) {
   const api = client();
-  try { await api('register', {username, password, birthDate: '1996-05-05'}); }
+  try { await api('register', {username, password, birthDate: '1996-05-05', acceptTerms: true}); }
   catch (e) {
     if (!/409/.test(e.message)) throw e;
     throw new Error(`${username} already exists. The demo data looks seeded already.`);

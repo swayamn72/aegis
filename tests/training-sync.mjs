@@ -31,7 +31,7 @@ async function check(client,expected) {
 
 try {
   const original=await guest(first,'GuestOne');
-  await api(first,'market',{action:'register',...credentials,birthDate:'1995-05-05'});
+  await api(first,'market',{action:'register',...credentials,birthDate:'1995-05-05',acceptTerms:true});
   await check(first,original);
 
   const other=await guest(second,'GuestTwo');

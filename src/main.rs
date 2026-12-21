@@ -125,13 +125,14 @@ async fn serve_asset(path: &str) -> io::Result<Response<Body>> {
         &path[1..]
     };
     let mime = match name {
-        "index.html" => "text/html; charset=utf-8",
+        "index.html" | "terms.html" | "privacy.html" | "rules.html" | "refunds.html"
+        | "grievance.html" => "text/html; charset=utf-8",
         "app.js" | "storage.js" | "dashboard.js" | "home.js" | "planner.js" | "assistant.js"
         | "training.js" | "homework.js" | "reminders.js" | "chat.js" | "coaches.js"
         | "offers.js" | "coach-tools.js" | "session-chat.js" | "market.js" | "staff.js"
         | "teammates.js" => "text/javascript; charset=utf-8",
         "tokens.css" | "style.css" | "dashboard.css" | "home.css" | "coaches.css"
-        | "coach-tools.css" | "session-chat.css" | "teammates.css" | "staff.css" => {
+        | "coach-tools.css" | "session-chat.css" | "teammates.css" | "staff.css" | "legal.css" => {
             "text/css; charset=utf-8"
         }
         "logo.png" | "aegi.png" | "aegi-orange.png" | "aegi-yellow.png" | "aegi-red.png" => {
@@ -455,6 +456,12 @@ mod tests {
         for (path, mime) in [
             ("/staff.js", "text/javascript; charset=utf-8"),
             ("/staff.css", "text/css; charset=utf-8"),
+            ("/legal.css", "text/css; charset=utf-8"),
+            ("/terms.html", "text/html; charset=utf-8"),
+            ("/privacy.html", "text/html; charset=utf-8"),
+            ("/rules.html", "text/html; charset=utf-8"),
+            ("/refunds.html", "text/html; charset=utf-8"),
+            ("/grievance.html", "text/html; charset=utf-8"),
             ("/home.js", "text/javascript; charset=utf-8"),
             ("/home.css", "text/css; charset=utf-8"),
         ] {

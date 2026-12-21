@@ -22,7 +22,7 @@ function client(base) {
 }
 async function account(base,name) {
   const api=client(base);
-  assert.equal((await api('register',{username:name,password:randomUUID(),birthDate:'1995-05-05'})).status,200);
+  assert.equal((await api('register',{username:name,password:randomUUID(),birthDate:'1995-05-05',acceptTerms:true})).status,200);
   return api;
 }
 async function socket(base,ticket) {

@@ -6,7 +6,7 @@ const url='http://127.0.0.1:4198/api/market';
 // A larger test-server login budget also exercises remote revocation across several sessions.
 const extended=Number(process.env.AEGIS_LOGIN_PER_15_MIN)>=24;
 const tag=()=> 'SafeX'+randomUUID().slice(0,8);
-const signup=()=>({username:tag(),password:randomUUID(),birthDate:'1995-05-05'});
+const signup=()=>({username:tag(),password:randomUUID(),birthDate:'1995-05-05',acceptTerms:true});
 
 // Keep credentials and responses out of assertion messages.
 async function api(action,input={},auth={},expected=200) {

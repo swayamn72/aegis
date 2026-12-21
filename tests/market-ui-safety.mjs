@@ -55,6 +55,7 @@ async function profile(goal,handle) {
   await p.fill('input[name=username]',handle);
   await p.fill('input[name=password]',randomUUID());
   await p.fill('input[name=birthDate]','1995-05-05');
+  await p.check('input[name=acceptTerms]');
   await p.getByRole('button',{name:'Create account'}).click();
   await p.getByLabel('I saved them').check();
   await p.locator('.account-form').getByRole('button',{name:'Continue',exact:true}).click();
@@ -67,7 +68,7 @@ async function registrationLimit() {
   const client=await request.newContext();
   try {
     for (let i=3;i<=6;i++) {
-      const body=await api(client,'register',{username:'Limit'+run+i,password:randomUUID(),birthDate:'1995-05-05'},i===6?429:200);
+      const body=await api(client,'register',{username:'Limit'+run+i,password:randomUUID(),birthDate:'1995-05-05',acceptTerms:true},i===6?429:200);
       if (i===6) assert.equal(body.error,'Too many requests. Please try again later.');
     }
   } finally { await client.dispose(); }

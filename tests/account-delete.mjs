@@ -31,7 +31,7 @@ function client() {
 }
 async function account(name) {
   const api=client(), password=randomUUID();
-  const r=await api('register',{username:name,password,birthDate:'1995-05-05'});
+  const r=await api('register',{username:name,password,birthDate:'1995-05-05',acceptTerms:true});
   assert.equal(r.status,200,JSON.stringify(r.body));
   return {api,name,password};
 }
@@ -83,7 +83,7 @@ const gone=await player.api('delete_account',{password:player.password});
 assert.equal(gone.status,200,JSON.stringify(gone.body));
 assert.equal((await player.api('me')).body,null);
 assert.notEqual((await client()('login',{username:player.name,password:player.password})).status,200);
-assert.equal((await client()('register',{username:'delplayer',password:randomUUID(),birthDate:'1995-05-05'})).status,409);
+assert.equal((await client()('register',{username:'delplayer',password:randomUUID(),birthDate:'1995-05-05',acceptTerms:true})).status,409);
 
 // The coach keeps readable, neutral history. The open slot is bookable again.
 const reqs=(await coach.api('mine')).body.requests;

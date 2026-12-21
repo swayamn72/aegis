@@ -26,7 +26,7 @@ assert.deepEqual((await a('games')).games.map(g=>g.name),
 await a('team_card_get',{},401);
 await a('team_profile',{tag:'TeamNova'},401);
 for (const [api,username] of [[a,'TeamSky'],[b,'TeamNova'],[outsider,'TeamMira']]) {
-  await api('register',{username,password:api===a?password:randomUUID(),birthDate:'1995-05-05'});
+  await api('register',{username,password:api===a?password:randomUUID(),birthDate:'1995-05-05',acceptTerms:true});
 }
 const card={game:'moba',role:'support',rankBand:'mid',times:15,vibe:'focused',voice:true,mascot:'orange'};
 const links={instagram:'https://instagram.com/TeamSky',youtube:'https://youtube.com/@TeamSky',

@@ -34,7 +34,7 @@ function client() {
 const run=randomUUID().slice(0,8);
 async function account(prefix) {
   const api=client(),username=prefix+'_'+run,password=randomUUID();
-  const {recoveryCodes}=await api('register',{username,password,birthDate:'1995-05-05'});
+  const {recoveryCodes}=await api('register',{username,password,birthDate:'1995-05-05',acceptTerms:true});
   return {api,username,login:{username,password},code:recoveryCodes[0]};
 }
 

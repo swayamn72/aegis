@@ -14,8 +14,10 @@ BEGIN;
   SET LOCAL search_path = public;
 
   -- Registration cannot set verified. Only the operator can change it.
-  GRANT SELECT (id, username, username_key, password_hash, verified, created_at, adult_confirmed_at),
-        INSERT (id, username, username_key, password_hash, created_at, adult_confirmed_at),
+  GRANT SELECT (id, username, username_key, password_hash, verified, created_at, adult_confirmed_at,
+                terms_version, terms_accepted_at),
+        INSERT (id, username, username_key, password_hash, created_at, adult_confirmed_at,
+                terms_version, terms_accepted_at),
         UPDATE (adult_confirmed_at)
     ON account_users TO aegis_app;
   GRANT SELECT, INSERT, DELETE ON account_sessions TO aegis_app;

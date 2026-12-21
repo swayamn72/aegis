@@ -24,6 +24,12 @@ const WRONG_CODE: (u16, &str) = (401, "That code didn't work.");
 const SUSPENDED: (u16, &str) = (403, "This account is suspended. Contact support.");
 const SIGN_IN: (u16, &str) = (401, "Sign in to continue.");
 const BAD_BIRTH_DATE: (u16, &str) = (400, "Enter a valid date of birth.");
+/// The Terms and Privacy notice version shown at sign-up (web/terms.html, web/privacy.html).
+pub const TERMS_VERSION: &str = "2026-12-21";
+const NEED_TERMS: (u16, &str) = (
+    400,
+    "Agree to the Terms and Privacy notice to create an account.",
+);
 const UNDERAGE: (u16, &str) = (403, "Aegis accounts are for players 18 and older.");
 
 #[derive(serde::Serialize)]
@@ -131,6 +137,9 @@ pub async fn sign_in(
     match op {
         "register" => {
             let birth = body["birthDate"].as_str().unwrap_or_default();
+            if body["acceptTerms"] != Value::Bool(true) {
+                return Err(NEED_TERMS.into());
+            }
             Ok(register(db, name, password, birth, device, now).await?)
         }
         "recover" => {
@@ -162,14 +171,16 @@ async fn register(
     let id = Uuid::new_v4().to_string();
     let mut tx = db.begin().await.map_err(|_| FAILED)?;
     let added = sqlx::query(
-        "INSERT INTO account_users (id, username, username_key, password_hash, created_at, adult_confirmed_at)
-         VALUES ($1, $2, $3, $4, $5, $5) ON CONFLICT (username_key) DO NOTHING",
+        "INSERT INTO account_users (id, username, username_key, password_hash, created_at, adult_confirmed_at,
+             terms_version, terms_accepted_at)
+         VALUES ($1, $2, $3, $4, $5, $5, $6, $5) ON CONFLICT (username_key) DO NOTHING",
     )
     .bind(&id)
     .bind(username)
     .bind(username.to_ascii_lowercase())
     .bind(&hash)
     .bind(now)
+    .bind(TERMS_VERSION)
     .execute(&mut *tx)
     .await
     .map_err(|_| FAILED)?
@@ -599,7 +610,8 @@ pub async fn export(db: &PgPool, id: &str, body: &Value) -> Outcome {
     let mut data = sqlx::query_scalar::<_, Value>(
         "SELECT jsonb_build_object(
             'account', jsonb_build_object('id',u.id,'username',u.username,'verified',u.verified,'created_at',u.created_at,
-                'suspended_at',u.suspended_at,'suspended_reason',u.suspended_reason)
+                'suspended_at',u.suspended_at,'suspended_reason',u.suspended_reason,
+                'terms_version',u.terms_version,'terms_accepted_at',u.terms_accepted_at)
                 || coalesce((SELECT jsonb_build_object('staff_since',added_at) FROM staff WHERE account_id=u.id),'{}'::jsonb),
             'recovery', (SELECT jsonb_build_object('remaining',count(*) FILTER (WHERE used_at IS NULL),
                          'created',max(created)) FROM account_recovery_codes WHERE account_id=u.id),
