@@ -104,3 +104,35 @@
   .directory .dir-grid { grid-template-columns:minmax(0,1fr); }
   .directory .dir-card { padding:14px; }
 }
+
+.directory .dir-actions { flex-wrap:wrap; }
+.directory .dir-top,.directory .dir-actions,.offer-sky { width:100%; }
+.directory .dir-actions button { flex:1; min-height:44px; padding:6px 10px; }
+.offer-sky {
+  display:flex; align-items:center; gap:10px; padding:10px 5%; border-radius:24px;
+  background:linear-gradient(#231c5515,#231c5566),url('./sky.webp') center 52% / cover;
+}
+.directory .offer-sky img,.offer-pose { width:88px; height:88px; object-fit:contain; background:none; border-radius:0; }
+.offer-sky h2 { background:white; color:var(--page); border-radius:20px; padding:12px 16px; box-shadow:0 5px #33238b36; }
+.directory .dir-who :is(strong,h2),.directory .dir-head h2 { overflow-wrap:anywhere; }
+.dir-head .dir-badge { margin-left:6px; background:var(--gold); color:var(--page); }
+#market :is(.offer-list,.offer-card,.order-body) { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; min-width:0; overflow-wrap:anywhere; }
+#market :is(.offer-card,.order-body,.dir-request) {
+  padding:16px; border-radius:18px; background:var(--surface); border:1px solid var(--edge);
+}
+#market .dir-request { border:2px solid var(--mint); }
+#market :is(.offer-card,.order-body) p { margin:0; white-space:pre-wrap; }
+#market :is(.offer-card,.order-body) :is(a,strong),.earnings,.dir-total { color:var(--mint); }
+#market .order-body progress { width:100%; accent-color:var(--mint); }
+#market .order-body button { min-height:44px; }
+#market .coach-tools select { display:block; margin-top:6px; width:100%; padding:10px; font:inherit; border:1px solid var(--edge); border-radius:12px; color:var(--ink); }
+.focus-picks { display:flex; flex-wrap:wrap; gap:12px; border:0; }
+#market :is(.focus-picks label,.active-pick) { display:flex; align-items:center; gap:6px; }
+#market .coach-tools input[type=checkbox] { width:22px; min-height:22px; margin:0; padding:0; accent-color:var(--mint); }
+#market .coach-tools .heading { flex-wrap:wrap; gap:8px; }
+#market :is(.dir-request,.offer-card,.order-body) .error:empty { display:none; }
+#market .coach-tools :is(.request,.request-top,.actions) { min-width:0; overflow-wrap:anywhere; }
+#market .coach-tools .actions { flex-wrap:wrap; }
+#market .coach-tools .focus-picks { grid-template-columns:repeat(2,minmax(0,1fr)); }
+#market .coach-tools :is(.actions,.heading) button { padding-inline:8px; min-height:44px; }
+#market .coach-tools { grid-template-columns:minmax(0,1fr); }

@@ -8,7 +8,7 @@ const files = [
   'aegi-play.webp', 'aegi-sleep.webp', 'aegi-think.webp', 'aegi-cheer.webp',
   'icon-teammates.webp', 'icon-coaching.webp', 'icon-pro.webp', 'icon-teach.webp',
   'dashboard.css', 'dashboard.js', 'training.js', 'planner.js', 'chat.js', 'assistant.js', 'homework.js',
-  'market.js', 'coaches.js', 'coaches.css', 'coach-tools.js', 'coach-tools.css', 'session-chat.js', 'session-chat.css',
+  'market.js', 'coaches.js', 'offers.js', 'coaches.css', 'coach-tools.js', 'coach-tools.css', 'session-chat.js', 'session-chat.css',
   'teammates.js', 'teammates.css',
   'dm-sans.woff2', 'dm-sans-LICENSE.txt', 'controls.ttf', 'controls-LICENSE.txt',
   'logo.png', 'aegi.png', 'aegi-orange.png', 'aegi-yellow.png', 'aegi-red.png',

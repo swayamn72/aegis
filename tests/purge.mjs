@@ -47,11 +47,12 @@ const rejected=await account('PurgeReject');
 const hour=Math.ceil(Date.now()/3600000)*3600;
 const slots=[hour+86400,hour+90000,hour+93600];
 assert.equal((await coach('apply',{...app,slots})).status,200);
-cli('approve','PurgeCoach');
+const paused=await coach('offer',{title:'Old plan',game:'other',kind:'weekly_plan',format:'solo',price:200,units:2,active:false});
+assert.equal(paused.status,200);
 cli('verify','PurgeCoach');
 assert.equal((await rejected('apply',{...app,slots:[hour+86400]})).status,200);
 cli('reject','PurgeReject');
-const coachId=(await plain('browse')).body.coaches[0].id;
+const coachId=(await plain('browse')).body.coaches.find(c=>c.tag==='PurgeCoach').id;
 
 const ids={};
 for (const [name,api,slot] of [['plain',plain,slots[0]],['report',reporter,slots[1]],['review',reviewer,slots[2]]]) {
@@ -65,6 +66,7 @@ for (const [name,api,slot] of [['plain',plain,slots[0]],['report',reporter,slots
 assert.equal((await reporter('report',{requestId:ids.report,reason:'other'})).status,200);
 // Review needs a finished session: move it two hours back first.
 psql(`UPDATE coach_requests SET slot=${hour-7200} WHERE id='${ids.review}'`);
+for (const api of [coach,reviewer]) assert.equal((await api('unit',{id:ids.review,op:'done'})).status,200);
 assert.equal((await reviewer('review',{id:ids.review,rating:5,text:'Great'})).status,200);
 
 const card={game:'moba',role:'flex',rankBand:'mid',times:5,vibe:'focused',voice:true,mascot:'blue',visible:true};
@@ -76,13 +78,15 @@ assert.equal((await plain('team_post_create',post)).status,200);
 
 // Fresh data: nothing to purge yet.
 const fresh=cli('purge','--dry-run');
-for (const key of ['coach_requests','session_messages','coach_profiles','verification_log','team_posts'])
+for (const key of ['coach_requests','session_messages','coach_profiles','verification_log','team_posts','expired_orders','offers'])
   assert.equal(fresh[key],0,key+' purged too early');
 
 // Age everything past its retention window.
 const old=(Math.floor(Date.now()/3600000)-100*24)*3600;
 psql(`UPDATE team_posts SET created=${old}-1209600, expires=${old} WHERE id='${expired.body.id}'`);
-psql(`UPDATE coach_requests SET slot=${old}`);
+psql(`UPDATE offers SET updated=${old} WHERE id='${paused.body.id}'`);
+psql(`UPDATE coach_requests SET slot=${old},expires=${old},completed_at=least(completed_at,${old})
+  WHERE id IN ('${ids.plain}','${ids.report}','${ids.review}')`);
 psql(`UPDATE coach_profiles SET updated=${old} WHERE status='rejected'`);
 psql(`UPDATE verification_log SET changed_at=now()-interval '13 months'`);
 psql(`UPDATE account_sessions SET expires_at=${old} WHERE account_id=(SELECT id FROM account_users WHERE username='PurgePlain')`);
@@ -94,6 +98,9 @@ console.log('dry run',JSON.stringify(preview));
 console.log('purged ',JSON.stringify(done));
 for (const key of Object.keys(done)) assert.equal(done[key],preview[key],'dry run differs for '+key);
 assert.equal(done.team_posts,1);
+assert.equal(done.offers,1);
+assert.equal(done.expired_orders,2);
+assert.equal(count(`FROM offers WHERE id='${paused.body.id}'`),0);
 assert.equal(count('FROM team_posts'),1);
 
 // Plain request goes with its chat and holds. Reported one stays whole. Reviewed one keeps its row.

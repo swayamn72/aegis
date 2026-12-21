@@ -127,3 +127,7 @@ Cap journal and database logs by size and time (start at 100 MB each, 7 days). L
 - [ ] Test migration and read-only startup checks with least-privilege roles. Examine query plans and load on representative data.
 - [ ] Prove off-site recovery, refusal of existing targets, retention cleanup and rollback. Assign an alert responder.
 - [ ] Approve privacy, recovery, reporting, blocking, moderation and evidence review procedures. Complete two-browser and authorized device checks from HANDOFF.md. Keep paid calls and billing off.
+
+### Offers (0015)
+
+Coaching goes live on publication. Use `reject TAG` to hide a seller and `approve TAG` to restore them. Inspect private pro proof with `pending`, then use `pro-approve TAG` or `pro-reject TAG`. Verification stays separate. No payments are collected. Check fee snapshots, legacy game mappings and the expiry and offers counts in the purge preview. Purge removes unreferenced inactive offers after 30 days. Order history ages from completion, expiry, slot or creation in that order. Recording links and feedback are private to participants and cleared on closure.

@@ -38,6 +38,8 @@ async function profile(goal,handle) {
   await p.fill('input[name=password]',randomUUID());
   await p.fill('input[name=birthDate]','1995-05-05');
   await p.getByRole('button',{name:'Create account'}).click();
+  await p.getByLabel('I saved them').check();
+  await p.locator('.account-form').getByRole('button',{name:'Continue',exact:true}).click();
   await p.getByText('@'+handle).waitFor();
   const api=async(action,params={})=>{const r=await p.request.post(base+'/api/market',{data:{action,...params}});return {status:r.status(),body:await r.json().catch(()=>null)};};
   return {ctx,p,api,errors,handle};
@@ -47,12 +49,13 @@ try {
   const coach=await profile('teach','Nova'+run);
   const player=await profile('coach','Sky'+run);
   await snap(player.p,'player-empty-directory');
-  assert.equal((await player.api('browse')).body.coaches.length,0);
+  const listingForCoach=async()=> (await player.api('browse')).body.coaches.find(c=>c.tag===coach.handle);
+  assert.equal(await listingForCoach(),undefined);
 
   // Coach fills the application form, sees validation, previews, submits.
   const c=coach.p;
-  await c.getByRole('button',{name:'Become a coach'}).first().click();
-  await c.getByRole('button',{name:'Review application'}).click();
+  await c.getByRole('button',{name:'Seller tools'}).first().click();
+  await c.getByRole('button',{name:'Preview profile'}).click();
   await c.getByText('Please fix these before continuing:').waitFor();
   await snap(c,'coach-validation');
   const slot=Math.ceil(Date.now()/3600000)*3600+86400;
@@ -61,23 +64,22 @@ try {
   await c.fill('#coach-specialty','Aim and crosshair placement');
   await c.fill('#coach-bio','<b>Calm</b> VOD reviews for new players.');
   await c.fill('#coach-achievement','Regional finalist');
-  await c.fill('#coach-evidence','Private proof link for reviewers');
-  await c.fill('#coach-solo','400');
-  await c.fill('#coach-team','0');
   await c.fill('#coach-slot-0',local(slot));
   await c.click('#coach-add-slot');
   await c.fill('#coach-slot-1',local(slot+7200));
-  await c.getByRole('button',{name:'Review application'}).click();
-  await c.getByText('Check your application').waitFor();
+  await c.getByRole('button',{name:'Preview profile'}).click();
+  await c.getByText('Check your profile').waitFor();
   await snap(c,'coach-preview');
-  await c.getByRole('button',{name:'Send for review'}).click();
-  await c.getByText('Sent for review').first().waitFor();
+  await c.getByRole('button',{name:'Publish profile'}).click();
+  await c.getByRole('button',{name:'Add offer'}).click();
+  await c.fill('input[name=title]','Solo session');
+  await c.selectOption('select[name=game]','other');
+  await c.fill('input[name=price]','400');
+  await c.getByText('You receive ₹340 after 15% commission').waitFor();
+  await c.getByRole('button',{name:'Save offer'}).click();
+  await c.getByRole('heading',{name:'Solo session'}).waitFor();
   await snap(c,'coach-submitted');
-  assert.equal((await player.api('browse')).body.coaches.length,0,'pending listing must stay hidden');
-
-  // Operator approves via CLI (no public admin route), then verifies separately.
-  admin('approve',coach.handle);
-  let listing=(await player.api('browse')).body.coaches[0];
+  const listing=await listingForCoach();
   assert.equal(listing.tag,coach.handle);
   assert.equal(listing.verified,false);
   assert.equal(listing.evidence,undefined,'evidence must stay private');
@@ -86,19 +88,23 @@ try {
   // Player browses, opens the listing, requests both times.
   const p=player.p;
   await p.getByRole('button',{name:'Coaches',exact:true}).first().click();
-  await p.locator('.dir-card').first().waitFor();
-  await p.locator('.dir-card .verified').waitFor();
+  await p.locator('.dir-card').filter({hasText:coach.handle}).waitFor();
+  await p.locator('.dir-card').filter({hasText:coach.handle}).locator('.verified').waitFor();
   assert.equal(await p.locator('.dir-bio').count(),0);
   await snap(p,'player-directory');
   for (const index of [0,1]) {
-    await p.locator('.dir-card').first().click();
+    await p.locator('.dir-card').filter({hasText:coach.handle}).click();
     assert.equal(await p.locator('.dir-bio').textContent(),'<b>Calm</b> VOD reviews for new players.','bio must render as text');
+    await p.getByRole('button',{name:'Book',exact:true}).click();
+    await p.getByText('Aegis service fee (5%) · ₹20').waitFor();
+    await p.getByText('You pay ₹420').waitFor();
+    await p.getByText('No payment is taken yet.').waitFor();
     // A requested time leaves the directory, so the second pass sees one time left.
     await p.locator('input[name=dir-slot]').first().waitFor({state:'attached'});
     assert.equal(await p.locator('input[name=dir-slot]').count(),2-index);
     await p.locator('input[name=dir-slot]').first().check();
     await snap(p,'player-request-'+index);
-    await p.getByRole('button',{name:'Send request'}).click();
+    await p.getByRole('button',{name:'Request booking'}).click();
     await p.getByText('Request sent').waitFor();
     await p.getByRole('button',{name:'Coaches',exact:true}).first().click();
   }
@@ -144,15 +150,48 @@ try {
   await snap(c,'coach-chat');
   assert.equal((await player.api('post',{id:accepted.id,text:'x'.repeat(5000)})).status,400,'overlong message rejected');
 
+  // Proof and the pro decision are independent of verification.
+  const tools=async()=>{
+    await c.click('nav [data-view=coaches]');
+    await c.getByRole('button',{name:'Seller tools'}).click();
+  };
+  await tools();
+  await c.getByLabel('Private proof for Aegis staff').fill('Finalist · private replay');
+  await c.getByRole('button',{name:'Submit proof'}).click();
+  await c.getByText(/Pro status · pending/).waitFor();
+  admin('pro-approve',coach.handle);
+  await tools();
+  await c.getByRole('button',{name:'Add offer'}).click();
+  await c.selectOption('select[name=kind]','match_pack');
+  await c.fill('input[name=title]','Duo practice');
+  await c.selectOption('select[name=game]','other');
+  await c.selectOption('select[name=format]','duo');
+  await c.fill('input[name=units]','3');
+  await c.getByRole('button',{name:'Save offer'}).click();
+  await c.getByRole('heading',{name:'Duo practice'}).waitFor();
+  await p.click('nav [data-view=home]');
+  await p.click('#goals [data-goal=pro]');
+  await p.getByRole('heading',{name:'Play with a pro'}).waitFor();
+  const pro=p.locator('.dir-card').filter({hasText:coach.handle});
+  await pro.getByText('Pro',{exact:true}).waitFor();
+  await pro.locator('.verified').waitFor();
+  await pro.click();
+  await p.locator('.offer-card').filter({hasText:'Duo practice'}).getByRole('button',{name:'Book'}).click();
+  await p.getByText('Play on your own accounts. Account sharing and boosting are not allowed.').waitFor();
+  assert.equal(await p.getByText(/private replay/).count(),0);
+  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await snap(p,'pro-booking');
+
   // Badge revocation and sign-out.
   admin('unverify',coach.handle);
-  assert.equal((await player.api('browse')).body.coaches[0].verified,false);
+  assert.equal((await listingForCoach()).verified,false);
+  assert.equal((await listingForCoach()).pro,true);
   await p.getByRole('button',{name:'Sign out'}).click();
   await p.getByRole('button',{name:'Sign in',exact:true}).first().waitFor();
   assert.equal((await player.api('me')).body,null,'signed-out me is a guest');
   assert.equal((await player.api('mine')).status,401,'session cookie revoked');
   for (const who of [coach,player]) assert.deepEqual(who.errors,[],who.handle+' page errors');
-  console.log('UI flow passed: form validation, preview, review gate, verify/unverify, request, accept, decline, chat both ways, XSS-as-text, access checks, sign out.');
+  console.log('UI flow passed: form validation, preview, immediate publication, pro gating, verify/unverify, request, accept, decline, chat both ways, XSS-as-text, access checks, sign out.');
 } finally {
   await browser.close();
 }

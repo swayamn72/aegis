@@ -579,9 +579,10 @@ pub async fn export(db: &PgPool, id: &str, body: &Value) -> Outcome {
     let mut next = Value::Null;
     // Each seek has its own index. Limit before joining public participant names.
     for (field, query) in [
+        ("offers","SELECT id,to_jsonb(f)-'seller'-'legacy_price' FROM offers f
+           WHERE seller=$1 AND id>$2 ORDER BY id LIMIT $3"),
         ("requests",
-         "SELECT r.id, jsonb_build_object('id',r.id,'coach',c.username,'player',p.username,
-                 'slot',r.slot,'kind',r.kind,'price',r.price,'status',r.status,'created',r.created)
+         "SELECT r.id, (to_jsonb(r)-'coach_id'-'player_id') || jsonb_build_object('coach',c.username,'player',p.username)
           FROM (
             (SELECT * FROM coach_requests WHERE coach_id=$1 AND id>$2 ORDER BY id LIMIT $3)
             UNION ALL
@@ -639,6 +640,12 @@ pub async fn export(db: &PgPool, id: &str, body: &Value) -> Outcome {
             Vec::new()
         };
         data[field] = export_page(rows, field, &mut next);
+    }
+    // Existing download clients keep the profile header and ignore new top-level
+    // collections. Include the first offers page there while the API seeks the rest.
+    if after.is_null() && data["coach"].is_object() {
+        data["coach"]["offers"] = data["offers"].clone();
+        data["coach"]["more_offers"] = json!(!next["offers"].is_null());
     }
     if !next.is_null() {
         next["account"] = Value::String(id.to_owned());

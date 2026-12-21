@@ -127,7 +127,7 @@ async fn serve_asset(path: &str) -> io::Result<Response<Body>> {
         "index.html" => "text/html; charset=utf-8",
         "app.js" | "storage.js" | "dashboard.js" | "home.js" | "planner.js" | "assistant.js"
         | "training.js" | "homework.js" | "reminders.js" | "chat.js" | "coaches.js"
-        | "coach-tools.js" | "session-chat.js" | "market.js" | "teammates.js" => {
+        | "offers.js" | "coach-tools.js" | "session-chat.js" | "market.js" | "teammates.js" => {
             "text/javascript; charset=utf-8"
         }
         "style.css" | "dashboard.css" | "home.css" | "coaches.css" | "coach-tools.css"

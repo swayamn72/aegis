@@ -1,6 +1,9 @@
 use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, QueryBuilder};
 
+#[path = "offers.rs"]
+mod offers;
+
 type Fail = (u16, &'static str);
 type Res = Result<Value, Fail>;
 
@@ -11,7 +14,7 @@ const HORIZON: i64 = 90 * 86_400;
 const MAX_PRICE: i64 = 100_000;
 const MAX_SLOTS: usize = 12;
 const LIST_LIMIT: i64 = 200;
-const PAGE_SIZE: i64 = 24;
+const PAGE_SIZE: i64 = 20;
 const MAX_PAGE: i64 = 50;
 
 pub async fn handle(
@@ -25,30 +28,44 @@ pub async fn handle(
     match action {
         "browse" => browse(db, input, now, actor.map(|a| a.0)).await,
         "detail" => detail(db, input, actor.map(|a| a.0)).await,
-        "mine" => mine(db, auth()?, now).await,
+        "mine" => mine(db, auth()?, input, now).await,
         "apply" => apply(db, auth()?, input, now).await,
-        "request" => request(db, auth()?, input, now).await,
-        "respond" => respond(db, auth()?, input, now).await,
+        "request" => offers::request(db, auth()?.0, input, now).await,
+        "respond" | "unit" => offers::advance(db, auth()?.0, action, input, now).await,
+        "offer" | "offer_pause" | "offer_delete" | "pro_apply" => {
+            offers::manage(db, auth()?.0, action, input, now).await
+        }
+        "deliveries" => offers::deliveries(db, auth()?.0, input).await,
         "review" => leave_review(db, auth()?, input, now).await,
         _ => Err((404, "Unknown action.")),
     }
 }
 
-/// Local admin CLI only: moves a pending application to approved or rejected.
-pub async fn review(db: &PgPool, tag: &str, approve: bool) -> Res {
-    let status = if approve { "approved" } else { "rejected" };
+pub async fn review(db: &PgPool, tag: &str, cmd: &str) -> Res {
+    let status = if cmd.ends_with("approve") {
+        "approved"
+    } else {
+        "rejected"
+    };
+    let sql = match cmd {
+        "pro-approve" => {
+            "UPDATE coach_profiles SET pro_status=$1 WHERE username=$2 AND pro_status='pending' AND status='approved'"
+        }
+        "pro-reject" => {
+            "UPDATE coach_profiles SET pro_status=$1 WHERE username=$2 AND pro_status IN ('pending','approved')"
+        }
+        _ => "UPDATE coach_profiles SET status=$1 WHERE username=$2",
+    };
     let mut tx = db.begin().await.map_err(fail)?;
-    let changed = sqlx::query(
-        "UPDATE coach_profiles SET status = $1 WHERE username = $2 AND status = 'pending'",
-    )
-    .bind(status)
-    .bind(tag)
-    .execute(&mut *tx)
-    .await
-    .map_err(fail)?
-    .rows_affected();
+    let changed = sqlx::query(sql)
+        .bind(status)
+        .bind(tag)
+        .execute(&mut *tx)
+        .await
+        .map_err(fail)?
+        .rows_affected();
     match changed {
-        0 => Err((404, "No pending application for that tag.")),
+        0 => Err((404, "No eligible profile for that tag.")),
         1 => {
             tx.commit().await.map_err(fail)?;
             Ok(json!({ "status": status }))
@@ -86,8 +103,9 @@ struct Listing {
     specialty: String,
     bio: String,
     achievement: String,
-    solo: i64,
-    team: i64,
+    price: i64,
+    pro: bool,
+    offer_game: String,
     slots: Vec<i64>,
     #[serde(rename = "reviewCount")]
     review_count: i64,
@@ -125,77 +143,85 @@ fn directory_query<'a>(
             .filter(|n| (1..=MAX_PAGE).contains(n))
             .ok_or((400, "Choose a page size from 1 to 50."))?,
     };
-    // Aggregate once per candidate. An empty set of bookable hours yields NULL.
-    let mut q = QueryBuilder::new(
-        "SELECT p.account_id AS id, p.username AS tag, u.verified, p.game, p.language,
-                p.specialty, p.bio, p.achievement, p.solo, p.team, a.slots, p.updated,
-                p.review_count, p.rating_sum
-         FROM coach_profiles p JOIN account_users u ON u.id = p.account_id
-         CROSS JOIN LATERAL (
-             SELECT array_agg(s ORDER BY s) AS slots FROM unnest(p.slots) AS s
-             WHERE s > ",
-    );
-    q.push_bind(now)
-        .push(
-            " AND NOT EXISTS (
-                 SELECT 1 FROM reserved_slots r WHERE r.account_id = p.account_id
-                 AND r.during && int8range(s, s + ",
-        )
-        .push_bind(HOUR)
-        .push(
-            "))
-         ) a WHERE p.status = 'approved' AND a.slots IS NOT NULL",
-        );
-    if let Some(me) = viewer {
-        q.push(" AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker = ")
-            .push_bind(me)
-            .push(
-                " AND blocked = p.account_id)
-                    AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocked = ",
-            )
-            .push_bind(me)
-            .push(" AND blocker = p.account_id)");
+    let sort = match input.get("sort").map(Value::as_str) {
+        None | Some(Some("newest")) => "p.updated",
+        Some(Some("rating")) => "coalesce(p.rating_sum*1000000/nullif(p.review_count,0),0)",
+        Some(Some("price")) => "-o.price",
+        _ => return Err((400, "Choose a sort order.")),
+    };
+    let mut q=QueryBuilder::new(format!(
+        "SELECT p.account_id AS id,p.username AS tag,u.verified,p.game,p.language,
+         p.specialty,p.bio,p.achievement,p.pro_status='approved' AS pro,o.price,o.game AS offer_game,
+         p.review_count,p.rating_sum,{sort} AS updated,
+         ARRAY(SELECT s FROM unnest(p.slots) s WHERE s > "));
+    q.push_bind(now).push(" AND NOT EXISTS (SELECT 1 FROM reserved_slots r
+        WHERE r.account_id=p.account_id AND r.during && int8range(s,s+3600)) ORDER BY s LIMIT 12) AS slots
+        FROM coach_profiles p JOIN account_users u ON u.id=p.account_id");
+    // For price order, seek directly in offer_by_price. Compare against the
+    // cheapest matching offer before the cursor so a seller cannot repeat.
+    let by_price = sort == "-o.price";
+    if by_price {
+        q.push(" JOIN offers o ON o.seller=p.account_id WHERE p.status='approved' AND o.active AND o.id=(SELECT f.id");
+    } else {
+        q.push(" CROSS JOIN LATERAL (SELECT f.price,f.game");
     }
-    // Keep equality and seek predicates usable even with generic prepared plans.
-    for (key, clause) in [
-        ("game", " AND p.game = "),
-        ("language", " AND p.language = "),
-    ] {
-        if input.get(key).is_some() {
-            let err = "Enter a game or language of 1–40 characters.";
-            let value = text(input, key, 40, err)?;
-            if value.contains('\0') {
-                return Err((400, err));
-            }
-            q.push(clause).push_bind(value);
+    q.push(
+        " FROM offers f JOIN games g ON g.slug=f.game AND g.active
+        WHERE f.seller=p.account_id AND f.active",
+    );
+    if input["kind"] == "match_pack" {
+        q.push(" AND f.kind='match_pack' AND p.pro_status='approved'");
+    } else {
+        q.push(" AND f.kind<>'match_pack'");
+        if input.get("kind").is_some() {
+            let kind = offers::kind(input)?;
+            q.push(" AND f.kind=").push_bind(kind);
         }
     }
-    if input.get("kind").is_some() || input.get("budget").is_some() {
-        let cost = match input.get("kind").map(Value::as_str) {
-            None => "LEAST(NULLIF(p.solo, 0), NULLIF(p.team, 0))",
-            Some(Some("solo")) => "p.solo",
-            Some(Some("team")) => "p.team",
-            _ => return Err((400, "Choose a solo or team session.")),
-        };
-        let budget = if input.get("budget").is_some() {
-            price(input, "budget")?
-        } else {
-            MAX_PRICE
-        };
-        q.push(" AND ")
-            .push(cost)
-            .push(" BETWEEN 1 AND ")
-            .push_bind(budget);
+    if input.get("game").is_some() {
+        q.push(" AND f.game=")
+            .push_bind(text(input, "game", 40, "Choose a game.")?);
     }
+    if input.get("format").is_some() {
+        q.push(" AND f.format=").push_bind(offers::format(input)?);
+    }
+    if input.get("focus").is_some() {
+        let tag = text(input, "focus", 20, "Choose a focus.")?;
+        if !offers::FOCUS.contains(&tag) {
+            return Err((400, "Choose a focus."));
+        }
+        q.push(" AND ").push_bind(tag).push("=ANY(f.focus)");
+    }
+    for (key, op) in [("budget", " AND f.price<="), ("min", " AND f.price>=")] {
+        if input.get(key).is_some() {
+            q.push(op).push_bind(price(input, key)?);
+        }
+    }
+    q.push(" ORDER BY f.price,f.id LIMIT 1)");
+    if !by_price {
+        q.push(" o WHERE p.status='approved'");
+    }
+    if let Some(me) = viewer {
+        q.push(" AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=")
+            .push_bind(me)
+            .push(" AND blocked=p.account_id) AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocked=")
+            .push_bind(me)
+            .push(" AND blocker=p.account_id)");
+    }
+    if input.get("language").is_some() {
+        q.push(" AND p.language=")
+            .push_bind(text(input, "language", 40, "Enter a language.")?);
+    }
+    let tie = if by_price { "o.seller" } else { "p.account_id" };
     if let Some(cursor) = input.get("cursor") {
-        let (updated, id) = decode_cursor(cursor)?;
-        q.push(" AND (p.updated, p.account_id) < (")
-            .push_bind(updated)
-            .push(", ")
+        let (key, id) = decode_cursor(cursor)?;
+        q.push(format!(" AND ({sort},{tie})<("))
+            .push_bind(key)
+            .push(",")
             .push_bind(id)
             .push(")");
     }
-    q.push(" ORDER BY p.updated DESC, p.account_id DESC LIMIT ")
+    q.push(format!(" ORDER BY {sort} DESC,{tie} DESC LIMIT "))
         .push_bind(limit + 1);
     Ok((q, limit as usize))
 }
@@ -231,7 +257,9 @@ fn page(mut coaches: Vec<Listing>, limit: usize) -> Value {
 async fn browse(db: &PgPool, input: &Value, now: i64, viewer: Option<&str>) -> Res {
     let (mut q, limit) = directory_query(input, now, viewer)?;
     let rows = q.build_query_as().fetch_all(db).await.map_err(fail)?;
-    Ok(page(rows, limit))
+    let mut data = page(rows, limit);
+    data["fees"] = offers::fees();
+    Ok(data)
 }
 
 async fn detail(db: &PgPool, input: &Value, viewer: Option<&str>) -> Res {
@@ -239,13 +267,15 @@ async fn detail(db: &PgPool, input: &Value, viewer: Option<&str>) -> Res {
     if coach.contains('\0') {
         return Err((400, "Choose a coach."));
     }
-    let (sum, count, reviews): (i64, i64, Vec<Value>) = sqlx::query_as(
+    let (sum,count,reviews,items):(i64,i64,Vec<Value>,Vec<Value>) = sqlx::query_as(
         "SELECT p.rating_sum, p.review_count, ARRAY(
              SELECT jsonb_build_object('tag', u.username, 'rating', r.rating, 'text', r.text)
              FROM reviews r JOIN account_users u ON u.id = r.player
              WHERE r.coach = p.account_id
              ORDER BY r.created DESC, r.request_id DESC LIMIT 10
-         ) FROM coach_profiles p WHERE p.account_id = $1 AND p.status = 'approved'
+         ), ARRAY(SELECT to_jsonb(f)-'legacy_price' FROM offers f JOIN games g ON g.slug=f.game AND g.active
+             WHERE f.seller=p.account_id AND f.active AND (f.kind<>'match_pack' OR p.pro_status='approved')
+             ORDER BY f.price,f.id LIMIT 12) FROM coach_profiles p WHERE p.account_id = $1 AND p.status = 'approved'
          AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker = $2 AND blocked = p.account_id)
          AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocked = $2 AND blocker = p.account_id)",
     )
@@ -255,7 +285,9 @@ async fn detail(db: &PgPool, input: &Value, viewer: Option<&str>) -> Res {
     .await
     .map_err(fail)?
     .ok_or((404, "That coach isn't available."))?;
-    Ok(json!({ "rating": average(sum, count), "reviewCount": count, "reviews": reviews }))
+    Ok(
+        json!({ "rating": average(sum, count), "reviewCount": count, "reviews": reviews,"offers":items,"fees":offers::fees() }),
+    )
 }
 
 // Session end must be strictly past and no more than 30 days ago.
@@ -283,12 +315,12 @@ fn review_input(input: &Value) -> Result<(&str, i16, &str), Fail> {
 async fn leave_review(db: &PgPool, (me, _): (&str, &str), input: &Value, now: i64) -> Res {
     let (id, rating, comment) = review_input(input)?;
     let slots = review_slots(now);
-    // One atomic statement. Only a new review increments the counters, never the seek key.
+    // Only a new review increments the counters.
     let (eligible, saved): (bool, bool) = sqlx::query_as(
         "WITH eligible AS (
              SELECT id, coach_id, player_id FROM coach_requests
-             WHERE id = $1 AND player_id = $2 AND coach_id <> $2 AND status = 'accepted'
-               AND slot >= $3 AND slot < $4
+             WHERE id = $1 AND player_id = $2 AND coach_id <> $2 AND ((offer_kind IS NULL AND status='accepted' AND slot >= $3 AND slot < $4)
+                OR (status='completed' AND completed_at >= $3+3600))
                AND EXISTS (SELECT 1 FROM coach_profiles WHERE account_id = coach_id)
          ), added AS (
              INSERT INTO reviews (request_id, coach, player, rating, text, created)
@@ -313,7 +345,7 @@ async fn leave_review(db: &PgPool, (me, _): (&str, &str), input: &Value, now: i6
     if !eligible {
         return Err((
             403,
-            "Only the player can review an accepted session within 30 days after it ends.",
+            "Only the player can review a completed order within 30 days.",
         ));
     }
     if !saved {
@@ -322,97 +354,53 @@ async fn leave_review(db: &PgPool, (me, _): (&str, &str), input: &Value, now: i6
     Ok(json!({ "reviewed": true }))
 }
 
-async fn mine(db: &PgPool, (me, _): (&str, &str), now: i64) -> Res {
-    type Application = (
-        String,
-        String,
-        String,
-        String,
-        String,
-        String,
-        String,
-        i64,
-        i64,
-        Vec<i64>,
-        String,
-    );
-    let application: Option<Application> =
-        sqlx::query_as(
-            "SELECT username, game, language, specialty, bio, achievement, evidence, solo, team, slots, status
-             FROM coach_profiles WHERE account_id = $1",
-        )
-        .bind(me)
-        .fetch_optional(db)
-        .await
-        .map_err(fail)?;
-    let application = application.map(
-        |(
-            tag,
-            game,
-            language,
-            specialty,
-            bio,
-            achievement,
-            evidence,
-            solo,
-            team,
-            slots,
-            status,
-        )| {
-            json!({
-                "id": me, "tag": tag, "game": game, "language": language, "specialty": specialty,
-                "bio": bio, "achievement": achievement, "evidence": evidence,
-                "solo": solo, "team": team, "slots": slots, "status": status,
-            })
-        },
-    );
-    type RequestRow = (
-        String,
-        String,
-        bool,
-        String,
-        bool,
-        i64,
-        String,
-        i64,
-        String,
-        bool,
-        bool,
-    );
-    let rows: Vec<RequestRow> = sqlx::query_as(
-        "SELECT r.id, pu.username, pu.verified, cu.username, cu.verified,
-                r.slot, r.kind, r.price, r.status, r.coach_id = $1,
-                (EXISTS (SELECT 1 FROM reviews WHERE request_id = r.id)
-                 OR NOT EXISTS (SELECT 1 FROM coach_profiles WHERE account_id = r.coach_id))
-         FROM coach_requests r
-         JOIN account_users pu ON pu.id = r.player_id
-         JOIN account_users cu ON cu.id = r.coach_id
-         WHERE r.coach_id = $1 OR r.player_id = $1
-         ORDER BY r.slot DESC
-         LIMIT $2",
-    )
-    .bind(me)
-    .bind(LIST_LIMIT)
-    .fetch_all(db)
-    .await
-    .map_err(fail)?;
-    let requests: Vec<Value> = rows
-        .into_iter()
-        .map(|(id, player, player_verified, coach, coach_verified, slot, kind, price, status, incoming, reviewed)| {
-            json!({
-                "id": id, "player": player, "playerVerified": player_verified,
-                "coach": coach, "coachVerified": coach_verified,
-                "slot": slot, "kind": kind, "price": price, "status": status, "incoming": incoming,
-                "canReview": !incoming && !reviewed && status == "accepted" && review_slots(now).contains(&slot),
-            })
-        })
-        .collect();
-    Ok(json!({ "application": application, "requests": requests }))
+async fn mine(db: &PgPool, (me, _): (&str, &str), input: &Value, now: i64) -> Res {
+    offers::expire(db, me, now).await?;
+    let application:Option<Value>=sqlx::query_scalar("SELECT (to_jsonb(p)-'account_id') ||
+        jsonb_build_object('id',account_id,'tag',username) FROM coach_profiles p WHERE account_id=$1")
+        .bind(me).fetch_optional(db).await.map_err(fail)?;
+    let (created, id) = if let Some(cursor) = input.get("cursor") {
+        decode_cursor(cursor)?
+    } else {
+        (i64::MAX, String::new())
+    };
+    let mut requests:Vec<Value>=sqlx::query_scalar(
+        "SELECT (to_jsonb(r)-'coach_id'-'player_id'-'deliveries') || jsonb_build_object(
+        'coach',cu.username,'player',pu.username,'coachVerified',cu.verified,'playerVerified',pu.verified,
+        'incoming',r.coach_id=$1,'canReview',r.player_id=$1 AND
+          ((r.status='completed' AND r.completed_at >= $2) OR
+           (r.offer_kind IS NULL AND r.status='accepted' AND r.slot >= $2-3600 AND r.slot < $3))
+          AND NOT EXISTS (SELECT 1 FROM reviews WHERE request_id=r.id)
+          AND EXISTS (SELECT 1 FROM coach_profiles WHERE account_id=r.coach_id))
+        FROM (
+          (SELECT * FROM coach_requests WHERE coach_id=$1 AND (created,id)<($4,$5)
+           ORDER BY created DESC,id DESC LIMIT $6)
+          UNION ALL
+          (SELECT * FROM coach_requests WHERE player_id=$1 AND (created,id)<($4,$5)
+           ORDER BY created DESC,id DESC LIMIT $6)
+        ) r JOIN account_users pu ON pu.id=r.player_id JOIN account_users cu ON cu.id=r.coach_id
+        ORDER BY r.created DESC,r.id DESC LIMIT $6")
+        .bind(me).bind(now-REVIEW_WINDOW).bind(now-HOUR).bind(created).bind(id).bind(LIST_LIMIT+1)
+        .fetch_all(db).await.map_err(fail)?;
+    let next = if requests.len() > LIST_LIMIT as usize {
+        requests.pop();
+        requests
+            .last()
+            .map(|r| encode_cursor(r["created"].as_i64().unwrap(), r["id"].as_str().unwrap()))
+    } else {
+        None
+    };
+    let mut data = offers::list(db, me, input).await?;
+    data["application"] = json!(application);
+    data["requests"] = json!(requests);
+    data["next"] = json!(next);
+    data["fees"] = offers::fees();
+    Ok(data)
 }
 
 fn text<'a>(input: &'a Value, key: &str, max: usize, err: &'static str) -> Result<&'a str, Fail> {
     let value = input[key].as_str().map(str::trim).unwrap_or("");
-    if value.is_empty() || value.chars().count() > max {
+    if value.contains('\0') || value.is_empty() || value.chars().count() > max {
         return Err((400, err));
     }
     Ok(value)
@@ -434,7 +422,7 @@ fn price(input: &Value, key: &str) -> Result<i64, Fail> {
 fn slots(input: &Value, now: i64) -> Result<Vec<i64>, Fail> {
     let bad = (
         400,
-        "Pick 1–12 future start times on the minute, at least an hour apart, within 90 days.",
+        "Pick up to 12 future start times on the minute, at least an hour apart, within 90 days.",
     );
     let raw = input["slots"].as_array().ok_or(bad)?;
     let mut slots = raw
@@ -443,7 +431,7 @@ fn slots(input: &Value, now: i64) -> Result<Vec<i64>, Fail> {
         .collect::<Option<Vec<_>>>()
         .ok_or(bad)?;
     slots.sort_unstable();
-    if !(1..=MAX_SLOTS).contains(&slots.len())
+    if slots.len() > MAX_SLOTS
         || slots
             .iter()
             .any(|&s| s % MINUTE != 0 || s <= now || s > now + HORIZON)
@@ -475,153 +463,43 @@ async fn apply(db: &PgPool, (me, name): (&str, &str), input: &Value, now: i64) -
         160,
         "Enter an achievement (up to 160 characters).",
     )?;
-    let evidence = text(
-        input,
-        "evidence",
-        300,
-        "Describe your evidence (up to 300 characters).",
-    )?;
-    let (solo, team) = (price(input, "solo")?, price(input, "team")?);
-    if solo == 0 && team == 0 {
-        return Err((400, "Offer solo or team sessions with a price."));
-    }
+    let evidence = if input.get("evidence").is_some() {
+        text(input, "evidence", 300, "Enter proof.")?
+    } else {
+        "-"
+    };
     let slots = slots(input, now)?;
-    sqlx::query(
-        "INSERT INTO coach_profiles
-         (account_id, username, game, language, specialty, bio, achievement, evidence, solo, team, slots, status, updated)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending', $12)
-         ON CONFLICT (account_id) DO UPDATE SET
-         username = EXCLUDED.username, game = EXCLUDED.game, language = EXCLUDED.language,
-         specialty = EXCLUDED.specialty, bio = EXCLUDED.bio, achievement = EXCLUDED.achievement,
-         evidence = EXCLUDED.evidence, solo = EXCLUDED.solo, team = EXCLUDED.team,
-         slots = EXCLUDED.slots, status = 'pending', updated = EXCLUDED.updated",
-    )
-    .bind(me)
-    .bind(name)
-    .bind(game)
-    .bind(language)
-    .bind(specialty)
-    .bind(bio)
-    .bind(achievement)
-    .bind(evidence)
-    .bind(solo)
-    .bind(team)
-    .bind(&slots)
-    .bind(now)
-    .execute(db)
-    .await
-    .map_err(fail)?;
-    Ok(json!({ "status": "pending" }))
-}
-
-async fn request(db: &PgPool, (me, _): (&str, &str), input: &Value, now: i64) -> Res {
-    let coach_id = input["coachId"].as_str().ok_or((400, "Choose a coach."))?;
-    let kind = input["kind"]
-        .as_str()
-        .filter(|k| matches!(*k, "solo" | "team"));
-    let kind = kind.ok_or((400, "Choose a solo or team session."))?;
-    let slot = input["slot"]
-        .as_i64()
-        .ok_or((400, "Choose an open time."))?;
-    if coach_id == me {
-        return Err((400, "You can't book a session with yourself."));
-    }
-    if slot <= now || slot > now + HORIZON {
-        return Err((409, "That time isn't open."));
-    }
     let mut tx = db.begin().await.map_err(fail)?;
-    // FOR SHARE keeps the listing from being edited mid-booking.
-    let price: Option<(i64, bool)> = sqlx::query_as(
-        "SELECT CASE WHEN $2 = 'solo' THEN solo ELSE team END, $3 = ANY(slots)
-         FROM coach_profiles WHERE account_id = $1 AND status = 'approved' FOR SHARE",
-    )
-    .bind(coach_id)
-    .bind(kind)
-    .bind(slot)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(fail)?;
-    let (price, listed) = price.ok_or((404, "That coach isn't available."))?;
-    if price <= 0 {
-        return Err((400, "This coach doesn't offer that session type."));
+    let saved=sqlx::query("INSERT INTO coach_profiles
+        (account_id,username,game,language,specialty,bio,achievement,evidence,solo,team,slots,status,updated)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,0,0,$9,'approved',$10)
+        ON CONFLICT (account_id) DO UPDATE SET game=excluded.game,language=excluded.language,
+        specialty=excluded.specialty,bio=excluded.bio,achievement=excluded.achievement,
+        slots=excluded.slots,updated=excluded.updated WHERE coach_profiles.status='approved'")
+        .bind(me).bind(name).bind(game).bind(language).bind(specialty).bind(bio).bind(achievement).bind(evidence)
+        .bind(slots).bind(now).execute(&mut *tx).await.map_err(fail)?;
+    if saved.rows_affected() == 0 {
+        return Err((403, "Staff have hidden this profile."));
     }
-    if !listed {
-        return Err((409, "That time isn't open."));
-    }
-    let id = uuid::Uuid::new_v4().to_string();
-    let inserted = sqlx::query(
-        "INSERT INTO coach_requests (id, coach_id, player_id, slot, kind, price, status, created)
-         SELECT $1, $2, $3, $4, $5, $6, 'pending', $7
-         WHERE NOT EXISTS (SELECT 1 FROM blocks WHERE blocker = $2 AND blocked = $3)
-           AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker = $3 AND blocked = $2)",
-    )
-    .bind(&id)
-    .bind(coach_id)
-    .bind(me)
-    .bind(slot)
-    .bind(kind)
-    .bind(price)
-    .bind(now)
-    .execute(&mut *tx)
-    .await
-    .map_err(fail)?;
-    if inserted.rows_affected() == 0 {
-        return Err((409, "This session isn't available."));
-    }
-    // The exclusion constraint rejects any overlap for either person, in any role.
-    sqlx::query("INSERT INTO reserved_slots (account_id, request_id, slot) VALUES ($1, $3, $4), ($2, $3, $4)")
-        .bind(coach_id)
-        .bind(me)
-        .bind(&id)
-        .bind(slot)
-        .execute(&mut *tx)
-        .await
-        .map_err(booked)?;
-    tx.commit().await.map_err(booked)?;
-    Ok(json!({ "status": "pending" }))
-}
-
-async fn respond(db: &PgPool, (me, _): (&str, &str), input: &Value, now: i64) -> Res {
-    let id = input["id"].as_str().ok_or((400, "Choose a request."))?;
-    let status = input["status"]
-        .as_str()
-        .filter(|s| matches!(*s, "accepted" | "declined"));
-    let status = status.ok_or((400, "Accept or decline the request."))?;
-    let mut tx = db.begin().await.map_err(fail)?;
-    // Row lock serialises racing answers.
-    let found: Option<(String, String, i64)> = sqlx::query_as(
-        "SELECT coach_id, status, slot FROM coach_requests WHERE id = $1 FOR UPDATE",
-    )
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(fail)?;
-    let (coach_id, current, slot) = found.ok_or((404, "Request not found."))?;
-    if coach_id != me {
-        return Err((403, "Only the coach can answer this request."));
-    }
-    if current != "pending" {
-        return Err((409, "This request was already answered."));
-    }
-    if status == "accepted" && slot <= now {
-        return Err((409, "This request's time has passed."));
-    }
-    sqlx::query("UPDATE coach_requests SET status = $1 WHERE id = $2")
-        .bind(status)
-        .bind(id)
-        .execute(&mut *tx)
-        .await
-        .map_err(fail)?;
-    if status == "declined" {
-        // Free the hour for both people.
-        sqlx::query("DELETE FROM reserved_slots WHERE request_id = $1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await
-            .map_err(fail)?;
+    // Older clients create a first pair of single sessions with their profile.
+    if input.get("solo").is_some() || input.get("team").is_some() {
+        for (format, title) in [("solo", "Solo session"), ("team", "Team session")] {
+            let amount = price(input, format)?;
+            if amount == 0 {
+                continue;
+            }
+            if !(50..=50000).contains(&amount) {
+                return Err((400, "Choose a price from ₹50 to ₹50,000."));
+            }
+            sqlx::query("INSERT INTO offers(seller,kind,title,game,format,units,price,valid_days,updated)
+              SELECT $1,'session',$2,coalesce((SELECT slug FROM games WHERE slug=$3 AND active),'other'),$4,1,$5,30,$6
+              WHERE NOT EXISTS (SELECT 1 FROM offers WHERE seller=$1 AND format=$4 AND kind='session' AND NOT deleted)
+              AND (SELECT count(*) FROM offers WHERE seller=$1 AND active)<12")
+              .bind(me).bind(title).bind(game).bind(format).bind(amount).bind(now).execute(&mut *tx).await.map_err(fail)?;
+        }
     }
     tx.commit().await.map_err(fail)?;
-    Ok(json!({ "status": status }))
+    Ok(json!({"status":"approved"}))
 }
 
 #[cfg(test)]
@@ -663,8 +541,9 @@ mod tests {
             specialty: "C".into(),
             bio: "D".into(),
             achievement: "E".into(),
-            solo: 100,
-            team: 0,
+            price: 100,
+            pro: false,
+            offer_game: "other".into(),
             slots: vec![H],
             review_count: 12,
             rating_sum: 55,
@@ -728,15 +607,15 @@ mod tests {
     #[test]
     fn directory_bounds() {
         let size = |input: Value| directory_query(&input, NOW, None).map(|(_, limit)| limit);
-        assert_eq!(size(json!({})), Ok(24));
+        assert_eq!(size(json!({})), Ok(20));
         assert_eq!(
-            size(json!({"limit": 1, "kind": "team", "budget": 0})),
+            size(json!({"limit": 1, "format": "team", "budget": 0})),
             Ok(1)
         );
         assert_eq!(
             size(json!({
                 "limit": 50, "game": "界".repeat(40), "language": " English ",
-                "kind": "solo", "budget": MAX_PRICE, "cursor": "a".repeat(48)
+                "format": "solo", "budget": MAX_PRICE, "cursor": "a".repeat(48)
             })),
             Ok(50)
         );
@@ -788,7 +667,6 @@ mod tests {
             json!(thirteen),
             json!([H as f64 + 0.5]),
             json!(["soon"]),
-            json!([]),
             json!(H),
         ] {
             assert_eq!(slots(&with(bad), NOW).unwrap_err().0, 400);
@@ -823,7 +701,19 @@ mod tests {
     async fn auth_required_before_db() {
         // A lazy pool never connects, so this needs no database.
         let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
-        for action in ["mine", "apply", "request", "respond", "review"] {
+        for action in [
+            "mine",
+            "apply",
+            "request",
+            "respond",
+            "review",
+            "offer",
+            "offer_pause",
+            "offer_delete",
+            "pro_apply",
+            "unit",
+            "deliveries",
+        ] {
             assert_eq!(
                 handle(&db, action, None, &json!({}), NOW)
                     .await

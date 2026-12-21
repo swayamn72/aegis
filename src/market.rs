@@ -149,17 +149,17 @@ pub async fn admin(cmd: &str, args: &[String]) -> Outcome {
     }
     let tag = args.first().map(String::as_str).unwrap_or_default();
     if cmd == "pending" {
-        let pending:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c) FROM coach_profiles c WHERE status='pending' ORDER BY updated LIMIT 100")
+        let pending:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c) FROM coach_profiles c WHERE pro_status='pending' ORDER BY updated LIMIT 100")
             .fetch_all(db).await.map_err(|_|DB_ERROR)?;
         return Ok(json!(pending));
     }
-    if matches!(cmd, "approve" | "reject") {
-        return coaches::review(db, tag, cmd == "approve").await;
+    if matches!(cmd, "approve" | "reject" | "pro-approve" | "pro-reject") {
+        return coaches::review(db, tag, cmd).await;
     }
     if !matches!(cmd, "verify" | "unverify") {
         return Err((
             400,
-            "Use pending, approve, reject, verify, unverify, reports, resolve, games, game-add, game-hide or game-show.",
+            "Use pending, pro-approve, pro-reject, approve, reject, verify, unverify, reports, resolve, games, game-add, game-hide or game-show.",
         ));
     }
     let verified = cmd == "verify";
@@ -193,6 +193,7 @@ async fn action(
     // Share the existing per-IP and per-session write budget.
     let bucket = match op {
         "recover" | "refresh" => "login",
+        "offer" | "offer_pause" | "offer_delete" | "pro_apply" | "unit" => "post",
         "recovery_regenerate" | "device_revoke" | "logout_all" => "post",
         "team_card_save" | "team_invite" | "team_respond" | "team_post" | "team_post_create"
         | "team_post_close" => "post",
@@ -269,7 +270,7 @@ async fn action(
             // Authorize and write in one statement. Distinguish denial from throttling.
             let (allowed, sent): (bool, bool) = sqlx::query_as(
                 "WITH allowed AS (
-                    SELECT id FROM coach_requests r WHERE id=$1 AND status='accepted'
+                    SELECT id FROM coach_requests r WHERE id=$1 AND status='accepted' AND (expires IS NULL OR expires>$4)
                     AND (coach_id=$2 OR player_id=$2)
                     AND EXISTS (SELECT 1 FROM account_users WHERE username_key IS NOT NULL
                         AND id=CASE WHEN r.coach_id=$2 THEN r.player_id ELSE r.coach_id END)
@@ -298,10 +299,10 @@ async fn action(
         }
         let (blocked, read_only): (bool, bool) = sqlx::query_as(
             "SELECT EXISTS(SELECT 1 FROM blocks WHERE blocker=$2 AND blocked=u.id),
-                    r.status='cancelled' OR u.username_key IS NULL
+                    r.status<>'accepted' OR coalesce(r.expires <= extract(epoch from now()),false) OR u.username_key IS NULL
              FROM coach_requests r JOIN account_users u
                ON u.id=CASE WHEN r.coach_id=$2 THEN r.player_id ELSE r.coach_id END
-             WHERE r.id=$1 AND r.status IN ('accepted','cancelled') AND (coach_id=$2 OR player_id=$2)",
+             WHERE r.id=$1 AND r.status IN ('accepted','cancelled','expired','completed') AND (coach_id=$2 OR player_id=$2)",
         )
         .bind(room).bind(&id).fetch_optional(db).await.map_err(|_| DB_ERROR)?
         .ok_or((403, "Only participants in an accepted session can chat."))?;

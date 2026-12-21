@@ -31,15 +31,16 @@ try {
   const details={game:'Practice',language:'English',specialty:'Teamwork',bio:'Review sessions',
     achievement:'Club finalist',evidence:'Private notes',solo:400,team:800,slots:[slot,slot+7200]};
   assert.equal((await coach.api('apply',details)).status,200);
-  assert.equal((await a.api('browse')).body.coaches.length,0);
-  admin('approve',coach.name);
-  const listing=(await a.api('browse')).body.coaches[0];
+  const find=async()=> (await a.api('browse')).body.coaches.find(c=>c.tag===coach.name);
+  const listing=await find();
+  assert.ok(listing);
+  const offer=(await a.api('detail',{coachId:listing.id})).body.offers.find(f=>f.format==='solo');
   assert.equal(listing.verified,false);
   assert.equal(listing.evidence,undefined);
   admin('verify',coach.name);
-  assert.equal((await a.api('browse')).body.coaches[0].verified,true);
+  assert.equal((await find()).verified,true);
   const players=[a,b];
-  const results=await Promise.all(players.map(c=>c.api('request',{coachId:listing.id,kind:'solo',slot})));
+  const results=await Promise.all(players.map(c=>c.api('request',{coachId:listing.id,offerId:offer.id,slot})));
   assert.deepEqual(results.map(r=>r.status).sort(),[200,409],JSON.stringify(results));
   const winner=players[results.findIndex(r=>r.status===200)];
   const outsider=players.find(c=>c!==winner);
@@ -60,7 +61,7 @@ try {
   assert.equal((await update)[0].data,'refresh');
   socket.close();
   assert.equal((await winner.api('messages',{id})).body.messages[0].text,'Practice at 8');
-  console.log('Passed review, badge, slot collision, chat access, WebSocket and message persistence.');
+  console.log('Passed immediate publication, badge, slot collision, chat access, WebSocket and message persistence.');
   const p=winner.p;
   await p.goto(base);
   for(const value of ['coach','focused','evening']) {
@@ -76,20 +77,28 @@ try {
   await p.getByText('Practice at 8',{exact:true}).waitFor();
   await p.click('nav [data-view=home]');
   admin('unverify',coach.name);
-  assert.equal((await a.api('browse')).body.coaches[0].verified,false);
+  assert.equal((await find()).verified,false);
   await winner.api('logout');
   assert.equal((await winner.api('mine')).status,401);
   assert.equal((await winner.api('login',{username:winner.name,password:winner.password})).status,200);
+  // No slot conflict can mask a race for the player's last pending request.
+  const vod=await coach.api('offer',{kind:'gameplay_review',game:'other',format:'solo',
+    title:'Replay check',price:100,turnaround_days:2,units:1});
+  assert.equal(vod.status,200);
+  const pending=await Promise.all(Array.from({length:6},()=>winner.api('request',{coachId:listing.id,offerId:vod.body.id})));
+  assert.deepEqual(pending.map(r=>r.status).sort(),[200,200,200,200,200,409]);
+  for (const {status,body} of pending) if (status===200)
+    assert.equal((await winner.api('respond',{id:body.id,status:'cancelled'})).status,200);
   const times=[];
   const start=performance.now();
   await Promise.all(Array.from({length:10},async()=>{
     for(let i=0;i<20;i++){
       const begin=performance.now();
       const res=await fetch(base+'/api/market',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"action":"browse"}'});
-      assert.equal((await res.json()).coaches.length,1);
+      assert.ok((await res.json()).coaches.some(c=>c.tag===coach.name));
       times.push(performance.now()-begin);
     }
   }));
   times.sort((x,y)=>x-y);
-  console.log('200 local directory reads, concurrency 10, one listing, debug binary.',Math.round(200000/(performance.now()-start)),'requests/s, p95',times[189].toFixed(1),'ms');
+  console.log('200 local directory reads, concurrency 10, debug binary.',Math.round(200000/(performance.now()-start)),'requests/s, p95',times[189].toFixed(1),'ms');
 } finally {await browser.close();}

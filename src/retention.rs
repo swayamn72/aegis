@@ -96,14 +96,14 @@ async fn sweep(
 
 // Seek past retained requests. Lock parents first to exclude new FK references,
 // then check reports in a fresh READ COMMITTED snapshot before touching chat.
-const ROOMS: &str = "SELECT id, slot FROM coach_requests r
-    WHERE (slot, id) > ($1, $2) AND slot <= $3
+const ROOMS: &str = "SELECT id, coalesce(completed_at,expires,slot,created) FROM coach_requests r
+    WHERE (coalesce(completed_at,expires,slot,created), id) > ($1, $2) AND coalesce(completed_at,expires,slot,created) <= $3
     AND NOT EXISTS (SELECT 1 FROM reports WHERE request_id = r.id AND status = 'open')
     AND (EXISTS (SELECT 1 FROM session_messages WHERE room = r.id)
          OR EXISTS (SELECT 1 FROM reserved_slots WHERE request_id = r.id)
          OR (NOT EXISTS (SELECT 1 FROM reviews WHERE request_id = r.id)
              AND NOT EXISTS (SELECT 1 FROM reports WHERE request_id = r.id)))
-    ORDER BY slot, id LIMIT 500 FOR UPDATE SKIP LOCKED";
+    ORDER BY coalesce(completed_at,expires,slot,created), id LIMIT 500 FOR UPDATE SKIP LOCKED";
 const CHILDREN: &str = "WITH eligible AS (
         SELECT id FROM coach_requests r WHERE id = ANY($1)
         AND NOT EXISTS (SELECT 1 FROM reports WHERE request_id = r.id AND status = 'open')
@@ -111,13 +111,13 @@ const CHILDREN: &str = "WITH eligible AS (
         SELECT seq FROM session_messages WHERE room IN (SELECT id FROM eligible)
         LIMIT $2 FOR UPDATE SKIP LOCKED
     ), holds AS MATERIALIZED (
-        SELECT request_id, account_id FROM reserved_slots
+        SELECT request_id, account_id, slot FROM reserved_slots
         WHERE request_id IN (SELECT id FROM eligible) LIMIT $2 FOR UPDATE SKIP LOCKED
     ), messages AS (
         DELETE FROM session_messages m USING chat c WHERE m.seq = c.seq RETURNING 1
     ), slots AS (
         DELETE FROM reserved_slots s USING holds h
-        WHERE s.request_id = h.request_id AND s.account_id = h.account_id RETURNING 1
+        WHERE s.request_id = h.request_id AND s.account_id = h.account_id AND s.slot=h.slot RETURNING 1
     ) SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM slots)";
 
 // Never rely on cascades for a large room or for children skipped under lock.
@@ -206,10 +206,10 @@ const PREVIEW: &str = "WITH
         SELECT reporter, target, request_id, status FROM public.reports
         WHERE status = 'open' OR coalesce(resolved_at, created) >= $1),
     expired AS NOT MATERIALIZED (
-        SELECT id FROM public.coach_requests r WHERE slot <= $1
+        SELECT id FROM public.coach_requests r WHERE coalesce(completed_at,expires,slot,created) <= $1
         AND NOT EXISTS (SELECT 1 FROM reports WHERE request_id = r.id AND status = 'open')),
     coach_requests AS NOT MATERIALIZED (
-        SELECT coach_id, player_id FROM public.coach_requests r WHERE slot > $1
+        SELECT coach_id,player_id,offer_id FROM public.coach_requests r WHERE coalesce(completed_at,expires,slot,created) > $1
         OR EXISTS (SELECT 1 FROM reports WHERE request_id = r.id)
         OR EXISTS (SELECT 1 FROM reviews WHERE request_id = r.id)),
     session_messages AS NOT MATERIALIZED (
@@ -233,12 +233,40 @@ const PREVIEW: &str = "WITH
         (SELECT count(*) FROM public.session_messages WHERE room IN (SELECT id FROM expired)),
         (SELECT count(*) FROM public.reserved_slots WHERE request_id IN (SELECT id FROM expired)),";
 
+async fn expire(db: &PgPool, preview: bool, now: i64) -> Result<i64, sqlx::Error> {
+    if preview {
+        return sqlx::query_scalar(
+            "SELECT count(*) FROM coach_requests WHERE status='accepted' AND expires<=$1",
+        )
+        .bind(now)
+        .fetch_one(db)
+        .await;
+    }
+    let mut total = 0;
+    loop {
+        let n = sqlx::query(
+            "UPDATE coach_requests SET status='expired' WHERE id IN
+            (SELECT id FROM coach_requests WHERE status='accepted' AND expires<=$1
+             ORDER BY expires,id LIMIT $2 FOR UPDATE SKIP LOCKED)",
+        )
+        .bind(now)
+        .bind(BATCH)
+        .execute(db)
+        .await?
+        .rows_affected() as i64;
+        total += n;
+        if n < BATCH {
+            return Ok(total);
+        }
+    }
+}
+
 pub async fn purge(db: &PgPool, preview: bool) -> Result<Value, sqlx::Error> {
     let now = sqlx::query_scalar("SELECT floor(extract(epoch FROM now()))::bigint")
         .fetch_one(db)
         .await?;
     let c = Cutoffs::new(now);
-    let mut counts = json!({});
+    let mut counts = json!({"expired_orders":expire(db,preview,now).await?});
     let ended = format!("status <> 'accepted' AND {TEAM_END} < $1");
     for (table, key, order, filter, cutoff) in [
         (
@@ -294,8 +322,13 @@ pub async fn purge(db: &PgPool, preview: bool) -> Result<Value, sqlx::Error> {
             .await?
             .into();
     }
-    let (requests, messages, slots, users) = if preview {
-        let sql = format!("{PREVIEW} (SELECT count(*) FROM account_users u WHERE {UNUSED})");
+    let (requests, messages, slots, users, offers) = if preview {
+        let sql = format!(
+            "{PREVIEW} (SELECT count(*) FROM account_users u WHERE {UNUSED}),
+            (SELECT count(*) FROM offers f WHERE NOT active AND updated<$3
+             AND EXISTS(SELECT 1 FROM coach_profiles WHERE account_id=f.seller)
+             AND NOT EXISTS(SELECT 1 FROM coach_requests WHERE offer_id=f.id))"
+        );
         sqlx::query_as(&sql)
             .bind(c.history)
             .bind(c.now)
@@ -305,8 +338,20 @@ pub async fn purge(db: &PgPool, preview: bool) -> Result<Value, sqlx::Error> {
             .await?
     } else {
         let (requests, messages, slots) = history(db, c.history).await?;
-        (requests, messages, slots, placeholders(db).await?)
+        let offers = sweep(
+            db,
+            false,
+            "offers",
+            "id",
+            "updated",
+            "NOT active AND updated<$1
+            AND NOT EXISTS(SELECT 1 FROM coach_requests WHERE offer_id=offers.id)",
+            c.rejected,
+        )
+        .await?;
+        (requests, messages, slots, placeholders(db).await?, offers)
     };
+    counts["offers"] = offers.into();
     counts["coach_requests"] = requests.into();
     counts["session_messages"] = messages.into();
     counts["reserved_slots"] = slots.into();
