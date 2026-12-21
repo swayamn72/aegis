@@ -78,7 +78,7 @@ assert.equal((await plain('team_post_create',post)).status,200);
 
 // Fresh data: nothing to purge yet.
 const fresh=cli('purge','--dry-run');
-for (const key of ['coach_requests','session_messages','coach_profiles','verification_log','team_posts','expired_orders','offers'])
+for (const key of ['coach_requests','session_messages','coach_profiles','verification_log','staff_actions','suspended_refresh','team_posts','expired_orders','offers'])
   assert.equal(fresh[key],0,key+' purged too early');
 
 // Age everything past its retention window.
@@ -89,6 +89,12 @@ psql(`UPDATE coach_requests SET slot=${old},expires=${old},completed_at=least(co
   WHERE id IN ('${ids.plain}','${ids.report}','${ids.review}')`);
 psql(`UPDATE coach_profiles SET updated=${old} WHERE status='rejected'`);
 psql(`UPDATE verification_log SET changed_at=now()-interval '13 months'`);
+psql(`INSERT INTO suspended_refresh(fingerprint,account_id,expires)
+      SELECT sha256('expired'::bytea),id,${old} FROM account_users WHERE username='PurgeReject'`);
+psql(`UPDATE staff_actions SET at=extract(epoch FROM now()-interval '25 months')::bigint
+      WHERE target_name='PurgeReject' AND action='reject'`);
+psql(`UPDATE staff_actions SET at=extract(epoch FROM now()-interval '23 months')::bigint
+      WHERE target_name='PurgeCoach' AND action='verify'`);
 psql(`UPDATE account_sessions SET expires_at=${old} WHERE account_id=(SELECT id FROM account_users WHERE username='PurgePlain')`);
 
 const preview=cli('purge','--dry-run');
@@ -97,6 +103,10 @@ const done=cli('purge');
 console.log('dry run',JSON.stringify(preview));
 console.log('purged ',JSON.stringify(done));
 for (const key of Object.keys(done)) assert.equal(done[key],preview[key],'dry run differs for '+key);
+assert.equal(done.suspended_refresh,1);
+assert.equal(done.staff_actions,1);
+assert.equal(count("FROM staff_actions WHERE target_name='PurgeCoach' AND action='verify'"),1);
+assert.equal(count("FROM staff_actions WHERE target_name='PurgeReject' AND action='reject'"),0);
 assert.equal(done.team_posts,1);
 assert.equal(done.offers,1);
 assert.equal(done.expired_orders,2);

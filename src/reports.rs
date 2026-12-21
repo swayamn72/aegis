@@ -99,7 +99,7 @@ pub async fn handle(db: &PgPool, op: &str, me: &str, input: &Value, now: i64) ->
         // Tag reports cover teammate matching only: a visible card or an invite between the pair.
         sqlx::query_scalar(
             "SELECT u.id FROM account_users u WHERE u.username_key=$1 AND u.id<>$2
-             AND (EXISTS (SELECT 1 FROM player_cards c WHERE c.account_id=u.id AND c.visible)
+             AND (EXISTS (SELECT 1 FROM player_cards c WHERE c.account_id=u.id AND c.visible AND u.suspended_at IS NULL)
                OR EXISTS (SELECT 1 FROM team_invites t WHERE least(t.sender,t.recipient)=least(u.id,$2)
                           AND greatest(t.sender,t.recipient)=greatest(u.id,$2)))",
         )
@@ -159,16 +159,7 @@ pub async fn resolve(db: &PgPool, raw: &str) -> Res {
         .ok()
         .filter(|&n| n > 0)
         .ok_or((400, "Use resolve ID."))?;
-    let result =
-        sqlx::query("UPDATE reports SET status = 'resolved' WHERE id = $1 AND status = 'open'")
-            .bind(id)
-            .execute(db)
-            .await
-            .map_err(|_| DB_ERROR)?;
-    if result.rows_affected() == 0 {
-        return Err((404, "Open report not found."));
-    }
-    Ok(json!({"id": id, "status": "resolved"}))
+    crate::staff::admin(db, "resolve", &id.to_string()).await
 }
 
 #[cfg(test)]

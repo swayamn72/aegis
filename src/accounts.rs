@@ -21,6 +21,7 @@ const COOLDOWN_SECS: i64 = 15 * 60;
 const FAILED: (u16, &str) = (500, "Something went wrong. Please try again.");
 const WRONG_LOGIN: (u16, &str) = (401, "Wrong username or password.");
 const WRONG_CODE: (u16, &str) = (401, "That code didn't work.");
+const SUSPENDED: (u16, &str) = (403, "This account is suspended. Contact support.");
 const SIGN_IN: (u16, &str) = (401, "Sign in to continue.");
 const BAD_BIRTH_DATE: (u16, &str) = (400, "Enter a valid date of birth.");
 const UNDERAGE: (u16, &str) = (403, "Aegis accounts are for players 18 and older.");
@@ -30,6 +31,8 @@ pub struct User {
     pub username: String,
     verified: bool,
     pub adult: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub staff: bool,
 }
 
 fn user_info(username: String, verified: bool, adult: bool) -> User {
@@ -37,6 +40,7 @@ fn user_info(username: String, verified: bool, adult: bool) -> User {
         username,
         verified,
         adult,
+        staff: false,
     }
 }
 
@@ -230,8 +234,8 @@ async fn login(
     }
     // An old password verified concurrently with a reset cannot open a session afterwards.
     let mut tx = db.begin().await.map_err(|_| FAILED)?;
-    let (id, name, verified, adult): (String, String, bool, bool) = sqlx::query_as(
-        "SELECT id, username, verified, adult_confirmed_at IS NOT NULL FROM account_users
+    let (id, name, verified, adult, suspended): (String, String, bool, bool, bool) = sqlx::query_as(
+        "SELECT id, username, verified, adult_confirmed_at IS NOT NULL, suspended_at IS NOT NULL FROM account_users
          WHERE username_key=$1 AND password_hash=$2 FOR UPDATE",
     )
     .bind(&key)
@@ -240,6 +244,9 @@ async fn login(
     .await
     .map_err(|_| FAILED)?
     .ok_or(WRONG_LOGIN)?;
+    if suspended {
+        return Err(SUSPENDED.into());
+    }
     clear_failures(&mut tx, &key).await?;
     let data = session(&mut tx, &id, user_info(name, verified, adult), device, now).await?;
     tx.commit().await.map_err(|_| FAILED)?;
@@ -305,8 +312,8 @@ async fn recover(
     let hash = hash_password(password).await?;
     let digest = code_hash(code);
     let mut tx = db.begin().await.map_err(|_| FAILED)?;
-    let account: Option<(String, String, bool, bool)> = sqlx::query_as(
-        "SELECT u.id, u.username, u.verified, u.adult_confirmed_at IS NOT NULL
+    let account: Option<(String, String, bool, bool, bool)> = sqlx::query_as(
+        "SELECT u.id, u.username, u.verified, u.adult_confirmed_at IS NOT NULL, u.suspended_at IS NOT NULL
          FROM account_users u JOIN account_recovery_codes c ON c.account_id=u.id
          WHERE u.username_key=$1 AND c.code_hash=$2 AND c.used_at IS NULL FOR UPDATE OF u",
     )
@@ -315,11 +322,14 @@ async fn recover(
     .fetch_optional(&mut *tx)
     .await
     .map_err(|_| FAILED)?;
-    let Some((id, name, verified, adult)) = account else {
+    let Some((id, name, verified, adult, suspended)) = account else {
         tx.rollback().await.map_err(|_| FAILED)?;
         prune_failures(db, now).await?;
         return Err(WRONG_CODE.into());
     };
+    if suspended {
+        return Err(SUSPENDED.into());
+    }
     let used = sqlx::query(
         "UPDATE account_recovery_codes SET used_at=$3
          WHERE account_id=$1 AND code_hash=$2 AND used_at IS NULL",
@@ -351,16 +361,27 @@ pub async fn resolve(
     token: &str,
     now: i64,
 ) -> Result<Option<(String, User)>, sqlx::Error> {
-    let row: Option<(String, String, bool, bool)> = sqlx::query_as(
-        "SELECT u.id, u.username, u.verified, u.adult_confirmed_at IS NOT NULL FROM account_sessions s
+    let row: Option<(String, String, bool, bool, bool)> = sqlx::query_as(
+        "SELECT u.id, u.username, u.verified, u.adult_confirmed_at IS NOT NULL,
+         EXISTS (SELECT 1 FROM staff WHERE account_id=u.id) FROM account_sessions s
          JOIN account_users u ON u.id = s.account_id
-         WHERE s.token_hash = $1 AND s.expires_at > $2",
+         WHERE s.token_hash = $1 AND s.expires_at > $2 AND u.suspended_at IS NULL",
     )
     .bind(token_hash(token))
     .bind(now)
     .fetch_optional(db)
     .await?;
-    Ok(row.map(|(id, name, verified, adult)| (id, user_info(name, verified, adult))))
+    Ok(row.map(|(id, name, verified, adult, staff)| {
+        (
+            id,
+            User {
+                username: name,
+                verified,
+                adult,
+                staff,
+            },
+        )
+    }))
 }
 
 // All family changes lock the account first. A waiter then sees the latest rotation
@@ -423,16 +444,30 @@ pub async fn refresh(db: &PgPool, body: &Value, native: bool, now: i64) -> Outco
     }
     let digest = token_hash(body["refreshToken"].as_str().ok_or(SIGN_IN)?);
     let mut tx = db.begin().await.map_err(|_| FAILED)?;
-    let (id, name, verified, adult, family): (String, String, bool, bool, String) = sqlx::query_as(
-        "SELECT u.id, u.username, u.verified, u.adult_confirmed_at IS NOT NULL, t.family
+    let row = sqlx::query_as::<_, (String, String, bool, bool, String, bool)>(
+        "SELECT u.id, u.username, u.verified, u.adult_confirmed_at IS NOT NULL, t.family, u.suspended_at IS NOT NULL
          FROM account_refresh_tokens t JOIN account_users u ON u.id=t.account_id
          WHERE t.token_hash=$1 FOR UPDATE OF u",
     )
     .bind(&digest)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| FAILED)?
-    .ok_or(SIGN_IN)?;
+    .map_err(|_| FAILED)?;
+    let Some((id, name, verified, adult, family, suspended)) = row else {
+        let denied: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM suspended_refresh
+            WHERE fingerprint=sha256($1::bytea) AND expires>$2)",
+        )
+        .bind(&digest)
+        .bind(now)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| FAILED)?;
+        return Err(if denied { SUSPENDED } else { SIGN_IN });
+    };
+    if suspended {
+        return Err(SUSPENDED);
+    }
     let active: Option<(i64, String)> = sqlx::query_as(
         "SELECT created, label FROM account_refresh_tokens
          WHERE token_hash=$1 AND revoked IS NULL AND expires>$2",
@@ -557,7 +592,9 @@ pub async fn export(db: &PgPool, id: &str, body: &Value) -> Outcome {
     let after = &body["after"];
     let mut data = sqlx::query_scalar::<_, Value>(
         "SELECT jsonb_build_object(
-            'account', jsonb_build_object('id',u.id,'username',u.username,'verified',u.verified,'created_at',u.created_at),
+            'account', jsonb_build_object('id',u.id,'username',u.username,'verified',u.verified,'created_at',u.created_at,
+                'suspended_at',u.suspended_at,'suspended_reason',u.suspended_reason)
+                || coalesce((SELECT jsonb_build_object('staff_since',added_at) FROM staff WHERE account_id=u.id),'{}'::jsonb),
             'recovery', (SELECT jsonb_build_object('remaining',count(*) FILTER (WHERE used_at IS NULL),
                          'created',max(created)) FROM account_recovery_codes WHERE account_id=u.id),
             'coach', (SELECT to_jsonb(p) FROM coach_profiles p WHERE p.account_id=u.id),

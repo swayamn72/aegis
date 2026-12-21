@@ -1,0 +1,274 @@
+import {icon, label, money, kinds} from './offers.js';
+
+const tabs=['Overview','Pro applications','Reports','Accounts','Log'];
+const metrics=[
+  ['pendingPros','Pending applications','trophy',1],
+  ['openReports','Open reports','flag',2],
+  ['suspended','Suspended accounts','lock',3],
+  ['sellers','Sellers','gamepad',3],
+  ['newPlayers','Signups · 7 days','users',3],
+];
+const when=at=>new Date(at*1000).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
+
+export function orderSummary(order) {
+  if (!order) return '';
+  return [order.title,kinds[order.kind] || label(order.kind),label(order.status),
+    order.slot && when(order.slot),money(order.price)].filter(Boolean).join(' · ');
+}
+
+export function confirmation(action,username) {
+  switch (action) {
+    case 'Revoke pro':
+    case 'Reject': return 'Reject @'+username+' for pro play? Any active match packs will pause.';
+    case 'Hide listing': return 'Hide @'+username+' from the coach directory?';
+    case 'Suspend': return 'Suspend @'+username+'? This signs them out everywhere, pauses offers and cancels pending bookings. Accepted orders stay open.';
+    default: return '';
+  }
+}
+
+function el(tag,cls='',text) {
+  const node=document.createElement(tag);
+  node.className=cls;
+  if (text!=null) node.textContent=text;
+  return node;
+}
+function box(cls,...children) {
+  const result=el('div',cls);
+  result.append(...children.filter(Boolean));
+  return result;
+}
+function button(text,click,cls='ds-btn') {
+  const b=el('button',cls,text);
+  b.type='button';
+  b.onclick=click;
+  return b;
+}
+function input(title,max,tag='input') {
+  const field=el(tag,'ds-input');
+  field.placeholder=title;
+  field.setAttribute('aria-label',title);
+  field.maxLength=max;
+  return field;
+}
+const muted=text=>el('p','ds-muted',text);
+const badge=(text,cls='')=>el('span','ds-badge '+cls,text);
+const row=(...items)=>box('staff-row',...items);
+const heading=text=>el('h3','ds-h2',text);
+const copy=text=>el('div','staff-copy',text);
+
+function audit(item) {
+  return box('staff-event',row(badge(label(item.action.replaceAll('-',' '))),
+    el('strong','',item.staff_name+(item.target_name?' → '+item.target_name:'')),muted(when(item.at))),
+    item.detail && copy(item.detail));
+}
+
+function report(item) {
+  return box('ds-stack',row(badge(label(item.reason),'gold'),badge(label(item.status)),
+    muted('#'+item.id+' · '+when(item.created))),
+    heading(item.reporterName+' → '+item.targetName),item.note && copy(item.note),
+    item.order && box('staff-context',icon('calendar'),copy(orderSummary(item.order))));
+}
+
+function badges(a) {
+  return row(a.staff && badge('Staff'),badge(a.verified?'Verified':'Unverified',a.verified?'success':''),
+    a.seller && badge(a.seller==='approved'?'Seller':'Listing hidden'),
+    a.pro && a.pro!=='none' && badge('Pro · '+a.pro,'gold'),
+    a.suspended && badge('Suspended','staff-danger'),
+    badge(a.openReports+' open report'+(a.openReports===1?'':'s')));
+}
+
+export function mountStaff(root,api) {
+  if (!document.querySelector('link[href="staff.css"]')) {
+    const link=el('link');
+    link.rel='stylesheet';
+    link.href='staff.css';
+    document.head.append(link);
+  }
+  root.className='staff ds-stack';
+  const bar=box('staff-tabs');
+  bar.setAttribute('role','group');
+  bar.setAttribute('aria-label','Staff tools');
+  const alert=el('div','ds-error');
+  alert.setAttribute('role','alert');
+  const status=el('div','ds-muted');
+  status.setAttribute('role','status');
+  const panel=box('ds-stack');
+  root.replaceChildren(row(icon('lock'),el('h2','ds-title','Staff')),bar,alert,status,panel);
+  let busy=false;
+
+  async function run(task) {
+    if (busy || !root.isConnected) return;
+    busy=true;
+    alert.textContent='';
+    status.textContent='Loading…';
+    root.setAttribute('aria-busy','true');
+    try {
+      const message=await task();
+      status.textContent=message || '';
+    } catch (error) {
+      status.textContent='';
+      alert.textContent=error.message;
+      if (error.message==='Access denied.') panel.replaceChildren();
+      alert.scrollIntoView({block:'nearest'});
+    } finally {
+      busy=false;
+      root.removeAttribute('aria-busy');
+    }
+  }
+
+  // The second click belongs to this specific account and operation.
+  function controls(username,items) {
+    const buttons=row(), confirm=box('staff-confirm ds-stack');
+    function reset() {
+      buttons.hidden=false;
+      confirm.replaceChildren();
+    }
+    for (const [name,save] of items) {
+      const prompt=confirmation(name,username);
+      const start=button(name,()=>{
+        if (busy) return;
+        if (!prompt) return run(save);
+        buttons.hidden=true;
+        const reason=name==='Suspend'?input('Required reason',200,'textarea'):null;
+        const commit=button('Confirm '+name.toLowerCase(),()=>run(async()=>{
+          if (reason && !reason.value.trim()) {
+            reason.focus();
+            throw new Error('Enter a suspension reason.');
+          }
+          const message=await save(reason?.value.trim());
+          reset();
+          return message;
+        }),'ds-btn staff-danger');
+        confirm.replaceChildren(copy(prompt));
+        if (reason) confirm.append(reason);
+        confirm.append(row(commit,button('Cancel',()=>{reset();start.focus();})));
+        (reason || commit).focus();
+      },'ds-btn'+(prompt?' staff-danger':name==='Approve'?' primary':''));
+      buttons.append(start);
+    }
+    return box('ds-stack',buttons,confirm);
+  }
+
+  function application(a) {
+    const note=input('Review note (optional)',500,'textarea');
+    const review=decision=>async()=>{
+      await api('staff_pro_review',{username:a.username,decision,note:note.value});
+      card.replaceChildren(heading('@'+a.username),badge(decision==='approve'?'Approved':'Rejected'));
+    };
+    const card=box('ds-card ds-stack',row(heading('@'+a.username),muted(when(a.applied))),
+      copy(a.game+' · '+a.specialty),copy(a.achievement),
+      box('staff-proof',row(icon('lock'),el('strong','','Private proof')),copy(a.proof)),note,
+      controls(a.username,[['Approve',review('approve')],['Reject',review('reject')]]));
+    return card;
+  }
+
+  function reportCard(item) {
+    const note=input('Resolution note (optional)',500);
+    const actions=row(button('Resolve',()=>run(async()=>{
+      await api('staff_resolve',{id:item.id,note:note.value});
+      card.replaceChildren(badge('Resolved #'+item.id,'success'));
+    }),'ds-btn primary'));
+    if (item.targetName!=='Deleted account') {
+      actions.append(button('Open account',()=>open(3,item.targetName)));
+    }
+    const card=box('ds-card ds-stack',report(item),note,actions);
+    return card;
+  }
+
+  async function queue(tab) {
+    const [op,field,render,empty]={
+      1:['staff_pros','pros',application,'No pending applications.'],
+      2:['staff_reports','reports',reportCard,'No open reports.'],
+      4:['staff_log','actions',audit,'No actions recorded.'],
+    }[tab];
+    const list=box(tab===4?'ds-card staff-log':'staff-grid');
+    const more=button('Load more',()=>run(()=>load(next)));
+    let next;
+    async function load(cursor) {
+      const data=await api(op,{[tab===1?'after':'before']:cursor});
+      list.append(...data[field].map(render));
+      if (!list.childElementCount) list.append(muted(empty));
+      next=data.next;
+      more.hidden=!next;
+    }
+    await load();
+    panel.replaceChildren(list,more);
+  }
+
+  async function accounts(initial) {
+    const query=input('Username starts with…',20);
+    query.type='search';
+    query.minLength=2;
+    query.required=true;
+    const form=el('form','staff-search');
+    const submit=button('Search',null,'ds-btn primary');
+    submit.type='submit';
+    submit.prepend(icon('search'));
+    form.append(query,submit);
+    const results=box('ds-stack'), detail=box('ds-stack staff-detail');
+    panel.replaceChildren(box('staff-accounts',box('ds-stack',form,results),detail));
+    const hits=new Map();
+    function summary(a) {
+      const hit=button('',()=>run(()=>show(a.username)),'ds-card ds-stack staff-result');
+      hit.append(el('strong','','@'+a.username),muted('Joined '+when(a.created)),badges(a));
+      hits.set(a.username,hit);
+      return hit;
+    }
+    async function search() {
+      const data=await api('staff_accounts',{query:query.value.trim()});
+      hits.clear();
+      detail.replaceChildren();
+      results.replaceChildren(...data.accounts.map(summary));
+      if (!hits.size) results.append(muted('No matching accounts.'));
+      if (hits.size===20) results.append(muted('Showing the first 20. Type more to narrow the results.'));
+    }
+    form.onsubmit=event=>{event.preventDefault();run(search);};
+    async function show(username) {
+      const a=await api('staff_account',{username});
+      const hit=hits.get(username);
+      if (hit) hit.replaceWith(summary(a));
+      for (const [name,node] of hits) node.setAttribute('aria-pressed',String(name===username));
+      const change=(op,fields)=>async reason=>{
+        await api('staff_'+op,{username,...fields,reason});
+        await show(username);
+      };
+      const actions=[[a.verified?'Unverify':'Verify',change('verify',{verified:!a.verified})]];
+      if (a.seller) {
+        const hidden=a.seller==='approved';
+        actions.push([hidden?'Hide listing':'Restore listing',change('listing',{hidden})]);
+      }
+      if (a.pro==='approved') actions.push(['Revoke pro',change('pro_review',{decision:'reject'})]);
+      if (!a.staff) actions.push(a.suspended?['Unsuspend',change('unsuspend')]:['Suspend',change('suspend')]);
+      detail.replaceChildren(
+        box('ds-card ds-stack',heading('@'+a.username),muted('Joined '+when(a.created)),badges(a),
+          a.suspended && copy(when(a.suspendedAt)+' · '+a.reason),controls(username,actions)),
+        box('ds-card ds-stack',heading('Recent reports'),...a.reports.map(report),!a.reports.length && muted('No reports.')),
+        box('ds-card ds-stack',heading('Account history'),...a.history.map(audit),!a.history.length && muted('No actions recorded.')));
+      detail.scrollIntoView({block:'start'});
+    }
+    if (initial) {
+      query.value=initial;
+      await show(initial);
+    } else query.focus({preventScroll:true});
+  }
+
+  function open(tab,username) {
+    return run(async()=>{
+      panel.replaceChildren();
+      Array.from(bar.children).forEach((b,i)=>b.setAttribute('aria-pressed',String(i===tab)));
+      bar.children[tab].scrollIntoView({block:'nearest',inline:'nearest'});
+      if (tab===3) return accounts(username);
+      if (tab!==0) return queue(tab);
+      const totals=await api('staff_overview');
+      const grid=box('staff-grid staff-metrics');
+      for (const [key,title,symbol,to] of metrics) {
+        const card=button('',()=>open(to),'ds-card staff-metric');
+        card.append(row(icon(symbol),el('strong','',totals[key])),el('span','',title));
+        grid.append(card);
+      }
+      panel.append(grid);
+    });
+  }
+  tabs.forEach((name,i)=>bar.append(button(name,()=>open(i),'ds-chip')));
+  open(0);
+}
