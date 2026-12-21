@@ -1,3 +1,4 @@
+import {enter} from './motion.js';
 import { draftStorage, loadProfile, saveProfile } from './storage.js';
 import { icon, goalArt } from './home.js';
 import { openHome } from './dashboard.js';
@@ -175,6 +176,7 @@ function renderMascots() {
 }
 
 function showStep(number) {
+  const way = number < index ? 'back' : 'forward';
   index = number;
   const step = steps[number];
   const finalStep = step.key === 'handle';
@@ -201,6 +203,7 @@ function showStep(number) {
   $('cancel').hidden = !saved || number === 0;
   setGuide(step.pose ?? mascotImage(draft.mascot), step.greeting, step.hint);
   storeDraft();
+  enter([$('title'), finalStep ? $('identity') : choices], way);
   $('title').focus({ preventScroll: true });
   window.scrollTo(0, 0);
 }

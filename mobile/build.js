@@ -1,14 +1,14 @@
 import { copyFile, mkdir } from 'node:fs/promises';
 import { build } from 'esbuild';
 
-// Only native storage and reminders differ from the browser.
+// Only native storage, reminders and vibration differ from the browser.
 const files = [
   'index.html', 'tokens.css', 'style.css', 'app.js',
   'home.js', 'home.css', 'sky.webp',
   'aegi-play.webp', 'aegi-sleep.webp', 'aegi-think.webp', 'aegi-cheer.webp',
   'icon-teammates.webp', 'icon-coaching.webp', 'icon-pro.webp', 'icon-teach.webp',
   'time-morning.webp', 'time-afternoon.webp', 'time-evening.webp', 'time-night.webp',
-  'dashboard.css', 'dashboard.js', 'training.js', 'planner.js', 'chat.js', 'assistant.js', 'homework.js',
+  'dashboard.css', 'dashboard.js', 'training.js', 'planner.js', 'chat.js', 'assistant.js', 'homework.js', 'motion.js',
   'market.js', 'coaches.js', 'offers.js', 'checkout.js', 'checkout.css', 'coaches.css', 'coach-tools.js', 'coach-tools.css', 'session-chat.js', 'session-chat.css',
   'teammates.js', 'teammates.css', 'receipt.js', 'receipt.css',
   'legal.css', 'terms.html', 'privacy.html', 'rules.html', 'refunds.html', 'grievance.html',
@@ -23,7 +23,7 @@ if (api && (new URL(api).protocol !== 'https:' || new URL(api).origin !== api)) 
   throw new Error('AEGIS_API_URL must be an HTTPS origin without a trailing slash.');
 }
 await build({
-  entryPoints: ['mobile/storage.js', 'mobile/reminders.js'],
+  entryPoints: ['mobile/storage.js', 'mobile/reminders.js', 'mobile/haptics.js'],
   outdir: 'dist',
   define: { AEGIS_API_URL: JSON.stringify(api) },
   bundle: true,

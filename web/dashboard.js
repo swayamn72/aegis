@@ -6,6 +6,8 @@ import {setReminder, reminderHint} from './reminders.js';
 import {createAssignment, encodeAssignment, decodeAssignment} from './homework.js';
 import {openTraining, roll, snapshot, changePlan, toggleTask, addHomework, focuses} from './training.js';
 import {openChat} from './chat.js';
+import {enter,wave,cheer} from './motion.js';
+import {tap,success} from './haptics.js';
 
 const $ = id => document.getElementById(id);
 const sheet = $('sheet');
@@ -87,9 +89,18 @@ async function toggle(row, change) {
   try {
     const parent = row.parentElement;
     const selector = row.dataset.task ? '[data-task="'+row.dataset.task+'"]' : '.task';
+    const reached=()=>{const {weekCount,settings}=snapshot(state);return weekCount>=settings.days;};
+    const before=reached();
     await commit(change);
     const current = parent.querySelector(selector);
-    if (current?.getAttribute('aria-pressed')==='true') current.classList.add('just-done');
+    if (current?.getAttribute('aria-pressed')==='true') {
+      current.classList.add('just-done');
+      if (!before && reached()) {
+        success();
+        $('week-guide').scrollIntoView({block:'nearest'});
+        cheer($('week-guide').querySelector('img'));
+      } else tap();
+    }
     if (document.activeElement===document.body) current?.focus({preventScroll:true});
   } catch(error) { warn(error); }
 }
@@ -190,7 +201,9 @@ function showWork(item) {
   } else {
     body.append(action(item.done ? 'Mark incomplete':'Mark as done',async () => {
       try {
-        await commit(s=>{s.homework.find(h=>h.id===item.id).done=!item.done;});
+        const done=!item.done;
+        await commit(s=>{s.homework.find(h=>h.id===item.id).done=done;});
+        if (done) tap();
         sheet.close();
       } catch(error) { warn(error); }
     },'ds-btn primary'));
@@ -370,6 +383,9 @@ function go(to,options) {
   }
   draw();
   if (to==='chat') startChat();
+  // The marketplace animates its own first screen once it has loaded.
+  enter(['discovery','week-panel','work-panel','ask'].map($).filter(el=>!el.hidden));
+  if (to==='home') wave($('buddy'));
   $('home').querySelector(':scope > :not([hidden]) h1')?.focus({preventScroll:true});
   window.scrollTo(0,0);
 }

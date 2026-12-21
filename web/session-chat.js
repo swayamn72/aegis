@@ -1,5 +1,6 @@
 // Private text chat for one accepted session. Messages live on the server.
 // A WebSocket only says "refresh"; fallback polling covers outages.
+import {enter} from './motion.js';
 import {icon} from './offers.js';
 
 const maxLength=1000;
@@ -189,7 +190,11 @@ export function mountSessionChat(root,{api,user,request,openRequests,socketURL,t
     const near=log.scrollHeight-log.scrollTop-log.clientHeight<60;
     const prefix=shown.length<=messages.length && shown.every((m,i)=>same(m,messages[i]));
     if (prefix && shown.length===messages.length && log.childElementCount) return;
-    if (prefix && shown.length) log.append(...messages.slice(shown.length).map(bubble));
+    if (prefix && shown.length) {
+      const added=messages.slice(shown.length).map(bubble);
+      log.append(...added);
+      enter(added,'up');
+    }
     else if (messages.length) log.replaceChildren(...messages.map(bubble));
     else log.replaceChildren(make('p','empty',team?'Say hello and plan a game together.':'No messages yet. Say hello and plan your session.'));
     const first=!shown.length;

@@ -16,6 +16,7 @@
     "@capacitor/android": "8.3.10",
     "@capacitor/app": "8.1.2",
     "@capacitor/core": "8.3.10",
+    "@capacitor/haptics": "8.0.3",
     "@capacitor/ios": "8.3.10",
     "@capacitor/local-notifications": "8.3.2",
     "@capacitor/preferences": "8.0.1"

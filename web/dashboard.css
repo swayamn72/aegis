@@ -164,6 +164,8 @@ body:has(#sheet[open]) { overflow: hidden; }
 #chat-log .assistant span { background: var(--surface); border-top-left-radius: var(--s1); }
 #chat-log .user { background: var(--accent-tint); align-self: end; border-bottom-right-radius: var(--s1); }
 #chat-log .meta { text-align: center; }
+#chat-log .thinking img { animation: aegi-float 1.6s var(--ease) infinite; }
+#chat-log .thinking span { color: var(--text-2); }
 #chat-log button { align-self: flex-start; margin-left: var(--s12); color: var(--accent-soft); }
 #prompts:not(:empty) { margin-top: var(--s5); display: flex; flex-wrap: wrap; gap: var(--s2); }
 #prompts button { min-height: var(--tap); color: var(--accent-soft); }

@@ -170,7 +170,9 @@ async fn serve_asset(path: &str) -> io::Result<Response<Body>> {
         "app.js" | "storage.js" | "dashboard.js" | "home.js" | "planner.js" | "assistant.js"
         | "training.js" | "homework.js" | "reminders.js" | "chat.js" | "coaches.js"
         | "checkout.js" | "offers.js" | "coach-tools.js" | "session-chat.js" | "market.js"
-        | "staff.js" | "receipt.js" | "teammates.js" => "text/javascript; charset=utf-8",
+        | "staff.js" | "receipt.js" | "teammates.js" | "motion.js" | "haptics.js" => {
+            "text/javascript; charset=utf-8"
+        }
         "tokens.css" | "style.css" | "dashboard.css" | "home.css" | "coaches.css"
         | "checkout.css" | "coach-tools.css" | "session-chat.css" | "teammates.css"
         | "staff.css" | "receipt.css" | "legal.css" => "text/css; charset=utf-8",
@@ -522,6 +524,8 @@ mod tests {
             ("/refunds.html", "text/html; charset=utf-8"),
             ("/grievance.html", "text/html; charset=utf-8"),
             ("/home.js", "text/javascript; charset=utf-8"),
+            ("/motion.js", "text/javascript; charset=utf-8"),
+            ("/haptics.js", "text/javascript; charset=utf-8"),
             ("/home.css", "text/css; charset=utf-8"),
         ] {
             let res = serve_asset(path).await.unwrap();

@@ -3,6 +3,8 @@
 import {cancelPrompt,paymentNote,releaseText,problems,reviewNotice,starState,kinds,formats,focuses,summary,money,fee,tracker,label as displayLabel,gameName,icon,kindIcons,indiaDate,payoutText} from './offers.js';
 import { coachDrafts } from './storage.js';
 import { viewReceipt } from './receipt.js';
+import { enter, cheer } from './motion.js';
+import { success } from './haptics.js';
 
 const LIMITS = { game: 40, language: 40, specialty: 60, bio: 400, achievement: 160, evidence: 300 };
 const TEXT_FIELDS = Object.keys(LIMITS);
@@ -835,6 +837,7 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
   let failures = new Map();
 
   const booked=selectedId?.invoice;
+  let celebrate=Boolean(booked || selectedId?.confirmation);
   let notices=[],unseen=0;
   let cursor,next,selected=selectedId?.id || selectedId,games=[];
   const pageTitle=sellerOnly?'Requests':'My bookings';
@@ -1151,7 +1154,7 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
       li.querySelector('strong').append(' ',el('span',{class:'verified ds-badge success'},icon('verified'),'Verified'));
     }
     if (request.offer_kind) {
-      if (!selected) li.append(showProgress(request)?el('strong',{text:tracker(request)}):'',button('View booking',()=>{selected=id;render();}));
+      if (!selected) li.append(showProgress(request)?el('strong',{text:tracker(request)}):'',button('View booking',()=>{selected=id;render();enter(root,'forward');}));
       else {
         li.append(el('p',{text:[kinds[request.offer_kind],gameName(request.game,games),displayLabel(request.kind)].join(' · ')}));
         order(li,request);
@@ -1199,11 +1202,17 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
   function render(focusSelector = null) {
     const current=requests.find(r=>r.id===selected);
     if (current) {
-      shell(root,heading('Booking details',button(sellerOnly?'All requests':'All bookings',()=>{selected=null;render();}),button('Refresh',()=>load())),
+      shell(root,heading('Booking details',button(sellerOnly?'All requests':'All bookings',()=>{selected=null;render();enter(root,'back');}),button('Refresh',()=>load())),
+        celebrate?el('div',{class:'dir-celebrate'},el('img',{class:'dir-art',src:'./aegi-cheer.webp',alt:''})):null,
         current.status==='pending' && selectedId?.confirmation && selected===selectedId.id?
           el('p',{role:'status',text:selectedId.confirmation}):null,
         booked && selected===selectedId.id?el('p',{role:'status',text:'Booked. Receipt '+booked}):null,
         el('ul',{class:'requests'},item(current)));
+      if (celebrate) {
+        celebrate=false;
+        cheer(root.querySelector('.dir-celebrate img'));
+        success();
+      }
       return;
     }
     selected=null;

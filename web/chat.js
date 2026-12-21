@@ -1,6 +1,7 @@
 import {snapshot, changePlan, recordTurn, maxChats, maxTurns} from './training.js';
 import {localReply} from './assistant.js';
 import {askClaude} from './storage.js';
+import {enter} from './motion.js';
 
 // Only share a short summary with the model. Keep tags, notes and codes private.
 function summary({settings, tasks, weekCount, homework}) {
@@ -39,6 +40,7 @@ export function openChat({body,get,commit,cloud,warn}) {
       item.append(avatar,content);
     } else item.textContent=text;
     log.append(item);
+    return item;
   }
   function draw() {
     if (!body.contains(log)) return;
@@ -110,8 +112,10 @@ export function openChat({body,get,commit,cloud,warn}) {
     const threadId=id??crypto.randomUUID();
     const controls=[...composer.elements,threads,el('new-chat'),opt,...prompts.children,...log.querySelectorAll('button')];
     controls.forEach(c=>{c.disabled=true;});
-    bubble(text,'user');
-    bubble('Thinking…','meta');
+    enter(bubble(text,'user'),'up');
+    const thinking=bubble('Thinking…','assistant');
+    thinking.classList.add('thinking');
+    thinking.firstElementChild.src='./aegi-think.webp';
     scroll.scrollTop=scroll.scrollHeight;
     try {
       const context=snapshot(state);
@@ -138,6 +142,7 @@ export function openChat({body,get,commit,cloud,warn}) {
       pending=false;
       controls.forEach(c=>{c.disabled=false;});
       draw();
+      enter([...log.querySelectorAll('.assistant')].at(-1),'up');
     }
   };
   draw();

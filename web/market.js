@@ -3,6 +3,7 @@ import {mountDirectory} from './coaches.js';
 import {mountApplication,mountRequests} from './coach-tools.js';
 import {mountSessionChat,chatBubble} from './session-chat.js';
 import {icon,noticeDot,checkNotices} from './offers.js';
+import {enter} from './motion.js';
 
 for (const name of ['coaches','coach-tools','session-chat']) {
   const link=document.createElement('link');
@@ -126,7 +127,7 @@ function accountErrors(form) {
 }
 
 export function mountMarket(root,profile,{start}={}) {
-  let user=null, leave, closed=false, googleOnly=false;
+  let user=null, leave, closed=false, googleOnly=false, opened=false;
   root.dataset.directory??=start==='pro'?'pro':'coach';
   const bar=document.createElement('div');
   bar.className='market-bar';
@@ -142,6 +143,8 @@ export function mountMarket(root,profile,{start}={}) {
     const fresh=document.createElement('div');
     panel.replaceWith(fresh);
     panel=fresh;
+    enter(panel,!opened?'fade':mount===mountDirectory?'back':'forward');
+    opened=true;
     window.scrollTo(0,0);
     bar.replaceChildren();
     const title=document.createElement('button');

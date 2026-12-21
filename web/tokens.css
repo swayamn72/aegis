@@ -54,6 +54,7 @@
   transition: background var(--fast) var(--ease), transform var(--fast) var(--ease), border-color var(--fast) var(--ease);
 }
 .ds-btn:active { transform: scale(.98); }
+button.ds-card:active { transform: scale(.98); }
 .ds-btn.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: #fff; }
 .ds-btn.primary:hover { background: var(--accent-fill-hover); }
 .ds-btn.ghost { background: transparent; }
@@ -108,4 +109,5 @@
 :focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  button:active { transform: none !important; }
 }

@@ -159,7 +159,7 @@
 #previews .pro { color: var(--gold); }
 #previews .stars { color: var(--gold); font-size: var(--fs-sm); }
 #previews .fee { grid-column: 1/-1; margin-top: var(--s2); }
-#goals button, #previews button { transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease); }
+#goals button, #previews button { transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease), transform var(--fast) var(--ease); }
 @media (hover:hover) {
   #goals button:hover, #previews button:hover { background: var(--raised); border-color: var(--accent-soft); }
   .topline nav button:not([aria-current]):hover { color: var(--text); }

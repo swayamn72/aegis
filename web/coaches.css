@@ -127,7 +127,7 @@
 #market .dir-card {
   display:flex; flex-direction:column; align-items:stretch; justify-content:flex-start; text-align:left;
   gap:var(--s2); width:100%; min-width:0; font-weight:400;
-  transition:border-color var(--fast) var(--ease);
+  transition:border-color var(--fast) var(--ease),transform var(--fast) var(--ease);
 }
 #market :is(.dir-card,button.offer-card):hover { border-color:var(--accent-soft); }
 .dir-head { gap:var(--s3); min-width:0; }
@@ -150,7 +150,7 @@
 
 /* Profile */
 .dir-detail,.dir-request,.dir-done { max-width:var(--reading); width:100%; margin-inline:auto; gap:var(--s6); }
-.dir-intro .dir-avatar { width:calc(var(--s12) + var(--s6)); height:calc(var(--s12) + var(--s6)); }
+.dir-intro .dir-avatar { position:relative; z-index:1; width:calc(var(--s12) + var(--s6)); height:calc(var(--s12) + var(--s6)); }
 #market .dir-bio,#market .dir-reviews p,.offer-copy span { white-space:pre-wrap; }
 #market .dir-bio { font-size:var(--fs-md); }
 .dir-intro .safety { align-self:stretch; }

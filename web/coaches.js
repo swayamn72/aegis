@@ -1,5 +1,7 @@
 import {reportMenu} from './session-chat.js';
 import {kinds,kindIcons,formats,focuses,summary,money,fee,icon,label,gameName,timezone,slotDays,avatarPath,bookingTimes} from './offers.js';
+import {enter,glide,cheer} from './motion.js';
+import {success} from './haptics.js';
 
 const when=new Intl.DateTimeFormat(undefined,{
   weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit',timeZoneName:'short',
@@ -333,6 +335,7 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
       if (blocked || initialDetail) return openDirectory();
       showList();
       button.focus();
+      enter(root,'back');
     },'dir-back','arrow-left');
     const view=node('article',null,'dir-detail');
     const intro=node('div',null,'dir-intro ds-stack');
@@ -363,7 +366,14 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
       root.replaceChildren(back,view,footer);
       title.focus();
     }
+    // The avatar travels from the card to the profile while everything else slides in.
+    const start=button?.querySelector?.('.dir-avatar')?.getBoundingClientRect();
     display();
+    if (start) {
+      const [face,...rest]=head.children;
+      glide(face,start);
+      enter([back,...rest,...[...intro.children].filter(el=>el!==head),offers,reviews,footer],'forward');
+    }
     async function loadDetail() {
       offers.replaceChildren(node('p','Loading offers…','ds-skeleton'));
       try {
@@ -403,7 +413,7 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
           if (!list.length) continue;
           offers.append(node('h3',packs?'Play with a pro':'Coaching offers'));
           for (const f of list) {
-            const open=()=>book(coach,f,detail.fees,()=>{display();row.focus();},paid);
+            const open=()=>book(coach,f,detail.fees,()=>{display();row.focus();enter(root,'back');},paid);
             const full=detail.ordersFull && (paid?f.kind!=='session':f.kind==='gameplay_review');
             const row=own || unavailable || full?node('div'):action('',open);
             row.className='offer-card ds-card';
@@ -544,6 +554,7 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
       line('Total',f.price+amount,'dir-total'),note,message,submit);
     root.replaceChildren(form);
     title.focus();
+    enter(root,'forward');
     form.onsubmit=async event=>{
       event.preventDefault();
       if (submit.disabled) return;
@@ -587,6 +598,9 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
       }));
     root.replaceChildren(done);
     title.focus();
+    enter(root,'up');
+    cheer(celebration.firstElementChild);
+    success();
   }
   if (initialDetail) showDetail({...initialDetail.profile,...initialDetail});
   else {
