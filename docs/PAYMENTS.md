@@ -138,7 +138,7 @@ For coaches who want to vet players (for example team scrims):
   collect PAN or bank details through Aegis.
 - Staff use **Payouts** to enter the linked account ID and update verification
   status. Each change is audited. Only active accounts can take paid bookings.
-- Automated onboarding, account webhooks and booking preferences are deferred.
+- Automated onboarding and account webhooks are deferred. Booking preferences are in Seller tools.
 
 ## Phase 3: instant checkout
 
@@ -259,6 +259,29 @@ options, expiry bounds, error codes and Route hold behaviour in the provider
 sandbox before release. An unexpected capture without a booking sets
 `payments.capture_review` for manual reconciliation. Automated refunds and
 hold release belong to round 4.
+
+**Round 3 built.** Migration 0021 adds approval requests, capacity limits,
+waitlists and in-app notices. In Seller tools, choose Instant or Approve first
+when payments are enabled. The checkout keeps the mode quoted at opening.
+Approval requests hold no slot and have no capture retry until acceptance.
+Both My bookings and the minute worker expire unanswered requests after
+24 hours. A void is recorded in the same transaction as the decision.
+The server calls the provider after commit and retries outstanding voids
+in the minute worker. Early release by Razorpay still needs confirmation.
+
+Every mode uses the same capacity checks. Days start at midnight in India,
+and weeks start on Monday. A coach can leave all three limits blank.
+Claims lock the coach profile before counting. To bound automatic declines,
+a new paid request is refused if 100 pending starts already overlap its hour.
+Waitlist ties within a second use insertion order. The first five eligible
+players get notices when a time opens. Joining never holds a time. Entries
+expire in 14 days and notices are purged after 30 days.
+
+Run `scripts/check-market.ps1 -Test booking-rules` for the fake provider,
+including one minute-worker interval. Run `-Test offers` separately for free
+requests and acceptance. Fake mode requires payouts and rejects free requests
+even when the coach has no payout account. Verify both modes and the new
+role grants on a disposable database before release.
 
 1. Phase 1: foundations and refund maths (no UI).
 2. Phases 2 + 3: coach KYC and instant checkout, with the fake provider.

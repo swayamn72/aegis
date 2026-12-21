@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
+import {setTimeout as wait} from 'node:timers/promises';
 
 const url=new URL(process.env.DATABASE_URL);
 assert.match(url.pathname,/^\/aegis_check_[a-f0-9]{32}$/);
@@ -25,7 +26,7 @@ function client() {
       body:JSON.stringify({action,...params})});
     const set=res.headers.get('set-cookie');
     if (set) cookie=set.split(';')[0];
-    return {status:res.status,body:await res.json()};
+    return {status:res.status,body:await res.json(),retry:Number(res.headers.get('retry-after'))};
   };
   return api;
 }
@@ -41,7 +42,12 @@ const suffix=randomUUID().slice(0,7);
 const seller=await account('OfferX'+suffix);
 const players=[await account('OfferA'+suffix),await account('OfferB'+suffix)];
 async function call(who,action,input={},status=200) {
-  const res=await who.api(action,input);
+  let res=await who.api(action,input);
+  // The free capacity checks can cross the shared 60 writes/minute limit.
+  if (res.status===429 && res.retry>0 && res.retry<=60) {
+    await wait(res.retry*1000+100);
+    res=await who.api(action,input);
+  }
   assert.equal(res.status,status,action+' '+(res.body?.error||''));
   return res.body;
 }
@@ -144,6 +150,20 @@ const data=await call(seller,'export');
 assert.equal(data.coach.pro_status,'rejected');
 assert.ok(data.offers.some(f=>f.id===weekly.id));
 assert.equal(data.requests.find(r=>r.id===id).units_done,2);
+// Fake mode deliberately rejects free requests even for sellers without
+// payouts. Exercise the real payments-off request and acceptance paths here.
+const dayStart=(Math.floor((Date.now()/1000+19800)/86400)+8)*86400-19800;
+const times=[9,11,13].map(h=>dayStart+h*3600);
+await call(seller,'apply',{...profile,slots:times});
+await call(seller,'booking_settings',{max_per_day:1});
+const [left,right]=await Promise.all(players.map((who,i)=>call(who,'request',book(weekly,times[i]))));
+await accept(left.id);
+const full='@'+seller.name+' is fully booked for that day.';
+assert.equal((await call(seller,'respond',{id:right.id,status:'accepted'},409)).error,full);
+assert.equal((await call(players[1],'request',book(weekly,times[2]),409)).error,full);
+assert.ok((await call(players[1],'detail',{coachId})).fullSlots.includes(times[2]));
+await call(seller,'booking_settings',{max_per_day:null});
+await accept(right.id);
 admin('reject',seller.name);
 assert.equal(await visible(offer.kind),undefined);
 await call(seller,'delete_account',{password:seller.password});

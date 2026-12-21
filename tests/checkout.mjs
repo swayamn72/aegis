@@ -64,6 +64,8 @@ assert.equal((await a.api('detail',{coachId})).payable,true);
 await a.api('request',{coachId,...input},409);
 const first=await start(a,0),late=await start(b,0);
 assert.equal(first.amount,31500);
+assert.equal(first.mode,'instant');
+assert.equal(first.request,false);
 assert.equal(first.keyId,undefined);
 assert.equal(late.others,1);
 assert.equal((await status(a,first)).others,1);

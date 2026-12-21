@@ -1,3 +1,4 @@
+use crate::payments::rules;
 use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, QueryBuilder};
 
@@ -30,6 +31,9 @@ pub async fn handle(
         "detail" => detail(db, input, actor.map(|a| a.0), now).await,
         "mine" => mine(db, auth()?, input, now).await,
         "apply" => apply(db, auth()?, input, now).await,
+        "booking_settings" => settings(db, auth()?.0, input).await,
+        "waitlist_join" | "waitlist_leave" => waitlist(db, auth()?.0, action, input, now).await,
+        "notices" | "notices_seen" => notices(db, auth()?.0, action, now).await,
         "request" => offers::request(db, auth()?.0, input, now).await,
         "respond" | "unit" => offers::advance(db, auth()?.0, action, input, now).await,
         "offer" | "offer_pause" | "offer_delete" | "pro_apply" => {
@@ -39,6 +43,145 @@ pub async fn handle(
         "review" => leave_review(db, auth()?, input, now).await,
         _ => Err((404, "Unknown action.")),
     }
+}
+
+async fn settings(db: &PgPool, me: &str, v: &Value) -> Res {
+    let mode = match v.get("booking_mode") {
+        None => None,
+        Some(m) if matches!(m.as_str(), Some("instant" | "approve_first")) => m.as_str(),
+        _ => return Err((400, "Choose instant or approve first.")),
+    };
+    let limit = |key: &str, max: i64| -> Result<Option<i32>, Fail> {
+        if v[key].is_null() {
+            return Ok(None);
+        }
+        v[key]
+            .as_i64()
+            .filter(|&n| (1..=max).contains(&n))
+            .map(|n| Some(n as i32))
+            .ok_or((400, "Check the booking limits."))
+    };
+    let saved = sqlx::query(
+        "UPDATE coach_profiles SET booking_mode=coalesce($2,booking_mode),
+        max_per_day=CASE WHEN $6 THEN $3 ELSE max_per_day END,
+        max_per_week=CASE WHEN $7 THEN $4 ELSE max_per_week END,
+        max_active_orders=CASE WHEN $8 THEN $5 ELSE max_active_orders END
+        WHERE account_id=$1 AND status='approved'",
+    )
+    .bind(me)
+    .bind(mode)
+    .bind(limit("max_per_day", 20)?)
+    .bind(limit("max_per_week", 50)?)
+    .bind(limit("max_active_orders", 50)?)
+    .bind(v.get("max_per_day").is_some())
+    .bind(v.get("max_per_week").is_some())
+    .bind(v.get("max_active_orders").is_some())
+    .execute(db)
+    .await
+    .map_err(fail)?;
+    if saved.rows_affected() == 0 {
+        return Err((403, "Save your seller profile first."));
+    }
+    Ok(json!({"saved":true}))
+}
+
+async fn waitlist(db: &PgPool, me: &str, op: &str, v: &Value, now: i64) -> Res {
+    let coach = text(v, "coach", 36, "Choose a coach.")?;
+    if op == "waitlist_leave" {
+        sqlx::query("DELETE FROM waitlist WHERE coach=$1 AND player=$2")
+            .bind(coach)
+            .bind(me)
+            .execute(db)
+            .await
+            .map_err(fail)?;
+        return Ok(json!({"waitlisted":false}));
+    }
+    if coach == me {
+        return Err((400, "You can't join your own waitlist."));
+    }
+    let mut tx = db.begin().await.map_err(fail)?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('waitlist'),hashtext($1))")
+        .bind(me)
+        .execute(&mut *tx)
+        .await
+        .map_err(fail)?;
+    let missing = (404, "That coach isn't available.");
+    sqlx::query(
+        "SELECT p.account_id FROM coach_profiles p JOIN account_users u ON u.id=p.account_id
+        WHERE p.account_id=$1 AND p.status='approved' AND u.suspended_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=$1 AND blocked=$2)
+        AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=$2 AND blocked=$1) FOR UPDATE OF p",
+    )
+    .bind(coach)
+    .bind(me)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(fail)?
+    .ok_or(missing)?;
+    let a = rules::availability(&mut tx, &[coach], Some(me), now)
+        .await?
+        .remove(coach)
+        .ok_or(missing)?;
+    if !a.waitlisted {
+        if !a.slots.is_empty() {
+            return Err((409, "This coach has open times."));
+        }
+        if sqlx::query_scalar::<_, bool>(
+            "SELECT count(*)=30 FROM (SELECT 1 FROM waitlist
+            WHERE player=$1 AND expires>$2 LIMIT 30) active",
+        )
+        .bind(me)
+        .bind(now)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(fail)?
+        {
+            return Err((409, "You can join up to 30 waitlists."));
+        }
+        sqlx::query("DELETE FROM waitlist WHERE coach=$1 AND player=$2 AND expires<=$3")
+            .bind(coach)
+            .bind(me)
+            .bind(now)
+            .execute(&mut *tx)
+            .await
+            .map_err(fail)?;
+        sqlx::query("INSERT INTO waitlist(coach,player,joined,expires) VALUES($1,$2,$3,$4)")
+            .bind(coach)
+            .bind(me)
+            .bind(now)
+            .bind(now + 14 * 86400)
+            .execute(&mut *tx)
+            .await
+            .map_err(fail)?;
+    }
+    tx.commit().await.map_err(fail)?;
+    Ok(json!({"waitlisted":true}))
+}
+
+async fn notices(db: &PgPool, me: &str, op: &str, now: i64) -> Res {
+    if op == "notices_seen" {
+        sqlx::query(
+            "UPDATE notices SET seen=true WHERE id IN (SELECT id FROM notices
+            WHERE account=$1 AND NOT seen ORDER BY id LIMIT 1000)",
+        )
+        .bind(me)
+        .execute(db)
+        .await
+        .map_err(fail)?;
+    }
+    sqlx::query_scalar(
+        "SELECT jsonb_build_object(
+        'unseen',(SELECT count(*) FROM notices WHERE account=$1 AND NOT seen AND created>=$2),
+        'notices',ARRAY(SELECT jsonb_build_object('id',n.id,'kind',n.kind,'coach',n.coach,
+           'tag',u.username,'created',n.created,'seen',n.seen)
+           FROM notices n JOIN account_users u ON u.id=n.coach WHERE n.account=$1 AND n.created>=$2
+           ORDER BY n.created DESC,n.id DESC LIMIT 20))",
+    )
+    .bind(me)
+    .bind(now - 30 * 86400)
+    .fetch_one(db)
+    .await
+    .map_err(fail)
 }
 
 fn fail(_: sqlx::Error) -> Fail {
@@ -72,7 +215,6 @@ struct Listing {
     price: i64,
     pro: bool,
     offer_game: String,
-    slots: Vec<i64>,
     #[serde(rename = "reviewCount")]
     review_count: i64,
     #[serde(rename = "unitsCompleted")]
@@ -126,12 +268,9 @@ fn directory_query<'a>(
          (SELECT count(*) FROM reports WHERE target=p.account_id AND reason='no_show'
           AND outcome='upheld' AND resolved_at >= "));
     q.push_bind(now - 180 * 86400).push(
-        ") AS no_shows,
-         ARRAY(SELECT s FROM unnest(p.slots) s WHERE s > ",
+        ") AS no_shows
+        FROM coach_profiles p JOIN account_users u ON u.id=p.account_id AND u.suspended_at IS NULL",
     );
-    q.push_bind(now).push(" AND NOT EXISTS (SELECT 1 FROM reserved_slots r
-        WHERE r.account_id=p.account_id AND r.during && int8range(s,s+3600)) ORDER BY s LIMIT 12) AS slots
-        FROM coach_profiles p JOIN account_users u ON u.id=p.account_id AND u.suspended_at IS NULL");
     // For price order, seek directly in offer_by_price. Compare against the
     // cheapest matching offer before the cursor so a seller cannot repeat.
     let by_price = sort == "-o.price";
@@ -234,6 +373,18 @@ async fn browse(db: &PgPool, input: &Value, now: i64, viewer: Option<&str>) -> R
     reveal_due(db, now, 32).await.map_err(fail)?;
     let rows = q.build_query_as().fetch_all(db).await.map_err(fail)?;
     let mut data = page(rows, limit);
+    if let Some(cards) = data["coaches"].as_array_mut() {
+        let ids: Vec<_> = cards.iter().filter_map(|c| c["id"].as_str()).collect();
+        let mut conn = db.acquire().await.map_err(fail)?;
+        let mut calendar = rules::availability(&mut conn, &ids, viewer, now).await?;
+        for card in cards {
+            if let Some(a) = calendar.remove(card["id"].as_str().unwrap_or_default()) {
+                card["fullyBooked"] = json!(a.fully_booked());
+                card["slots"] = json!(a.slots);
+                card["fullSlots"] = json!(a.full_slots);
+            }
+        }
+    }
     data["fees"] = offers::fees();
     Ok(data)
 }
@@ -283,8 +434,21 @@ async fn detail(db: &PgPool, input: &Value, viewer: Option<&str>, now: i64) -> R
         fields.remove("created");
         fields.remove("id");
     }
+    let mut conn = db.acquire().await.map_err(fail)?;
+    let a = rules::availability(&mut conn, &[coach], viewer, now)
+        .await?
+        .remove(coach)
+        .ok_or((404, "That coach isn't available."))?;
+    // Notices can open a profile outside the current directory page.
+    let profile:Value=sqlx::query_scalar("SELECT jsonb_build_object('id',p.account_id,'tag',p.username,
+        'game',p.game,'specialty',p.specialty,'bio',p.bio,'language',p.language,'achievement',p.achievement,
+        'pro',p.pro_status='approved','verified',u.verified) FROM coach_profiles p
+        JOIN account_users u ON u.id=p.account_id WHERE p.account_id=$1 AND p.status='approved'")
+        .bind(coach).fetch_one(&mut *conn).await.map_err(fail)?;
     Ok(
-        json!({ "rating": average(sum, count), "reviewCount": count, "reviews": reviews,
+        json!({ "profile":profile,"slots":a.slots,"fullSlots":a.full_slots,"ordersFull":a.orders_full,
+        "fullyBooked":a.fully_booked(),"waitlisted":a.waitlisted,"bookingMode":a.booking_mode,
+        "rating": average(sum, count), "reviewCount": count, "reviews": reviews,
         "nextReview":next,"offers":items,"fees":offers::fees(),"unitsCompleted":units,"noShows":no_shows }),
     )
 }
@@ -631,7 +795,6 @@ mod tests {
             price: 100,
             pro: false,
             offer_game: "other".into(),
-            slots: vec![H],
             review_count: 12,
             units_completed: 5,
             no_shows: 0,
@@ -804,6 +967,11 @@ mod tests {
             "pro_apply",
             "unit",
             "deliveries",
+            "booking_settings",
+            "waitlist_join",
+            "waitlist_leave",
+            "notices",
+            "notices_seen",
         ] {
             assert_eq!(
                 handle(&db, action, None, &json!({}), NOW)

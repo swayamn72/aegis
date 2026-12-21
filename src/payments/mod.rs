@@ -2,6 +2,8 @@ use razorpay::RazorpayProvider;
 use std::{env, ffi::OsString, sync::OnceLock};
 
 mod checkout;
+pub(crate) mod rules;
+pub(crate) use checkout::{capture, drain_voids, expire_requests, mode};
 pub use checkout::{decorate, handle, payable, start_worker, webhook};
 pub const NO_PAYOUT: (u16, &str) = (409, "Not taking paid bookings yet");
 #[allow(dead_code)]

@@ -1,5 +1,6 @@
 use super::{Fail, HORIZON, MINUTE, Res, booked, fail, text};
 use crate::payments::money::{PLAYER, SELLER, fee};
+use crate::payments::{self, rules};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
@@ -323,7 +324,7 @@ pub(super) async fn request(db: &PgPool, me: &str, v: &Value, now: i64) -> Res {
         JOIN games g ON g.slug=f.game AND g.active WHERE p.account_id=$1 AND p.status='approved'
         AND f.active AND (f.kind<>'match_pack' OR p.pro_status='approved')
         AND (f.id=$2 OR ($2 IS NULL AND f.kind='session' AND f.units=1 AND f.format=$3))
-        ORDER BY f.price,f.id LIMIT 1 FOR SHARE OF p,f",
+        ORDER BY f.price,f.id LIMIT 1 FOR UPDATE OF p FOR SHARE OF f",
     )
     .bind(coach)
     .bind(offer)
@@ -377,6 +378,7 @@ pub(super) async fn request(db: &PgPool, me: &str, v: &Value, now: i64) -> Res {
     if saved.rows_affected() == 0 {
         return Err((409, "This session isn't available."));
     }
+    rules::check(&mut tx, coach, slot, now).await?;
     if let Some(s) = slot {
         reserve(&mut tx, coach, me, &key, s).await?;
     }
@@ -446,6 +448,7 @@ fn recording(url: &str) -> Option<String> {
 }
 
 pub(super) async fn expire(db: &PgPool, me: &str, now: i64) -> Result<(), Fail> {
+    payments::expire_requests(db, Some(me), now).await?;
     sqlx::query("UPDATE coach_requests SET status='expired' WHERE id IN
         (SELECT id FROM coach_requests WHERE (coach_id=$1 OR player_id=$1)
          AND status='accepted' AND expires<=$2 ORDER BY expires,id LIMIT 200 FOR UPDATE SKIP LOCKED)")
@@ -469,6 +472,8 @@ pub(super) async fn deliveries(db: &PgPool, me: &str, v: &Value) -> Res {
 struct Order {
     coach_id: String,
     player_id: String,
+    created: i64,
+    paid_request: bool,
     status: String,
     offer_kind: Option<String>,
     slot: Option<i64>,
@@ -583,6 +588,27 @@ impl Order {
 pub(super) async fn advance(db: &PgPool, me: &str, action: &str, v: &Value, now: i64) -> Res {
     let id = id(v)?;
     let mut tx = db.begin().await.map_err(fail)?;
+    // Lock the profile before any request it might displace. Take the
+    // payment lock before its request, as in webhook processing.
+    sqlx::query(
+        "SELECT account_id FROM coach_profiles WHERE account_id=(
+        SELECT coach_id FROM coach_requests WHERE id=$1 AND $2 IN (coach_id,player_id)) FOR UPDATE",
+    )
+    .bind(id)
+    .bind(me)
+    .execute(&mut *tx)
+    .await
+    .map_err(booked)?;
+    let charge: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT id,status,checkout_env
+        FROM payments WHERE request_id=$1 AND checkout_env IS NOT NULL AND $2 IN (coach,player)
+        FOR UPDATE",
+    )
+    .bind(id)
+    .bind(me)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(booked)?;
     let mut r: Order = sqlx::query_as("SELECT * FROM coach_requests WHERE id=$1 FOR UPDATE")
         .bind(id)
         .fetch_optional(&mut *tx)
@@ -596,36 +622,91 @@ pub(super) async fn advance(db: &PgPool, me: &str, action: &str, v: &Value, now:
     if v.get("revision").is_some_and(|n| n != r.revision) {
         return Err(STALE);
     }
-    if action == "unit"
-        && crate::payments::payments_mode() != crate::payments::Mode::Off
-        && sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM payments WHERE request_id=$1 AND status='authorised')",
-        )
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(fail)?
-    {
+    if action == "unit" && charge.as_ref().is_some_and(|(_, s, _)| s == "authorised") {
         return Err((409, "Payment is still being confirmed."));
     }
     let old_slot = r.slot;
     let previous_units = r.units_done;
     let mut delivery = None;
     let mut release = false;
+    let mut claimed = false;
+    let mut rejection = None;
+    let mut capture = None;
     if action == "respond" {
-        let status = v["status"].as_str().ok_or(STALE)?;
+        let mut status = v["status"].as_str().ok_or(STALE)?;
         if seller != (status != "cancelled") {
             return Err((403, "Only the seller can answer this request."));
         }
+        const GONE: Fail = (409, "This time is no longer free.");
         if r.status != "pending" {
-            return Err(STALE);
+            return Err(
+                if r.paid_request && r.status == "declined" && status == "accepted" {
+                    GONE
+                } else {
+                    STALE
+                },
+            );
+        }
+        if r.paid_request && r.created <= now - DAY {
+            status = "expired";
+            rejection = Some((409, "This request has expired."));
         }
         match status {
+            "expired" if rejection.is_some() => {}
             "accepted" => {
-                if r.slot.is_some_and(|s| s <= now) {
+                let mut available = r.slot.is_none_or(|s| s > now);
+                if !available && !r.paid_request {
                     return Err(TIME);
                 }
-                if r.offer_kind.is_some() {
+                match rules::check(&mut tx, &r.coach_id, r.slot, now).await {
+                    Err((409, _)) if r.paid_request => available = false,
+                    result => result?,
+                }
+                if r.paid_request {
+                    let (payment, state, env) = charge.ok_or(STALE)?;
+                    if state != "authorised" || env != payments::mode() {
+                        return Err(STALE);
+                    }
+                    // A saved request keeps its quote and mode, but a removed
+                    // time or a disabled payout destination cannot be claimed.
+                    if available {
+                        available=sqlx::query_scalar("SELECT EXISTS(
+                            SELECT 1 FROM coach_profiles p JOIN payout_accounts a ON a.account_id=p.account_id
+                            JOIN payments c ON c.coach=p.account_id AND c.destination=a.provider_account
+                            WHERE c.id=$1 AND p.status='approved' AND a.kyc='active'
+                            AND (c.slot IS NULL OR c.slot=ANY(p.slots))
+                            AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=c.player AND blocked=c.coach)
+                            AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=c.coach AND blocked=c.player)
+                            FOR SHARE OF a)")
+                            .bind(&payment).fetch_one(&mut *tx).await.map_err(fail)?;
+                    }
+                    if available && let Some(slot) = r.slot {
+                        use sqlx::Acquire;
+                        let mut save = tx.begin().await.map_err(fail)?;
+                        match reserve(&mut save, &r.coach_id, &r.player_id, id, slot).await {
+                            Ok(()) => save.commit().await.map_err(fail)?,
+                            Err((409, _)) => {
+                                save.rollback().await.map_err(fail)?;
+                                available = false;
+                            }
+                            Err(e) => return Err(e),
+                        }
+                    }
+                    if available {
+                        sqlx::query("UPDATE payments SET retry_at=$2 WHERE id=$1")
+                            .bind(&payment)
+                            .bind(now)
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(fail)?;
+                        capture = Some(payment);
+                    } else {
+                        status = "declined";
+                        rejection = Some(GONE);
+                    }
+                }
+                claimed = available;
+                if available && r.offer_kind.is_some() {
                     r.expires = Some(now + DAY * i64::from(r.valid_days));
                 }
             }
@@ -652,6 +733,8 @@ pub(super) async fn advance(db: &PgPool, me: &str, action: &str, v: &Value, now:
         } else {
             r.schedule(op, seller, v, now)?;
             if op == "accept" {
+                rules::check(&mut tx, &r.coach_id, r.slot, now).await?;
+                claimed = true;
                 reserve(&mut tx, &r.coach_id, &r.player_id, id, r.slot.ok_or(TIME)?).await?;
             }
             release = op == "cancel";
@@ -679,7 +762,19 @@ pub(super) async fn advance(db: &PgPool, me: &str, action: &str, v: &Value, now:
         .bind(r.proposed_by_seller).bind(r.player_done).bind(r.seller_done).bind(r.recording).bind(r.due).bind(r.feedback)
         .bind((r.status=="completed").then_some(now)).bind(delivery).bind(previous_units)
         .execute(&mut *tx).await.map_err(booked)?;
+    if claimed && let Some(slot) = r.slot {
+        rules::displace(&mut tx, &r.coach_id, slot).await?;
+    }
     tx.commit().await.map_err(booked)?;
+    if let Some(payment) = capture {
+        payments::capture(db, &payment).await?;
+    }
+    if r.paid_request || claimed {
+        payments::drain_voids(db).await?;
+    }
+    if let Some(error) = rejection {
+        return Err(error);
+    }
     Ok(json!({"status":r.status,"units_done":r.units_done}))
 }
 

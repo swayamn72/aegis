@@ -2,7 +2,7 @@ import {marketAPI as api, socketURL, coachDrafts} from './storage.js';
 import {mountDirectory} from './coaches.js';
 import {mountApplication,mountRequests} from './coach-tools.js';
 import {mountSessionChat,chatBubble} from './session-chat.js';
-import {icon} from './offers.js';
+import {icon,noticeDot,checkNotices} from './offers.js';
 
 for (const name of ['coaches','coach-tools','session-chat']) {
   const link=document.createElement('link');
@@ -120,9 +120,11 @@ export function mountMarket(root,profile,{start}={}) {
   panel.className='ds-skeleton market-loading';
   panel.textContent='Opening marketplace…';
   root.replaceChildren(bar,panel);
+  root.addEventListener('notices-read',event=>noticeDot(event.detail));
   function show(mount,request) {
     if (closed) return;
     leave?.();
+    checkNotices(api,user);
     const fresh=document.createElement('div');
     panel.replaceWith(fresh);
     panel=fresh;

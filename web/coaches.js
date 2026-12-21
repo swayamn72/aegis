@@ -1,5 +1,5 @@
 import {reportMenu} from './session-chat.js';
-import {kinds,kindIcons,formats,focuses,summary,money,fee,icon,label,gameName,timezone,slotDays,avatarPath} from './offers.js';
+import {kinds,kindIcons,formats,focuses,summary,money,fee,icon,label,gameName,timezone,slotDays,avatarPath,bookingTimes} from './offers.js';
 
 const when=new Intl.DateTimeFormat(undefined,{
   weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit',timeZoneName:'short',
@@ -58,7 +58,7 @@ function select(options) {
   return input;
 }
 
-export function mountDirectory(root,{api,user,mascot,openAccount,openApplication,openRequests,openDirectory}) {
+export function mountDirectory(root,{api,user,mascot,openAccount,openApplication,openRequests,openDirectory,initialDetail}) {
   const requested=new Set();
   const host=root.closest?.('[data-directory]');
   let pro=host?.dataset.directory==='pro';
@@ -163,7 +163,7 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
     (desktop?.matches?column:dialog).append(form);
   }
   placeFilters();
-  desktop?.addEventListener('change',placeFilters);
+  if (!initialDetail) desktop?.addEventListener('change',placeFilters);
   const filterButton=action('Filters',()=>{
     if (desktop?.matches) kind.focus();
     else dialog.showModal();
@@ -283,6 +283,7 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
     return (coach.slots||[]).filter(s=>Number.isInteger(s) && s>Date.now()/1000 && !requested.has(coach.id+':'+s));
   }
   function availability(coach,full=false) {
+    if (coach.fullyBooked) return node('span','Fully booked','ds-badge gold');
     const next=openSlots(coach)[0];
     const line=node('span',null,next?'dir-next':'ds-muted');
     line.append(icon('calendar'),node('span',next?(full?'Next available · '+when.format(next*1000):
@@ -324,7 +325,7 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
   function showDetail(coach,button) {
     let blocked=false;
     const back=action(pro?'All pros':'All coaches',()=>{
-      if (blocked) return openDirectory();
+      if (blocked || initialDetail) return openDirectory();
       showList();
       button.focus();
     },'dir-back','arrow-left');
@@ -338,7 +339,9 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
     if (coach.achievement) intro.append(achievement(coach));
     const line=node('p');
     line.hidden=true;
-    intro.append(node('h3',coach.specialty),line,availability(coach,true),node('h3','About me'),node('p',coach.bio,'dir-bio'));
+    const times=node('div',null,'dir-actions');
+    times.append(availability(coach,true));
+    intro.append(node('h3',coach.specialty),line,times,node('h3','About me'),node('p',coach.bio,'dir-bio'));
     const offers=node('section',null,'offer-list');
     const reviews=node('section',null,'dir-reviews');
     const footer=node('div',null,'dir-sticky');
@@ -346,7 +349,7 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
     if (user && !own) {
       const safety=reportMenu(api,coach.tag,{targetId:coach.id},value=>{
         blocked=value;
-        offers.hidden=footer.hidden=blocked;
+        offers.hidden=footer.hidden=times.hidden=blocked;
       });
       intro.append(safety.menu);
     }
@@ -359,7 +362,28 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
     async function loadDetail() {
       offers.replaceChildren(node('p','Loading offers…','ds-skeleton'));
       try {
-        const detail=await api('detail',{coachId:coach.id});
+        const detail=initialDetail || await api('detail',{coachId:coach.id});
+        coach={...coach,slots:detail.slots??coach.slots,fullSlots:detail.fullSlots??[],fullyBooked:detail.fullyBooked};
+        function waitlist() {
+          const joined=detail.waitlisted;
+          const state=joined?node('span','On the waitlist','ds-badge success'):availability(coach,true);
+          times.replaceChildren(state);
+          if (own || (!joined && openSlots(coach).length)) return;
+          const error=node('small','','ds-error');
+          error.setAttribute('role','alert');
+          const toggle=action(joined?'Leave':'Join waitlist',async()=>{
+            if (!user) return openAccount();
+            toggle.disabled=true;
+            try {
+              const data=await api(joined?'waitlist_leave':'waitlist_join',{coach:coach.id});
+              detail.waitlisted=data.waitlisted;
+              waitlist();
+              times.querySelector('button')?.focus();
+            } catch(e) {error.textContent=e.message;toggle.disabled=false;}
+          },'ds-btn ghost');
+          times.append(toggle,error);
+        }
+        waitlist();
         offers.replaceChildren();
         reliabilityLine.replaceWith(reliability(detail));
         const choices=[];
@@ -375,7 +399,8 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
           offers.append(node('h3',packs?'Play with a pro':'Coaching offers'));
           for (const f of list) {
             const open=()=>book(coach,f,detail.fees,()=>{display();row.focus();},paid);
-            const row=own || unavailable?node('div'):action('',open);
+            const full=detail.ordersFull && (paid?f.kind!=='session':f.kind==='gameplay_review');
+            const row=own || unavailable || full?node('div'):action('',open);
             row.className='offer-card ds-card';
             const description=node('span',null,'offer-copy');
             description.append(node('strong',f.title),node('small',kinds[f.kind]+' · '+summary(f,games)));
@@ -383,14 +408,14 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
             if (f.description) description.append(node('span',f.description));
             row.append(icon(kindIcons[f.kind]),description);
             if (unavailable) description.append(node('small','Not taking paid bookings yet'));
-            row.append(node('strong',paid && !own && !unavailable?bookLabel(f):money(f.price)));
-            if (!own && !unavailable) row.append(icon('chevron-right'));
+            row.append(node('strong',full?'Full':paid && !own && !unavailable?bookLabel(f):money(f.price)));
+            if (!own && !unavailable && !full) row.append(icon('chevron-right'));
             offers.append(row);
-            choices.push({f,open});
+            if (!full) choices.push({f,open});
           }
         }
-        if (!choices.length) offers.textContent='No active offers.';
-        else if (!own && !unavailable) {
+        if (!detail.offers.length) offers.textContent='No active offers.';
+        else if (choices.length && !own && !unavailable) {
           offers.append(node('small','A '+detail.fees.player+'% service fee applies to each offer.'));
           // Prefer the same offer the directory quoted, even on mixed profiles.
           const chosen=choices.find(({f})=>(f.kind==='match_pack')===pro && f.price===coach.price && f.game===coach.offer_game &&
@@ -455,7 +480,7 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
       choose.append(node('h3','Share your gameplay'),node('p','No time slot needed. Once the coach accepts, open My bookings and send your YouTube, Twitch or Google Drive recording link.'));
     } else {
       choose.append(node('h3','Select a time'));
-      const days=slotDays(openSlots(coach),f.valid_days);
+      const days=slotDays(bookingTimes(openSlots(coach),coach.fullSlots),f.valid_days);
       if (!days.size) choose.append(node('p','No open times in this period. Check back later.'));
       else {
         const hint=node('small');
@@ -466,15 +491,17 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
           submit.disabled=true;
           const times=days.get(date.value);
           hint.textContent='Times in your local timezone ('+timezone(new Date(times[0]*1000))+')';
-          slots.replaceChildren(node('legend','Available ('+times.length+(times.length===1?' slot)':' slots)')));
+          const count=times.filter(s=>!coach.fullSlots.includes(s)).length;
+          slots.replaceChildren(node('legend','Available ('+count+(count===1?' slot)':' slots)')));
           const labels=times.map(s=>time.format(s*1000));
           const changesOffset=timezone(new Date(times[0]*1000))!==timezone(new Date(times.at(-1)*1000));
           times.forEach((s,i)=>{
             const choice=node('label',null,'dir-choice');
             const input=Object.assign(node('input'),{type:'radio',name:'dir-slot',value:String(s)});
-            input.onchange=()=>{submit.disabled=false;};
+            input.disabled=coach.fullSlots.includes(s);
+            input.onchange=()=>{submit.disabled=input.disabled;};
             const text=labels[i]+(changesOffset?' '+timezone(new Date(s*1000)):'');
-            const display=node('span',text,'ds-chip');
+            const display=node('span',text+(input.disabled?' · Full':''),'ds-chip');
             display.append(icon('check'));
             choice.append(input,display);
             slots.append(choice);
@@ -517,13 +544,13 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
       if (submit.disabled) return;
       if (!user) return message.replaceChildren(action('Sign in to book',()=>openAccount()));
       const slot=noSlot?null:Number(form.elements['dir-slot'].value);
-      const controls=form.querySelectorAll('input,select,.dir-back,button[type=submit]');
+      const controls=form.querySelectorAll('input:enabled,select,.dir-back,button[type=submit]');
       controls.forEach(control=>control.disabled=true);
       message.textContent='';
       try {
         if (paid) {
           const {checkout}=await import('./checkout.js');
-          return await checkout({api,mode:paid,offer:f,slot,form,message,openRequests,
+          return await checkout({api,mode:paid,tag:coach.tag,offer:f,slot,form,message,openRequests,
             restore:()=>controls.forEach(control=>control.disabled=false)});
         }
         const {id}=await api('request',{coachId:coach.id,offerId:f.id,revision:f.revision,slot});
@@ -556,7 +583,10 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
     root.replaceChildren(done);
     title.focus();
   }
-  showList();
-  search({});
+  if (initialDetail) showDetail({...initialDetail.profile,...initialDetail});
+  else {
+    showList();
+    search({});
+  }
   return ()=>{++load;desktop?.removeEventListener('change',placeFilters);};
 }

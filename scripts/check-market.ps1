@@ -8,7 +8,7 @@ $pgBin = Join-Path $env:ProgramFiles 'PostgreSQL\18\bin'
 $binPath = (Resolve-Path -LiteralPath "$PSScriptRoot\..\target\debug\aegis.exe").Path
 $env:PGPASSWORD = ([uri]$env:DATABASE_URL).UserInfo.Split(':')[1]
 $env:AEGIS_PORT = '4198'
-if ($Test -eq 'checkout') {
+if ($Test -in 'checkout','booking-rules') {
     $env:AEGIS_PAYMENTS = 'fake'
     $env:AEGIS_LOCAL_HTTP = '1'
     $env:AEGIS_TEST_CHECKOUT_DB = $dbName
@@ -24,6 +24,12 @@ $second = $null
 # live-multi runs a second instance on 4196 with the same ticket secret.
 if ($Test -eq 'live-multi') { $env:AEGIS_TICKET_SECRET = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N') }
 try {
+    if ($Test -eq 'booking-rules') {
+        $previousRegister = $env:AEGIS_REGISTER_PER_HOUR
+        $previousWrites = $env:AEGIS_WRITES_PER_MIN
+        $env:AEGIS_REGISTER_PER_HOUR = '10'
+        $env:AEGIS_WRITES_PER_MIN = '150'
+    }
     $server=Start-Process -FilePath $binPath -WorkingDirectory (Split-Path -Parent $PSScriptRoot) -WindowStyle Hidden -PassThru
     for ($i=0; $i -lt 50; $i++) {
         if ($server.HasExited) {throw 'Test server failed to start.'}
@@ -43,6 +49,10 @@ try {
     node "$PSScriptRoot\..\tests\$Test.mjs"
     if ($LASTEXITCODE -ne 0) {throw 'Marketplace check failed.'}
 } finally {
+    if ($Test -eq 'booking-rules') {
+        $env:AEGIS_REGISTER_PER_HOUR = $previousRegister
+        $env:AEGIS_WRITES_PER_MIN = $previousWrites
+    }
     foreach ($p in @($server, $second)) {
         if ($p -and !$p.HasExited -and $p.Path -eq $binPath) {
             Stop-Process -InputObject $p

@@ -100,6 +100,7 @@ try {
     Expect-Denied drill_app 'UPDATE refunds SET amount = 1'
     Expect-Denied drill_app "UPDATE fee_invoices SET number = 'x'"
     Expect-Denied drill_app 'DELETE FROM payment_events'
+    Expect-Denied drill_app 'DELETE FROM notices WHERE false'
     Expect-Denied drill_cli 'CREATE TABLE x (i int)'
     Expect-Denied drill_cli 'DELETE FROM session_messages'
     Expect-Denied drill_cli "SELECT close_market_account('x', '\x00', 'x')"
@@ -114,14 +115,29 @@ try {
     Step 'marketplace flow as aegis_app, CLI as aegis_operator'
     $env:AEGIS_TEST_SQL_USER = 'drill_admin'
     $env:AEGIS_TEST_PURGE_URL = Url 'drill_purge' 'aegis_retention'
-    foreach ($t in 'market', 'account-delete', 'purge', 'teammates', 'training-sync', 'account-safety', 'offers', 'staff', 'trust', 'payments', 'checkout') {
-        if ($t -eq 'checkout') {
+    foreach ($t in 'market', 'account-delete', 'purge', 'teammates', 'training-sync', 'account-safety', 'offers', 'staff', 'trust', 'payments', 'checkout', 'booking-rules') {
+        if ($t -eq 'booking-rules') {
+            # The CHECK needs an existing profile from the preceding checkout fixture.
+            Expect-Denied drill_app "UPDATE coach_profiles SET booking_mode='x'"
+            $previousRegister = $env:AEGIS_REGISTER_PER_HOUR
+            $previousWrites = $env:AEGIS_WRITES_PER_MIN
+            $env:AEGIS_REGISTER_PER_HOUR = '10'
+            $env:AEGIS_WRITES_PER_MIN = '150'
+        }
+        if ($t -in 'checkout','booking-rules') {
             $env:AEGIS_PAYMENTS = 'fake'
             $env:AEGIS_TEST_CHECKOUT_DB = $db
         } else {
             Remove-Item Env:AEGIS_PAYMENTS -ErrorAction SilentlyContinue
         }
-        $server = Start-Server
+        try {
+            $server = Start-Server
+        } finally {
+            if ($t -eq 'booking-rules') {
+                $env:AEGIS_REGISTER_PER_HOUR = $previousRegister
+                $env:AEGIS_WRITES_PER_MIN = $previousWrites
+            }
+        }
         $env:DATABASE_URL = Url 'drill_cli' 'aegis_operator'
         Push-Location $root
         node "tests\$t.mjs"
