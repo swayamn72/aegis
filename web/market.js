@@ -611,7 +611,12 @@ export function mountMarket(root,profile,{start}={}) {
     user=me;
     if (start==='apply') openApplication();
     else if (start==='account' || start==='signin') user?show(settings):openAccount();
-    else if (start==='bookings' || start==='requests') openRequests();
+    else if (start==='bookings' || start==='requests' || start==='sessions') user?openRequests():openAccount(openRequests);
+    else if (start==='logout') {
+      if (!user) return openDirectory();
+      api('logout').then(async ()=>{user=null;await accountChanged();openDirectory();})
+        .catch(error=>{openDirectory();panel.prepend(Object.assign(document.createElement('p'),{role:'alert',textContent:error.message}));});
+    }
     else if (start==='teammates') openTeammates();
     else openDirectory();
   }).catch(error=>{

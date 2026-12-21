@@ -338,22 +338,6 @@ function startChat() {
   openChat({body, commit, get:()=>state, cloud, warn});
 }
 
-// mountMarket currently exposes these flows through its header and directory.
-// Hand off once the signed-in or signed-out controls have been rendered.
-function marketShortcut(root,start) {
-  if (!['account','logout','sessions'].includes(start)) return;
-  const observer=new MutationObserver(()=>{
-    const buttons=[...root.querySelectorAll('.market-bar button, .dir-actions button')];
-    if (!buttons.length && !root.querySelector('[role=alert]')) return;
-    observer.disconnect();
-    const labels={account:['Account','Sign in'],logout:['Sign out'],sessions:['My sessions']};
-    const target=buttons.find(b=>labels[start].includes(b.textContent.trim()));
-    target?.click();
-  });
-  observer.observe(root,{childList:true,subtree:true});
-  return observer;
-}
-
 function go(to,options) {
   refresh();
   leaveMarket?.();
@@ -370,9 +354,8 @@ function go(to,options) {
     $('market').replaceChildren(root);
     import('./market.js').then(({mountMarket})=>{
       if (!root.isConnected || view!=='coaches' || $('home').hidden) return;
-      const shortcut=marketShortcut(root,options?.start);
       const unmount=mountMarket(root,profile,options);
-      leaveMarket=()=>{shortcut?.disconnect();unmount();};
+      leaveMarket=unmount;
     }).catch(warn);
   }
   draw();

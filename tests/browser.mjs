@@ -97,7 +97,7 @@ try {
     await p.waitForSelector(sel+'[aria-pressed=true]');
   }
   await p.waitForSelector('#week-guide img[src="./aegi-sleep.webp"]');
-  await wait('1 of 3 days');
+  await p.locator('#week-info',{hasText:'1 of 3 days'}).waitFor();
   await click('nav [data-view=work]');
   await layouts();
   await click('#import-work');
@@ -116,7 +116,7 @@ try {
   await p.reload();
   await p.waitForSelector('#welcome');
   await click('nav [data-view=week]');
-  await wait('1 of 3 days');
+  await p.locator('#week-info',{hasText:'1 of 3 days'}).waitFor();
   await click('nav [data-view=work]');
   await p.waitForSelector('#assignments .assignment.done');
   await click('nav [data-view=chat]');
@@ -149,7 +149,7 @@ try {
       me:signedIn?{username:'SkyRunner',adult:true}:null, mine:{requests:[request]},
       browse:{coaches:[]}, recovery_status:{remaining:1}, devices:{devices:[]}, logout:{},
     };
-    return route.fulfill({contentType:'application/json',body:JSON.stringify(responses[action]??{})});
+    return route.fulfill({contentType:'application/json',body:JSON.stringify(action in responses?responses[action]:{})});
   });
   await click('nav [data-view=home]');
   await p.waitForFunction(()=>document.querySelector('#next-title').textContent==='Session with Nova');
