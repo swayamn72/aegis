@@ -18,6 +18,7 @@ struct Cutoffs {
     history: i64,
     usage: i64,
     devices: i64,
+    refresh: i64,
     team_invites: i64,
     team_posts: i64,
     team_messages: i64,
@@ -31,6 +32,7 @@ impl Cutoffs {
             history: now - 90 * DAY,
             usage: now.div_euclid(DAY) - 7,
             devices: now - 365 * DAY,
+            refresh: now - 30 * DAY,
             team_invites: now - 30 * DAY,
             team_posts: now - 30 * DAY,
             team_messages: now - 365 * DAY,
@@ -247,6 +249,13 @@ pub async fn purge(db: &PgPool, preview: bool) -> Result<Value, sqlx::Error> {
             c.now,
         ),
         (
+            "account_refresh_tokens",
+            "id",
+            "least(expires, revoked)",
+            "least(expires, revoked) <= $1",
+            c.refresh,
+        ),
+        (
             "account_login_failures",
             "username_key",
             "updated_at",
@@ -326,6 +335,7 @@ mod tests {
         assert_eq!(c.rejected, 370 * DAY + 123);
         assert_eq!(c.history, 310 * DAY + 123);
         assert_eq!(c.devices, 35 * DAY + 123);
+        assert_eq!(c.refresh, 370 * DAY + 123);
     }
 
     #[test]

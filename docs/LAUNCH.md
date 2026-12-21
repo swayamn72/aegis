@@ -97,6 +97,7 @@ Account deletion requires the current password. The UI also asks users to type D
 | --- | --- |
 | Accounts (`account_users`, `deleted_usernames`) | Delete the original row, password and badge at closure. Shared history and reports use a fresh ID labelled “Deleted account” without login details or creation date. Purge placeholders only after all references disappear. A separate SHA-256 digest of the lowercase tag prevents reuse for 90 days. Treat it as sensitive. Purge expired holds daily. Each closure also sweeps up to 32 expired holds. Expired holds allow registration even before cleanup. |
 | Sessions and login failures | Revoke every session and clear the username counter at closure. Otherwise token hashes expire after 30 days or are removed on logout. Purge expired sessions and unlocked login counters idle for more than 15 minutes. |
+| Recovery and phones (0014) | Show eight single-use codes once at sign-up or replacement. No email recovery. Export only the remaining count and issue time. Password resets clear all sessions and refresh tokens. Native refresh tokens rotate, expire after 60 days idle or 180 days total and revoke the device on replay. Purge digests 30 days after expiry or revocation. Closure deletes both sets immediately. |
 | Listings (`coach_profiles`) | Approved directory fields public, evidence private to applicant and review staff. Closure removes the application, evidence and all offered times. Purge rejected applications after 30 days. There is no withdrawn status. The UI tries to clear the current device's coach draft. Other local copies can remain. |
 | Requests and reservations | At closure cancel all pending and future accepted requests and release both holds. Keep participant history with a replacement name. Release declined holds immediately. Purge requests and remaining holds 90 days after slot start. An open report preserves both. A review or a retained resolved report keeps only the request row. |
 | Messages (`session_messages`) | Participants can read the last 100 messages. At closure replace the sender name with “Deleted account” and their text with “[Message removed]”. The other participant retains their own text and read-only access, including cancelled sessions. Purge 90 days after slot start unless an open report links to the request. Live tickets expire after 30 seconds. |
@@ -111,6 +112,8 @@ Migration 0008 timestamps new rejections and resolutions. For earlier decisions 
 Clearing a browser cookie leaves server data behind. Track deletions through backup expiry and reapply them before restoring service. Keep payment data and identity documents out of chat.
 
 Migration 0007 restricts the owner-run `close_market_account` function to the owner and app role. After a restore without privileges, reapply the final `REVOKE` and grant block from 0007 as `aegis_owner` before opening access. Test that the app can export and delete through the API and cannot directly rewrite chat history.
+
+After a restore invalidate refresh tokens too and reapply the 0014 grants. Keep authentication payloads out of logs. Test phone restart and remote sign-out. Only the refresh token persists in sandboxed Capacitor Preferences. Review moving it to Keychain or Keystore before launch.
 
 ### Age
 

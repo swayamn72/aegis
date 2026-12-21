@@ -51,6 +51,10 @@ BEGIN;
   GRANT SELECT, INSERT, UPDATE (status, decided) ON team_invites TO aegis_app;
   GRANT SELECT, INSERT (invite, sender, body, sent_at) ON team_messages TO aegis_app;
   GRANT USAGE ON SEQUENCE team_messages_seq_seq TO aegis_app;
+  -- 0014. Recovery codes, phone refresh tokens and password reset.
+  GRANT UPDATE (password_hash) ON account_users TO aegis_app;
+  GRANT SELECT, INSERT, UPDATE (used_at), DELETE ON account_recovery_codes TO aegis_app;
+  GRANT SELECT, INSERT, UPDATE (revoked), DELETE ON account_refresh_tokens TO aegis_app;
   -- 0012. Profiles, recruitment posts and chat read markers.
   GRANT UPDATE (achievements, links) ON player_cards TO aegis_app;
   GRANT SELECT, INSERT, UPDATE (expires) ON team_posts TO aegis_app;
@@ -89,6 +93,7 @@ BEGIN;
   GRANT SELECT (id, status, created, decided), UPDATE (decided), DELETE ON team_invites TO aegis_retention;
   GRANT SELECT (seq, invite, sent_at), UPDATE (sent_at), DELETE ON team_messages TO aegis_retention;
   GRANT SELECT (id, expires), UPDATE (expires), DELETE ON team_posts TO aegis_retention;
+  GRANT SELECT (id, expires, revoked), UPDATE (expires), DELETE ON account_refresh_tokens TO aegis_retention;
 \else
   -- Supply app_password privately as a psql variable or via the bootstrap environment.
   \if :{?app_password}

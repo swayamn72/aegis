@@ -21,7 +21,7 @@ async function downloadData(username,status,part) {
     status.textContent='Preparing download · page '+(part.pages+1);
     const page=await api('export',{username,after:part.after});
     if (!status.isConnected) return;
-    if (!part.pages) part.header=JSON.stringify({account:page.account,coach:page.coach,player_card:page.player_card,usage:page.usage}).slice(0,-1);
+    if (!part.pages) part.header=JSON.stringify({account:page.account,recovery:page.recovery,coach:page.coach,player_card:page.player_card,usage:page.usage}).slice(0,-1);
     for (const [key,chunks] of Object.entries(parts)) {
       if (!page[key]?.length) continue;
       const chunk=new Blob([chunks.length?',':'',JSON.stringify(page[key]).slice(1,-1)]);
@@ -45,6 +45,21 @@ async function downloadData(username,status,part) {
   status.textContent=part.after?'Part '+number+' requested. Download the next part to continue.':
     'Download requested. Keep your files private.';
   return part.after?downloadPart(part.after,number+1):downloadPart();
+}
+
+const recoveryHint='If you forget your password, one code lets you back in. Each code works once.';
+
+export function normalizeCode(code) {
+  return code.replace(/[\s-]/g,'').toUpperCase();
+}
+
+export function formatCode(code) {
+  return normalizeCode(code).replace(/^(.{5})(?=.)/,'$1-');
+}
+
+export function recoveryText(username,codes) {
+  return ['Aegis recovery codes for @'+username,'',...codes.map(formatCode),'',recoveryHint,
+    'Keep these codes private. Creating new codes cancels this set.',''].join('\n');
 }
 
 function birthField() {
@@ -72,6 +87,7 @@ function accountErrors(form) {
     const fields=field?[field]:[
       /birth|18 and older/i.test(message) && form.elements.birthDate,
       /username/i.test(message) && form.elements.username,
+      /code/i.test(message) && form.elements.code,
       /password/i.test(message) && form.elements.password,
     ].filter(Boolean);
     for (const input of fields) {
@@ -251,9 +267,135 @@ export function mountMarket(root,profile,{start}={}) {
       }
     };
   }
+  function saveCodes(codes,next) {
+    show(target=>{
+      bar.replaceChildren();
+      target.className='tile account-form';
+      target.innerHTML=`<div class="account-sky"><img src="./aegi-cheer.webp" alt=""></div>
+        <h2 tabindex="-1">Save your recovery codes</h2>
+        <p>${recoveryHint}</p>
+        <div class="recovery-grid"></div>
+        <p class="account-hint">Keep these private. You won’t see them again.</p>
+        <div class="code-actions"><button>Copy</button><button>Download .txt</button></div>
+        <p role="status"></p>
+        <label class="saved-codes"><input type="checkbox" required>I saved them</label>
+        <button class="primary" disabled>Continue</button>`;
+      const grid=target.querySelector('.recovery-grid');
+      for (const code of codes) {
+        const item=document.createElement('code');
+        item.textContent=formatCode(code);
+        grid.append(item);
+      }
+      const [copy,download,done]=target.querySelectorAll('button');
+      const status=target.querySelector('[role=status]');
+      const saved=target.querySelector('input');
+      const text=recoveryText(user.username,codes);
+      copy.onclick=async ()=>{
+        try {
+          await navigator.clipboard.writeText(text);
+          status.textContent='Codes copied. Paste them somewhere safe.';
+        } catch { status.textContent='Could not copy. Select the codes or write them down.'; }
+      };
+      download.onclick=()=>{
+        const link=document.createElement('a');
+        link.download='aegis-recovery-codes.txt';
+        link.href=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+        status.textContent='Check that the file was saved before continuing.';
+      };
+      saved.onchange=()=>{done.disabled=!saved.checked;};
+      done.onclick=()=>{if (saved.checked) next();};
+      target.querySelector('h2').focus();
+    });
+  }
+  function regenerate(target,{user:{username}}) {
+    target.className='tile account-form';
+    target.innerHTML=`<form>
+      <h2 tabindex="-1">Create new codes</h2>
+      <p>This replaces all your old recovery codes.</p>
+      <label>Current password<input name="password" type="password" required autocomplete="current-password"></label>
+      <p role="alert"></p>
+      <button class="primary">Create new codes</button>
+      <button type="button" class="text-link">Cancel</button>
+    </form>`;
+    const form=target.querySelector('form');
+    const [submit,cancel]=form.querySelectorAll('button');
+    const errorMessage=accountErrors(form);
+    target.querySelector('h2').focus();
+    cancel.onclick=()=>show(settings);
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if (submit.disabled) return;
+      submit.disabled=cancel.disabled=true;
+      errorMessage();
+      try {
+        const data=await api('recovery_regenerate',{username,password:form.elements.password.value});
+        if (target.isConnected) saveCodes(data.recoveryCodes,()=>show(settings));
+      } catch (error) {
+        errorMessage(error.message);
+        submit.disabled=cancel.disabled=false;
+      } finally { form.elements.password.value=''; }
+    };
+  }
+  function accountSafety(section) {
+    section.innerHTML=`<h3>Recovery codes</h3>
+      <p class="code-banner" hidden><img src="./aegi-think.webp" alt="">Create recovery codes so you never get locked out.</p>
+      <button class="text-link">Create new codes</button>
+      <p role="alert"></p>
+      <h3>Signed-in devices</h3>
+      <div class="device-list">Checking phones…</div>
+      <button class="text-link">Sign out of all devices</button>
+      <p role="alert"></p>`;
+    const [create,all]=section.querySelectorAll('button');
+    const [codeError,deviceError]=section.querySelectorAll('[role=alert]');
+    const list=section.querySelector('.device-list');
+    create.onclick=()=>show(regenerate);
+    api('recovery_status').then(({remaining})=>{
+      section.querySelector('h3').textContent='Recovery codes · '+remaining+' left';
+      section.querySelector('.code-banner').hidden=remaining!==0;
+    }).catch(error=>{codeError.textContent=error.message;});
+    async function signOut(device) {
+      const buttons=section.querySelectorAll('button');
+      for (const button of buttons) button.disabled=true;
+      deviceError.textContent='';
+      try {
+        if (device) await api('device_revoke',{family:device.family});
+        else await api('logout_all');
+        if (device && !device.current) return show(settings);
+        user=null;
+        await accountChanged();
+        openDirectory();
+      } catch (error) {
+        deviceError.textContent=error.message;
+        for (const button of buttons) button.disabled=false;
+      }
+    }
+    all.onclick=()=>signOut();
+    api('devices').then(({devices})=>{
+      list.textContent=devices.length?'':'No phones signed in.';
+      for (const device of devices) {
+        const row=document.createElement('div');
+        const label=document.createElement('strong');
+        label.textContent=device.label+(device.current?' · This device':'');
+        const times=document.createElement('small');
+        times.textContent='Signed in '+new Date(device.created*1000).toLocaleDateString()+
+          ' · Last used '+new Date(device.lastUsed*1000).toLocaleString();
+        const button=document.createElement('button');
+        button.textContent='Sign out';
+        button.className='text-link';
+        button.onclick=()=>signOut(device);
+        row.append(label,times,button);
+        list.append(row);
+      }
+    }).catch(error=>{list.textContent='';deviceError.textContent=error.message;});
+  }
   function settings(target,{user:{username},request}) {
     target.className='tile account-form';
     target.innerHTML=`<h2 tabindex="-1">Account</h2>
+      <section class="account-safety" hidden></section>
       <p>Your download includes private marketplace data, including any coach evidence.</p>
       <button class="primary">Download my data</button>
       <p role="status"></p>
@@ -275,6 +417,11 @@ export function mountMarket(root,profile,{start}={}) {
     const downloadError=target.querySelector('[role=alert]');
     const form=target.querySelector('form');
     const errorMessage=accountErrors(form);
+    if (user.adult) {
+      const section=target.querySelector('section');
+      section.hidden=false;
+      accountSafety(section);
+    }
     target.querySelector('h2').focus();
     let part=downloadPart();
     download.onclick=async ()=>{
@@ -339,49 +486,69 @@ export function mountMarket(root,profile,{start}={}) {
   }
   function openAccount(next=openDirectory) {
     show(target=>{
-      let register=false;
+      let mode='login';
       target.className='tile account-form';
       target.innerHTML=`<div class="account-sky"><img src="./aegi-play.webp" alt=""></div><form>
         <h2>Sign in</h2>
         <p>One account for playing and coaching. Your training progress follows you on the web.</p>
         <p class="account-hint" hidden>Use 3–20 letters, numbers or underscores and a password of at least 10 characters.</p>
         <label>Username<input name="username" required pattern="[a-zA-Z0-9_]{3,20}" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
-        <label>Password<input type="password" name="password" required minlength="10" maxlength="128" autocomplete="current-password"></label>
+        <label hidden>Recovery code<input name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX" disabled></label>
+        <label><span>Password</span><input type="password" name="password" required minlength="10" maxlength="128" autocomplete="current-password"></label>
+        <label hidden>Confirm new password<input type="password" name="confirm" required maxlength="128" autocomplete="new-password" disabled></label>
         <div hidden></div>
         <p role="alert"></p>
         <button class="primary">Sign in</button>
+        <button type="button" class="text-link">Forgot password?</button>
         <button type="button" class="text-link">Create an account</button>
       </form>`;
       const form=target.querySelector('form');
-      const button=form.querySelector('.primary');
-      const swap=form.querySelector('.text-link');
+      const [button,forgot,swap]=form.querySelectorAll('button');
       const errorMessage=accountErrors(form);
-      const password=form.elements.password;
+      const {password,code,confirm}=form.elements;
       const birth=form.querySelector('div');
       form.elements.username.value=profile.handle;
-      swap.onclick=()=>{
-        register=!register;
-        button.textContent=register?'Create account':'Sign in';
+      function change(action) {
+        mode=action;
+        const register=mode==='register', recover=mode==='recover';
+        button.textContent=register?'Create account':recover?'Reset password':'Sign in';
         form.querySelector('h2').textContent=button.textContent;
-        swap.textContent=register?'I already have an account':'Create an account';
-        password.autocomplete=register?'new-password':'current-password';
+        form.querySelector('h2 + p').textContent=recover?'Enter one of your saved recovery codes. Resetting your password signs you out everywhere.':
+          'One account for playing and coaching. Your training progress follows you on the web.';
+        swap.textContent=register?'I already have an account':recover?'Back to sign in':'Create an account';
+        forgot.hidden=mode!=='login';
+        password.value=confirm.value=code.value='';
+        password.autocomplete=mode==='login'?'current-password':'new-password';
+        form.querySelector('label span').textContent=recover?'New password':'Password';
+        for (const field of [code,confirm]) field.disabled=field.parentElement.hidden=!recover;
         birth.hidden=!register;
         birth.innerHTML=register?birthField():'';
-        form.querySelector('.account-hint').hidden=!register;
+        form.querySelector('.account-hint').hidden=mode==='login';
         errorMessage();
-      };
+      }
+      swap.onclick=()=>change(mode==='login'?'register':'login');
+      forgot.onclick=()=>change('recover');
       form.onsubmit=async event=>{
         event.preventDefault();
-        button.disabled=swap.disabled=true;
+        if (button.disabled) return;
+        if (mode==='recover' && password.value!==confirm.value) return errorMessage('Passwords don’t match.',confirm);
+        button.disabled=forgot.disabled=swap.disabled=true;
         errorMessage();
         try {
-          user=await api(register?'register':'login',Object.fromEntries(new FormData(form)));
-          password.value='';
+          const input=Object.fromEntries(new FormData(form));
+          if (mode==='recover') {
+            input.code=normalizeCode(input.code);
+            delete input.confirm;
+          }
+          const {recoveryCodes,...account}=await api(mode,input);
+          user=account;
+          password.value=confirm.value=code.value='';
           await accountChanged();
-          next();
+          if (recoveryCodes) saveCodes(recoveryCodes,next);
+          else next();
         } catch(error) {
           errorMessage(error.message);
-          button.disabled=swap.disabled=false;
+          button.disabled=forgot.disabled=swap.disabled=false;
         }
       };
     });
