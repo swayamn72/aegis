@@ -1,0 +1,66 @@
+name: iOS unsigned IPA
+
+# Builds an unsigned .ipa for sideloading. Sign it on your own computer
+# (for example with Sideloadly or AltStore and your Apple ID) before installing.
+on:
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: Public HTTPS origin of the Aegis server (leave empty for training-only use)
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - run: npm ci
+
+      - name: Build the web bundle
+        env:
+          AEGIS_API_URL: ${{ inputs.api_url }}
+        run: npm run build:mobile
+
+      - run: npx cap sync ios
+
+      - name: Build for iPhone (unsigned)
+        run: >
+          xcodebuild
+          -project ios/App/App.xcodeproj
+          -scheme App
+          -configuration Release
+          -destination 'generic/platform=iOS'
+          -derivedDataPath "$RUNNER_TEMP/Aegis"
+          CODE_SIGNING_ALLOWED=NO
+          CODE_SIGNING_REQUIRED=NO
+          CODE_SIGN_IDENTITY=""
+          build
+
+      - name: Package the .ipa
+        run: |
+          app="$RUNNER_TEMP/Aegis/Build/Products/Release-iphoneos/App.app"
+          test -d "$app"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
+          cd "$RUNNER_TEMP/ipa"
+          zip -qry Aegis-unsigned.ipa Payload
+          ls -l Aegis-unsigned.ipa
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Aegis-unsigned-ipa
+          path: ${{ runner.temp }}/ipa/Aegis-unsigned.ipa
+          retention-days: 14
+          if-no-files-found: error
