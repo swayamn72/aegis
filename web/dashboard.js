@@ -1,6 +1,6 @@
 import {loadTraining, saveTraining, marketAPI} from './storage.js';
 import {goals} from './app.js';
-import {pose, showGoals, showCoaches} from './home.js';
+import {pose, showGoals, showCoaches, icon, nextAction, weekSummary} from './home.js';
 import {dayKey, weekDays, greeting} from './planner.js';
 import {setReminder, reminderHint} from './reminders.js';
 import {createAssignment, encodeAssignment, decodeAssignment} from './homework.js';
@@ -10,7 +10,7 @@ import {openChat} from './chat.js';
 const $ = id => document.getElementById(id);
 const sheet = $('sheet');
 let state, profile, view = 'home', cloud, saving = false;
-let leaveMarket, leaveHome;
+let leaveMarket, leaveHome, openProfile, sessions=[];
 
 function node(tag, text, cls) {
   const el = document.createElement(tag);
@@ -32,6 +32,7 @@ function modal(title, template) {
   $('sheet-heading').textContent = title;
   $('sheet-error').textContent = '';
   const body = $('sheet-body');
+  body.classList.toggle('profile-menu',template==='profile-menu');
   body.replaceChildren();
   if (template) body.append($(template).content.cloneNode(true));
   if (!sheet.open) sheet.showModal();
@@ -69,13 +70,28 @@ async function commit(change) {
     draw();
   } finally { saving = false; }
 }
+function mark() {
+  const tick = node('span','','mark');
+  tick.append(icon('check'));
+  return tick;
+}
+
 function checked(text, done, handler) {
   const row = action('',handler,'task');
   row.setAttribute('aria-pressed',String(done));
-  const tick = node('span','','mark');
-  tick.setAttribute('aria-hidden','true');
-  row.append(tick,node('strong',text));
+  row.append(mark(),node('strong',text));
   return row;
+}
+
+async function toggle(row, change) {
+  try {
+    const parent = row.parentElement;
+    const selector = row.dataset.task ? '[data-task="'+row.dataset.task+'"]' : '.task';
+    await commit(change);
+    const current = parent.querySelector(selector);
+    if (current?.getAttribute('aria-pressed')==='true') current.classList.add('just-done');
+    if (document.activeElement===document.body) current?.focus({preventScroll:true});
+  } catch(error) { warn(error); }
 }
 
 function drawTasks({settings, tasks}) {
@@ -83,7 +99,7 @@ function drawTasks({settings, tasks}) {
   $('plan-info').textContent = focuses[settings.focus] + ' · ' + settings.minutes + ' min' +
     (Object.keys(state.today.changes).length ? ' · Today only' : '');
   $('tasks').replaceChildren(...tasks.map(task => {
-    const row = checked(task.title, task.done, () => commit(s => toggleTask(s,task.id)).catch(warn));
+    const row = checked(task.title, task.done, () => toggle(row,s => toggleTask(s,task.id)));
     row.dataset.task = task.id;
     row.append(node('time',task.start),node('small',task.minutes+' min'),node('span',task.detail,'detail'));
     return row;
@@ -92,27 +108,41 @@ function drawTasks({settings, tasks}) {
   $('day-meter').value = count;
   $('day-summary').textContent = count + ' of ' + tasks.length + ' done';
   const next = tasks.find(t=>!t.done);
-  $('nudge').hidden=!count;
-  $('nudge').classList.toggle('complete',!next);
-  $('nudge').textContent = !next ? 'Training complete. Take a break and enjoy the win.' :
-    'Up next, ' + next.title.toLowerCase() + ' for ' + next.minutes + ' minutes.';
+  $('nudge').hidden=!count || !next;
+  $('nudge').textContent = next ? 'Up next, ' + next.title.toLowerCase() + ' for ' + next.minutes + ' minutes.' : '';
 }
 
-function drawWeek({weekCount, settings}) {
+function dayCount({weekCount,settings}) {
+  return weekCount+' of '+settings.days+(settings.days===1?' day':' days');
+}
+
+function weekMeter(id, {weekCount,settings}) {
+  $(id).max=settings.days;
+  $(id).value=weekCount;
+}
+
+function drawWeek(data) {
+  const {weekCount, settings, tasks} = data;
+  drawTasks(data);
+  weekMeter('week-meter',data);
   const keys = weekDays();
   const minutes = keys.reduce((sum,k)=>sum+(state.log[k]?.minutes || 0),0);
-  $('week-info').textContent = weekCount + ' of ' + settings.days + ' days · ' + minutes + ' min logged';
+  $('week-info').textContent = dayCount(data) + ' · ' + minutes + ' min logged';
   const history = $('history');
-  history.replaceChildren(node('h3','Activity this week'));
-  $('days').replaceChildren(...keys.map((key,i) => {
+  history.replaceChildren(node('h2','Activity this week'));
+  const today=dayKey();
+  $('days').replaceChildren(...keys.map(key => {
     const date = new Date(key+'T12:00:00');
     const entry = state.log[key];
-    const status = entry?.complete ? 'Complete' : entry?.minutes ? 'In progress' : 'No activity';
-    const el = node('div','MTWTFSS'[i],key===dayKey()?'current':'');
+    const status = entry?.complete ? 'Complete' : entry?.minutes ? 'In progress' :
+      key===today && tasks.length ? 'Planned' : key<today ? 'No activity' : '';
+    const el = node('div',date.toLocaleDateString('en',{weekday:'short'}),key===today?'current':'');
     el.setAttribute('aria-label',key+' '+status);
-    const day = node('span',entry?.complete ? '✓' : date.getDate(),entry?.complete?'trained':entry?.minutes?'partial':'');
+    if (key===today) el.setAttribute('aria-current','date');
+    const day = node('span',date.getDate(),entry?.complete?'trained':entry?.minutes?'partial':'');
+    if (entry?.complete) day.replaceChildren(icon('check'));
     el.append(day);
-    if (key<=dayKey()) {
+    if (key<=today) {
       const row = node('p',date.toLocaleDateString('en',{weekday:'long'}));
       row.append(node('span',entry?.minutes ? status+' · '+entry.minutes+' min' : status));
       history.append(row);
@@ -120,20 +150,28 @@ function drawWeek({weekCount, settings}) {
     return el;
   }));
   const goal = state.week.goal;
-  $('weekly-note').replaceChildren(goal ?
-    checked(goal,state.week.done,()=>commit(s=>{s.week.done=!s.week.done;}).catch(warn)) :
-    action('+  Add a personal goal', editWeek, 'text-link'));
+  const note = goal ? checked(goal,state.week.done,()=>toggle(note,s=>{s.week.done=!s.week.done;})) :
+    action('Add a personal goal', editWeek, 'text-link');
+  if (!goal) note.prepend(icon('plus'));
+  $('weekly-note').replaceChildren(note);
+  const met=weekCount>=settings.days;
+  const guide=$('week-guide');
+  guide.hidden=!met && tasks.some(t=>!t.done);
+  if (!guide.hidden) {
+    guide.querySelector('img').src=met?'./aegi-cheer.webp':'./aegi-sleep.webp';
+    guide.querySelector('p').textContent=met?'Nice work! You reached your weekly goal.':'Time for a well-earned break.';
+  }
 }
 
 function due(item) {
-  const label = item.done ? 'Done' : item.due < dayKey() ? 'Overdue' : 'Due';
+  const label = !item.done && item.due < dayKey() ? 'Overdue' : 'Due';
   return '@'+item.coach+' · '+item.minutes+' min · '+label+' '+item.due;
 }
 function showWork(item) {
   const body = modal(item.created ? 'Share homework':'Assignment');
   body.append(node('h3',item.title),node('p',due(item)), node('p',item.notes,'notes'));
   if (item.created) {
-    const code = node('textarea','');
+    const code = node('textarea','','ds-input');
     code.readOnly = true;
     code.rows = 3;
     code.value = encodeAssignment(item);
@@ -147,7 +185,7 @@ function showWork(item) {
         code.select();
         copy.textContent = 'Select and copy the code above';
       }
-    },'primary');
+    },'ds-btn primary');
     body.append(node('p','Send this code privately. Anyone with it can read the assignment.'),code,copy);
   } else {
     body.append(action(item.done ? 'Mark incomplete':'Mark as done',async () => {
@@ -155,7 +193,7 @@ function showWork(item) {
         await commit(s=>{s.homework.find(h=>h.id===item.id).done=!item.done;});
         sheet.close();
       } catch(error) { warn(error); }
-    },'primary'));
+    },'ds-btn primary'));
   }
   const remove = action('Remove assignment', () => {
     remove.textContent='Confirm removal';
@@ -172,20 +210,32 @@ function showWork(item) {
 function drawWork({homework}) {
   function entry(item) {
     const row = action('',()=>showWork(item),'assignment');
-    row.append(node('strong',item.title),node('span',due(item)));
+    if (!item.created) {
+      row.classList.toggle('done',item.done);
+      row.append(mark());
+      if (item.done) row.setAttribute('aria-label','Completed · '+item.title+' · '+due(item));
+    }
+    const copy=node('span','','assignment-copy');
+    copy.append(node('strong',item.title),node('small',due(item)));
+    row.append(copy,icon('chevron-right'));
     return row;
   }
   const coach = profile.goal === 'teach';
   const created = state.homework.filter(h=>h.created);
   $('create-work').hidden = !coach;
   $('created').replaceChildren();
-  if (created.length) $('created').append(node('h3','Created by you'), ...created.map(entry));
+  if (created.length) $('created').append(node('h2','Created by you'), ...created.map(entry));
+  const add=$('import-work');
   $('assignments').replaceChildren(...homework.map(entry));
+  $('work-panel').querySelector('.heading').append(add);
+  add.classList.toggle('ds-btn',!homework.length);
+  add.classList.toggle('primary',!homework.length);
   if (!homework.length) {
-    const empty = node('div','','empty');
-    empty.append(node('p',coach ? 'Create a drill and send the code to your player.' :
-      'Have a code from your coach? Add it here to track your assignment.'));
-    if (!coach) empty.append(action('Enter code', importWork,'outline'));
+    const empty = node('div','','empty ds-aegi');
+    const image=node('img');
+    image.src='./aegi-think.webp';
+    image.alt='Aegi';
+    empty.append(image,node('h2','No homework yet'),node('p','Add a code from your coach to track your next assignment.'),add);
     $('assignments').append(empty);
   }
 }
@@ -203,26 +253,65 @@ function greet() {
   if ($('buddy').getAttribute('src')!==src) $('buddy').src=src;
 }
 
+function showNext(data) {
+  const next=nextAction(profile,data,sessions);
+  $('next-label').textContent=next.label;
+  $('next-title').textContent=next.title;
+  $('next-detail').textContent=next.detail;
+  const button=$('next-action-button');
+  button.querySelector('span').textContent=next.button;
+  button.onclick=()=>{
+    if (next.to==='profile') return openProfile();
+    if (next.to==='sessions') return go('coaches',{start:'sessions'});
+    go(next.to);
+    if (next.assignment) showWork(next.assignment);
+  };
+}
+
+function drawHome(data) {
+  greet();
+  showNext(data);
+  weekMeter('strip-meter',data);
+  const {done,remaining,open,completed}=weekSummary(state,data);
+  $('strip-days').textContent=dayCount(data);
+  const planned=data.tasks.length;
+  $('strip-training').textContent=done+(done===1?' activity':' activities')+' done · '+(planned-remaining)+' of '+planned+' today';
+  $('strip-work').textContent='Homework · '+open+' open · '+completed+' done';
+}
+
+function enterHome() {
+  const clear=showCoaches($('new-coaches'),marketAPI,()=>go('coaches'));
+  let active=true;
+  sessions=[];
+  marketAPI('me').then(user=>{
+    if (active && user && user.adult!==false) return marketAPI('mine');
+  }).then(data=>{
+    if (!active || !Array.isArray(data?.requests)) return;
+    sessions=data.requests.map(({status,offer_kind,slot,title,incoming,coach,player})=>
+      ({status,offer_kind,slot,title,incoming,coach,player}));
+    showNext(snapshot(state));
+  }).catch(()=>{}); // Local training still works without the marketplace.
+  return ()=>{active=false;sessions=[];clear();};
+}
+
 function draw() {
   const data = snapshot(state);
-  const home = view==='home';
   $('home').dataset.view = view;
-  document.querySelectorAll('nav [data-view]').forEach(button=>{
+  document.querySelectorAll('.topline nav [data-view]').forEach(button=>{
     if (button.dataset.view===view) {
       button.setAttribute('aria-current','page');
       document.title='Aegis · '+button.textContent.trim();
     } else button.removeAttribute('aria-current');
   });
-  $('salute').hidden=$('discovery').hidden=$('today-panel').hidden=!home;
+  $('discovery').hidden=view!=='home';
   $('week-panel').hidden=view!=='week';
   $('work-panel').hidden=view!=='work';
+  $('ask').hidden=view!=='chat';
   $('profile').textContent=profile.handle.slice(0,2).toUpperCase();
   $('profile').title='@'+profile.handle;
+  $('profile').setAttribute('aria-label','My profile, @'+profile.handle);
   $('alerts').classList.toggle('active',!!state.reminder);
-  if (home) {
-    greet();
-    drawTasks(data);
-  }
+  if (view==='home') drawHome(data);
   if (view==='week') drawWeek(data);
   if (view==='work') drawWork(data);
 }
@@ -233,32 +322,79 @@ function refresh() {
     sheet.close();
     roll(state);
     draw();
-  } else if (view==='home') greet();
+    $('ask').replaceChildren();
+    if (view==='chat') startChat();
+  } else if (view==='home') {
+    greet();
+    if (sessions.length) showNext(snapshot(state));
+  }
 }
+
+function startChat() {
+  const body=$('ask');
+  // Keep in-flight replies and the selected conversation when changing tabs.
+  if (body.firstChild) return;
+  body.replaceChildren($('chat-panel').content.cloneNode(true));
+  openChat({body, commit, get:()=>state, cloud, warn});
+}
+
+// mountMarket currently exposes these flows through its header and directory.
+// Hand off once the signed-in or signed-out controls have been rendered.
+function marketShortcut(root,start) {
+  if (!['account','logout','sessions'].includes(start)) return;
+  const observer=new MutationObserver(()=>{
+    const buttons=[...root.querySelectorAll('.market-bar button, .dir-actions button')];
+    if (!buttons.length && !root.querySelector('[role=alert]')) return;
+    observer.disconnect();
+    const labels={account:['Account','Sign in'],logout:['Sign out'],sessions:['My sessions']};
+    const target=buttons.find(b=>labels[start].includes(b.textContent.trim()));
+    target?.click();
+  });
+  observer.observe(root,{childList:true,subtree:true});
+  return observer;
+}
+
 function go(to,options) {
   refresh();
-  if (to==='chat') {
-    openChat({modal, commit, get:()=>state, cloud, warn});
-    return;
-  }
   leaveMarket?.();
   leaveMarket=undefined;
   leaveHome?.();
   leaveHome=undefined;
-  if (to==='home') leaveHome=showCoaches($('new-coaches'),marketAPI,()=>go('coaches'));
   $('market').hidden=to!=='coaches';
-  if(to==='coaches'){
-    const root=node('div','Opening coaches…');
+  view=to;
+  if (to==='home') leaveHome=enterHome();
+  if (to==='coaches') {
+    const root=node('div');
+    root.append(node('p','Opening coaches…','ds-skeleton'));
     if (options?.start==='pro') root.dataset.directory='pro';
     $('market').replaceChildren(root);
     import('./market.js').then(({mountMarket})=>{
-      if (root.isConnected && view==='coaches' && !$('home').hidden) leaveMarket=mountMarket(root,profile,options);
+      if (!root.isConnected || view!=='coaches' || $('home').hidden) return;
+      const shortcut=marketShortcut(root,options?.start);
+      const unmount=mountMarket(root,profile,options);
+      leaveMarket=()=>{shortcut?.disconnect();unmount();};
     }).catch(warn);
   }
-  view=to;
   draw();
+  if (to==='chat') startChat();
+  $('home').querySelector(':scope > :not([hidden]) h1')?.focus({preventScroll:true});
   window.scrollTo(0,0);
 }
+
+function profileMenu() {
+  modal('@'+profile.handle,'profile-menu');
+  $('player-profile').onclick=()=>{sheet.close();openProfile();};
+  const account=$('manage-account');
+  const signOut=$('sign-out');
+  account.onclick=()=>{sheet.close();go('coaches',{start:'account'});};
+  signOut.onclick=()=>{sheet.close();go('coaches',{start:'logout'});};
+  marketAPI('me').then(user=>{
+    if (!account.isConnected) return;
+    account.querySelector('span').textContent=user?'Manage account':'Sign in';
+    signOut.hidden=!user;
+  }).catch(()=>{}); // The account link can still open the marketplace error or retry flow.
+}
+
 function editWeek() {
   const fields = edit('Weekly goals','goal-form',async f=>{
     await commit(s=>{
@@ -311,7 +447,7 @@ function importWork() {
           await commit(s=>addHomework(s,item,false));
           sheet.close();
         } catch(error) {warn(error);}
-      },'primary'));
+      },'ds-btn primary'));
   });
 }
 $('import-work').onclick=importWork;
@@ -341,11 +477,13 @@ document.addEventListener('aegis-back',event=>{
 
 export async function openHome(saved, onProfile, reloadProfile) {
   profile=saved;
+  $('ask').replaceChildren();
   $('onboarding').hidden=true;
   $('home').hidden=false;
   $('home').setAttribute('aria-busy','true');
-  $('notice').textContent='Opening Aegis…';
-  $('profile').onclick=()=>{leaveHome?.();leaveMarket?.();onProfile();};
+  $('notice').replaceChildren(node('p','Opening Aegis…','ds-skeleton'));
+  openProfile=()=>{leaveHome?.();leaveMarket?.();onProfile();};
+  $('profile').onclick=()=>state ? profileMenu() : openProfile();
   try {
     if (reloadProfile && !await reloadProfile()) return;
     const doc=await loadTraining();
@@ -356,10 +494,7 @@ export async function openHome(saved, onProfile, reloadProfile) {
     $('home').classList.remove('failed');
     showGoals($('goals'),goals,profile.goal,chooseGoal);
     if (reloadProfile && view==='coaches') draw();
-    else {
-      go('home');
-      $('welcome').focus({preventScroll:true});
-    }
+    else go('home');
     try {await setReminder(state.reminder);}
     catch (error) {warn(error);}
   } catch (error) {

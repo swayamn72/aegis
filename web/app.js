@@ -1,4 +1,5 @@
 import { draftStorage, loadProfile, saveProfile } from './storage.js';
+import { icon, goalArt } from './home.js';
 import { openHome } from './dashboard.js';
 
 const steps = [
@@ -6,39 +7,42 @@ const steps = [
     key: 'goal',
     title: 'What brings you here?',
     summary: 'Your goal',
+    pose: './aegi-play.webp',
     greeting: 'Hey, I’m Aegi!',
     hint: 'Let’s get you set up.',
     options: [
-      { value: 'teammates', icon: 'group', label: 'Find teammates', detail: 'Meet players who fit your style.', mascot: 'blue' },
-      { value: 'coach', icon: 'target', label: 'Get coaching', detail: 'Improve with a coach.', mascot: 'orange' },
-      { value: 'pro', icon: 'emoji_events', label: 'Play with a pro', detail: 'Book a practice session.', mascot: 'yellow' },
-      { value: 'teach', icon: 'sports', label: 'Offer my skills', detail: 'Earn as a coach or pro.', mascot: 'red' },
+      { value: 'teammates', label: 'Find teammates', detail: 'Meet players who fit your style.', mascot: 'blue' },
+      { value: 'coach', label: 'Get coaching', detail: 'Improve with a coach.', mascot: 'orange' },
+      { value: 'pro', label: 'Play with a pro', detail: 'Book a practice session.', mascot: 'yellow' },
+      { value: 'teach', label: 'Offer my skills', detail: 'Earn as a coach or pro.', mascot: 'red' },
     ],
   },
   {
     key: 'pace',
     title: 'How do you like to play?',
     summary: 'Play style',
+    pose: './aegi-think.webp',
     greeting: 'Find your pace.',
     hint: 'Pick what feels like you.',
     options: [
-      { value: 'casual', icon: 'sports_esports', label: 'Casual', detail: 'I play to unwind and hang out.' },
+      { value: 'casual', icon: 'gamepad', label: 'Casual', detail: 'I play to unwind and hang out.' },
       { value: 'focused', icon: 'target', label: 'Focused', detail: 'I want to improve every session.' },
-      { value: 'competitive', icon: 'emoji_events', label: 'Competitive', detail: 'I train to compete and win.' },
+      { value: 'competitive', icon: 'trophy', label: 'Competitive', detail: 'I train to compete and win.' },
     ],
   },
   {
     key: 'time',
     title: 'When do you play?',
     summary: 'Usual play time',
+    pose: './aegi-cheer.webp',
     greeting: 'Let’s talk timing.',
     hint: 'Use your local time.',
     options: [
-      { value: 'morning', icon: 'partly_cloudy_day', label: 'Morning', detail: '6 am – noon' },
-      { value: 'afternoon', icon: 'wb_sunny', label: 'Afternoon', detail: 'Noon – 5 pm' },
-      { value: 'evening', icon: 'wb_twilight', label: 'Evening', detail: '5 pm – 10 pm' },
-      { value: 'night', icon: 'bedtime', label: 'Late night', detail: '10 pm – 6 am' },
-      { value: 'flexible', icon: 'schedule', label: 'Flexible', detail: 'It changes day to day.' },
+      { value: 'morning', label: 'Morning', detail: '6 am – noon' },
+      { value: 'afternoon', label: 'Afternoon', detail: 'Noon – 5 pm' },
+      { value: 'evening', label: 'Evening', detail: '5 pm – 10 pm' },
+      { value: 'night', label: 'Late night', detail: '10 pm – 6 am' },
+      { value: 'flexible', icon: 'clock', label: 'Flexible', detail: 'It changes day to day.' },
     ],
   },
   {
@@ -129,22 +133,10 @@ function mascotImage(color) {
   return color === 'blue' ? './aegi.png' : './aegi-' + color + '.png';
 }
 
-function showMascot(color) {
-  const image = $('aegi');
-  const path = mascotImage(color);
-  if (image.getAttribute('src') !== path) image.src = path;
-  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    image.animate(
-      [{ transform: 'translateY(0)' }, { transform: 'translateY(-6px) rotate(-4deg)' }, { transform: 'translateY(0)' }],
-      { duration: 360, easing: 'ease-out' },
-    );
-  }
-}
-
-function setGuide(profile, greeting, hint) {
+function setGuide(src, greeting, hint) {
   $('greeting').textContent = greeting;
   $('hint').textContent = hint;
-  showMascot(profile.mascot);
+  $('aegi').src = src;
 }
 
 function renderChoices(step) {
@@ -154,7 +146,15 @@ function renderChoices(step) {
     const radio = row.querySelector('input');
     radio.value = option.value;
     radio.checked = draft[step.key] === option.value;
-    row.querySelector('.icon').textContent = option.icon;
+    const art = row.querySelector('.choice-art');
+    if (option.icon) art.append(icon(option.icon));
+    else {
+      const image = document.createElement('img');
+      image.className = 'ds-art';
+      image.alt = '';
+      image.src = step.key === 'goal' ? goalArt(option.value) : './time-' + option.value + '.webp';
+      art.append(image);
+    }
     row.querySelector('strong').textContent = option.label;
     row.querySelector('.copy span').textContent = option.detail;
     choices.append(row);
@@ -199,7 +199,7 @@ function showStep(number) {
   $('next').textContent = finalStep ? (saved ? 'Save changes' : 'Create profile') : 'Continue';
   $('back').hidden = number === 0 && !saved;
   $('cancel').hidden = !saved || number === 0;
-  setGuide(draft, step.greeting, step.hint);
+  setGuide(step.pose ?? mascotImage(draft.mascot), step.greeting, step.hint);
   storeDraft();
   $('title').focus({ preventScroll: true });
   window.scrollTo(0, 0);
@@ -215,7 +215,7 @@ function showProfile() {
   $('step').textContent = 'My profile';
   $('complete').hidden = false;
   $('display').textContent = '@' + saved.handle;
-  setGuide(saved, 'Your profile', 'Update your preferences anytime.');
+  setGuide(mascotImage(saved.mascot), 'Your profile', 'Update your preferences anytime.');
   const summary = $('summary');
   summary.replaceChildren();
   for (const step of steps.filter(item => item.options)) {
@@ -262,7 +262,6 @@ choices.addEventListener('change', event => {
   draft[step.key] = option.value;
   // Goal suggests a mascot only until the player picks one themselves.
   if (option.mascot && !mascotChosen) draft.mascot = option.mascot;
-  showMascot(draft.mascot);
   $('submit').disabled = false;
   storeDraft();
 });
@@ -271,7 +270,7 @@ mascots.addEventListener('change', event => {
   if (!colors.includes(event.target.value)) return;
   draft.mascot = event.target.value;
   mascotChosen = true;
-  showMascot(draft.mascot);
+  $('aegi').src = mascotImage(draft.mascot);
   storeDraft();
 });
 
@@ -350,7 +349,9 @@ form.addEventListener('submit', async event => {
 async function start() {
   $('retry').hidden = true;
   $('loading').hidden = false;
-  $('loading').querySelector('p').textContent = 'Opening Aegis…';
+  const status = $('loading').querySelector('p');
+  status.classList.add('ds-skeleton');
+  status.textContent = 'Opening Aegis…';
   try {
     saved = readProfile(await loadProfile());
     if (saved) {
@@ -361,7 +362,8 @@ async function start() {
     }
     $('loading').hidden = true;
   } catch {
-    $('loading').querySelector('p').textContent = 'Your profile couldn’t be loaded.';
+    status.classList.remove('ds-skeleton');
+    status.textContent = 'Your profile couldn’t be loaded.';
     $('retry').hidden = false;
   }
 }
