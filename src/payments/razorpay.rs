@@ -68,8 +68,10 @@ impl RazorpayProvider {
         let mut req = self
             .client
             .request(method, format!("{base}/{path}"))
-            .header(AUTHORIZATION, self.auth.clone())
-            .json(&body);
+            .header(AUTHORIZATION, self.auth.clone());
+        if !body.is_null() {
+            req = req.json(&body);
+        }
         if let Some(key) = refund {
             req = req.header("X-Refund-Idempotency", key);
         }
@@ -204,11 +206,18 @@ impl PaymentProvider for RazorpayProvider {
             .send(
                 Method::POST,
                 &format!("payments/{}/refund", segment(&r.payment_id)?),
-                json!({"amount":r.amount,"speed":"normal"}),
+                json!({"amount":r.amount,"speed":"normal","receipt":r.idempotency_key}),
                 Some(&r.idempotency_key),
             )
             .await?;
+        if data["amount"] != r.amount
+            || data["payment_id"] != r.payment_id
+            || !matches!(data["status"].as_str(), Some("processed" | "pending"))
+        {
+            return Err(ProviderError::InvalidResponse);
+        }
         Ok(Refunded {
+            processed: data["status"] == "processed",
             refund_id: entity(&data)?,
         })
     }
@@ -218,7 +227,7 @@ impl PaymentProvider for RazorpayProvider {
     async fn create_held_transfer(&self, r: CreateHeldTransfer) -> ProviderResult<Transfer> {
         let data=self.send(Method::POST,&format!("payments/{}/transfers",segment(&r.payment_id)?),
             json!({"transfers":[{"account":r.account,"amount":r.amount,"currency":"INR","on_hold":true,
-            "on_hold_until":r.release_after,"notes":{"payment_id":r.payment_id}}]}),None).await?;
+            "notes":{"payment_id":r.payment_id}}]}),None).await?;
         Ok(Transfer {
             transfer_id: entity(&data["items"][0])?,
         })
@@ -232,21 +241,53 @@ impl PaymentProvider for RazorpayProvider {
                 None,
             )
             .await?;
+        if entity(&data)? != r.transfer_id || data["on_hold"] != false {
+            return Err(ProviderError::InvalidResponse);
+        }
         Ok(Transfer {
-            transfer_id: entity(&data)?,
+            transfer_id: r.transfer_id,
         })
     }
     async fn reverse_transfer(&self, r: ReverseTransfer) -> ProviderResult<Reversal> {
+        // A reversal is additive. Reconcile the cumulative target first,
+        // including after a crash between a successful POST and local commit.
+        let path = format!("transfers/{}", segment(&r.transfer_id)?);
+        let prior = self.send(Method::GET, &path, Value::Null, None).await?;
+        if entity(&prior)? != r.transfer_id {
+            return Err(ProviderError::InvalidResponse);
+        }
+        if prior["amount_reversed"] == r.target {
+            return Ok(Reversal {
+                reversal_id: r.transfer_id,
+            });
+        }
+        // A timeout or process death leaves the POST outcome unknown.
+        // Never repeat it on the strength of a possibly stale GET.
+        if r.reconcile_only {
+            return Err(ProviderError::Uncertain);
+        }
+        if prior["amount_reversed"] != r.target - r.amount || prior["on_hold"] != true {
+            return Err(ProviderError::InvalidResponse);
+        }
         let data = self
             .send(
                 Method::POST,
-                &format!("transfers/{}/reversals", segment(&r.transfer_id)?),
-                json!({"amount":r.amount}),
+                &format!("{path}/reversals"),
+                json!({"amount":r.amount,"notes":{"target":r.target.to_string()}}),
                 None,
             )
-            .await?;
+            .await
+            .map_err(|e| match e {
+                ProviderError::Unavailable | ProviderError::InvalidResponse => {
+                    ProviderError::Uncertain
+                }
+                other => other,
+            })?;
+        if data["amount"] != r.amount || data["transfer_id"] != r.transfer_id {
+            return Err(ProviderError::Uncertain);
+        }
         Ok(Reversal {
-            reversal_id: entity(&data)?,
+            reversal_id: entity(&data).map_err(|_| ProviderError::Uncertain)?,
         })
     }
 }
@@ -316,8 +357,19 @@ mod tests {
         assert!(p.verify_webhook_signature(b"", &tag).is_err());
     }
 
-    fn stub_response(path: &str) -> (u16, Value) {
+    fn stub_response(method: &str, path: &str) -> (u16, Value) {
         match path {
+            "/v1/payments/pay/refund" => (
+                200,
+                json!({"id":"result","amount":100,"payment_id":"pay","status":"processed"}),
+            ),
+            "/v1/transfers/trf" => (
+                200,
+                json!({"id":"trf","amount_reversed":0,"on_hold":method=="GET"}),
+            ),
+            "/v1/transfers/trf/reversals" => {
+                (200, json!({"id":"rev","transfer_id":"trf","amount":200}))
+            }
             "/v1/orders" => (200, json!({"id":"order_1"})),
             "/v1/payments/pay/capture" => (
                 200,
@@ -351,7 +403,11 @@ mod tests {
                     async move {
                         let (parts, body) = req.into_parts();
                         let bytes = hyper::body::to_bytes(body).await.unwrap();
-                        let body: Value = serde_json::from_slice(&bytes).unwrap();
+                        let body: Value = if bytes.is_empty() {
+                            Value::Null
+                        } else {
+                            serde_json::from_slice(&bytes).unwrap()
+                        };
                         let path = parts.uri.path().to_owned();
                         let auth = parts
                             .headers
@@ -361,7 +417,7 @@ mod tests {
                         tx.send((parts.method.to_string(), path.clone(), auth, key, body))
                             .await
                             .unwrap();
-                        let (status, data) = stub_response(&path);
+                        let (status, data) = stub_response(parts.method.as_str(), &path);
                         let res = Response::builder()
                             .status(status)
                             .body(Body::from(data.to_string()))
@@ -428,6 +484,8 @@ mod tests {
         .await
         .unwrap();
         p.reverse_transfer(ReverseTransfer {
+            reconcile_only: false,
+            target: 200,
             transfer_id: "trf".into(),
             amount: 200,
         })
@@ -455,16 +513,21 @@ mod tests {
             (
                 "POST",
                 "payments/pay/refund",
-                json!({"amount":100,"speed":"normal"}),
+                json!({"amount":100,"speed":"normal","receipt":"ours"}),
             ),
             (
                 "POST",
                 "payments/pay/transfers",
                 json!({"transfers":[{"account":"acc","amount":8500,"currency":"INR",
-                "on_hold":true,"on_hold_until":99,"notes":{"payment_id":"pay"}}]}),
+                "on_hold":true,"notes":{"payment_id":"pay"}}]}),
             ),
             ("PATCH", "transfers/trf", json!({"on_hold":false})),
-            ("POST", "transfers/trf/reversals", json!({"amount":200})),
+            ("GET", "transfers/trf", Value::Null),
+            (
+                "POST",
+                "transfers/trf/reversals",
+                json!({"amount":200,"notes":{"target":"200"}}),
+            ),
         ] {
             let (method, url, auth, key, body) = rx.recv().await.unwrap();
             assert!(auth);
@@ -476,6 +539,20 @@ mod tests {
             );
             assert_eq!(body, expected);
         }
+        // If a prior POST may have reached Route, an unchanged GET is
+        // insufficient evidence to post the amount again.
+        assert_eq!(
+            p.reverse_transfer(ReverseTransfer {
+                reconcile_only: true,
+                transfer_id: "trf".into(),
+                amount: 200,
+                target: 200,
+            })
+            .await,
+            Err(ProviderError::Uncertain)
+        );
+        assert_eq!(rx.recv().await.unwrap().0, "GET");
+        assert!(rx.try_recv().is_err());
         use ProviderError::*;
         for (id, error) in [
             ("missing", NotFound),
@@ -526,6 +603,8 @@ mod tests {
         );
         assert_eq!(
             p.reverse_transfer(ReverseTransfer {
+                reconcile_only: false,
+                target: 200,
                 transfer_id: "trf".into(),
                 amount: 85
             })

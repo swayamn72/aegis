@@ -257,8 +257,7 @@ calendar days to the manual capture timeout after authorisation. Configure
 `AEGIS_CAPTURE_EXPIRY_MINUTES` (default 4320). Verify the per-order capture
 options, expiry bounds, error codes and Route hold behaviour in the provider
 sandbox before release. An unexpected capture without a booking sets
-`payments.capture_review` for manual reconciliation. Automated refunds and
-hold release belong to round 4.
+`payments.capture_review` for manual reconciliation in Staff → Payments.
 
 **Round 3 built.** Migration 0021 adds approval requests, capacity limits,
 waitlists and in-app notices. In Seller tools, choose Instant or Approve first
@@ -282,6 +281,60 @@ including one minute-worker interval. Run `-Test offers` separately for free
 requests and acceptance. Fake mode requires payouts and rejects free requests
 even when the coach has no payout account. Verify both modes and the new
 role grants on a disposable database before release.
+
+**Round 4 built.** Migration 0022 adds refund review, payout release,
+coach strikes and bank disputes. Paid cancellations end the order. Free
+orders keep their rescheduling rules. All amounts use the original quote
+and `money::refund_for`. The late refund is half the offer price. For
+partly delivered orders the refund covers unused units including their fee
+share. The fourth player cancellation refund in 30 days waits for staff.
+Pending and review rows reserve balance. A denial is terminal, and staff can
+choose whether a denied late cancellation pays the coach. Three coach
+cancellations or upheld no-shows in 90 days flag the coach for review.
+
+The worker checks up to 40 payments each minute. Sessions release three days
+after the hour. Packs, plans and reviews release on completion or three days
+after expiry, with unused units refunded. Cancellation ends the hold once
+the reversal is confirmed. Open reports freeze release. Open disputes also
+pause refunds. A lost dispute reverses the held transfer without issuing a
+second refund. A released transfer requiring recovery goes to staff.
+The fee plus confirmed reversals bounds the available refund. Positive
+awards use guarded refund rows. Zero-refund decisions stay on the payment.
+
+Each provider call runs outside SQL under a 90-second lease. Failures back
+off from one to 64 minutes. Refund retries use the same refund ID.
+After an uncertain reversal, check Route's cumulative reversed amount.
+Unconfirmed debits go to staff after repeated checks. Reconcile recovery
+and unexpected capture items in the dashboard before marking them handled
+with a note. Submit dispute evidence manually in Razorpay. The staff chat
+view records access and shows the latest 100 messages for open disputes.
+
+Before enabling test mode, reconcile any earlier Route transfers with
+automatic release timers. New transfers request an indefinite hold.
+Verify the hold duration, reversal responses and visibility, refund
+idempotency and event fields in the provider sandbox. Run
+`scripts/check-market.ps1 -Test refunds` and the role drill on disposable
+databases. Check paid and free order screens, review, recovery and dispute
+chat in separate player, coach and staff browsers.
+
+Add the following in the grants pass of `scripts/db-roles.sql` after 0021.
+
+```sql
+GRANT UPDATE (settle_at,lease_until,reversing,failures,failed_step,needs_recovery,
+    reverse_due,decision,report_decision,closure) ON payments TO aegis_app;
+GRANT SELECT (payment_id,amount,reversed,provider_transfer), UPDATE (reversed)
+    ON transfers TO aegis_app;
+GRANT SELECT (provider_refund,denied,cancel_player),
+    INSERT (payment_id,amount,reverse_amount,reason,status,cancel_player,created,updated),
+    UPDATE (status,provider_refund,updated,created_by,denied) ON refunds TO aegis_app;
+GRANT SELECT, INSERT (payment_id,provider_dispute,amount,reason,status,respond_by,created,updated),
+    UPDATE (status,respond_by,updated) ON disputes TO aegis_app;
+GRANT INSERT (coach,request_id,reason,created) ON coach_strikes TO aegis_app;
+GRANT SELECT ON coach_review TO aegis_app;
+GRANT UPDATE (refund_choice) ON reports TO aegis_app;
+GRANT SELECT ON unsettled_bookings TO aegis_retention;
+GRANT SELECT (id,created), UPDATE (created), DELETE ON coach_strikes TO aegis_retention;
+```
 
 1. Phase 1: foundations and refund maths (no UI).
 2. Phases 2 + 3: coach KYC and instant checkout, with the fake provider.

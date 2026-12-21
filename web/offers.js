@@ -105,9 +105,34 @@ export function releaseText(amount,seconds) {
 
 export function paymentNote(order) {
   if (order.paymentReview) return 'Payment under review. Please contact Aegis.';
+  if (order.disputed) return 'Payment disputed with the bank';
+  if (order.refundStatus==='review') return 'Refund waiting for staff review.';
+  if (order.paid && order.incoming) {
+    const payout=money(order.payoutAmount/100);
+    if (order.payoutStatus==='released') return 'Paid out '+payout;
+    if (order.refundStatus==='processed') return money(order.refundAmount/100)+' returned to the player';
+    if (order.refundStatus==='denied') return order.payoutAmount?'Refund denied · Payout '+payout:'Refund denied · No payout';
+    if (order.refundStatus) return 'Refund processing · Payout '+payout;
+    return 'Payout '+payout+' · held until '+indiaDate(order.releaseAfter);
+  }
+  if (order.refundStatus==='denied') return 'Refund denied by staff.';
+  if (order.refundStatus==='processed') return 'Refunded '+money(order.refundAmount/100);
+  if (order.refundStatus) return 'Refund '+money(order.refundAmount/100)+' · processing · usually 5–7 working days';
   if (order.reserved && order.status==='pending') return money(order.reserved/100)+' reserved · not charged yet';
   if (order.returnBy) return 'Not charged · returns by '+indiaDate(order.returnBy);
   return '';
+}
+
+export function cancelPrompt(order) {
+  const quote=order.cancelQuote;
+  if (!quote) return '';
+  const amount=money(quote.amount/100);
+  const partial=quote.reason==='partly_delivered';
+  if (order.incoming) return 'Cancel booking? @'+order.player+' gets '+
+    (partial?amount+' for undelivered units':'a full refund')+' and this counts as a strike.';
+  const terms=partial?'units not delivered':quote.reason==='player_cancel_late'?
+    '50%, less than 24 hours before the start':'everything except the '+money(order.player_fee)+' service fee';
+  return "Cancel booking? You'll get back "+amount+' ('+terms+').';
 }
 
 export function bookingTimes(open,full=[]) {

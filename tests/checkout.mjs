@@ -92,6 +92,9 @@ assert.equal(sql(`SELECT status,amount,release_after FROM transfers WHERE paymen
   'held|25500|'+(slots[0]+3600+3*86400));
 assert.equal(sql(`SELECT number FROM fee_invoices WHERE payment_id='${first.paymentId}'`),paid.invoice);
 assert.equal((await a.api('mine')).requests.find(r=>r.id===paid.requestId).invoice,paid.invoice);
+const receiptRow=(await a.api('mine')).requests.find(r=>r.id===paid.requestId);
+assert.deepEqual(receiptRow.cancelQuote,{amount:15000,reason:'player_cancel_late'});
+assert.equal(receiptRow.payoutStatus,'held');
 assert.ok((await a.api('export')).payments.some(p=>p.id===first.paymentId && p.request_id===paid.requestId));
 await a.api('checkout_start',{offerId,slot:slots[1]},409);
 expire(paid.requestId);

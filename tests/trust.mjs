@@ -149,6 +149,7 @@ const staffRows=async(field,op)=>{
 const open=(await staffRows('reports','staff_reports')).find(r=>r.id===issue.id);
 assert.equal(open.response,'I was there');
 assert.equal(open.order.title,'Trust practice');
+assert.equal(open.paidCoachReport,false);
 await mod.api('staff_resolve',{id:issue.id},400);
 await mod.api('staff_resolve',{id:issue.id,outcome:'dismissed'});
 assert.equal((await profile()).noShows,0);

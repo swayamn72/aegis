@@ -53,6 +53,18 @@ fn problem_details(input: &Value) -> Result<(&str, Option<&str>), Fail> {
 async fn problem(db: &PgPool, me: &str, input: &Value, now: i64) -> Res {
     let request = id(&input["requestId"])?.ok_or((400, "Choose an order."))?;
     let (reason, note) = problem_details(input)?;
+    // Use the worker's lock order. Once this payment lock is held, the
+    // worker's next eligibility check will see the committed report.
+    let mut tx = db.begin().await.map_err(|_| DB_ERROR)?;
+    sqlx::query(
+        "SELECT id FROM payments WHERE request_id=$1 AND checkout_env IS NOT NULL
+        AND $2 IN (coach,player) FOR UPDATE",
+    )
+    .bind(request)
+    .bind(me)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| DB_ERROR)?;
     let (eligible, added): (bool, bool) = sqlx::query_as(
         "WITH eligible AS (
             SELECT id,CASE WHEN coach_id=$2 THEN player_id ELSE coach_id END AS target
@@ -70,7 +82,7 @@ async fn problem(db: &PgPool, me: &str, input: &Value, now: i64) -> Res {
     .bind(now)
     .bind(reason)
     .bind(note)
-    .fetch_one(db)
+    .fetch_one(&mut *tx)
     .await
     .map_err(|_| DB_ERROR)?;
     if !eligible {
@@ -82,6 +94,7 @@ async fn problem(db: &PgPool, me: &str, input: &Value, now: i64) -> Res {
     if !added {
         return Err((409, "You already have an open report for this order."));
     }
+    tx.commit().await.map_err(|_| DB_ERROR)?;
     Ok(json!({"reported":true}))
 }
 
@@ -245,7 +258,7 @@ pub async fn resolve(db: &PgPool, raw: &str) -> Res {
         .ok()
         .filter(|&n| n > 0)
         .ok_or((400, "Use resolve ID."))?;
-    crate::staff::resolve(db, None, id, &crate::market::resolve_outcome()?, None).await
+    crate::staff::resolve(db, None, id, &crate::market::resolve_outcome()?, None, None).await
 }
 
 #[cfg(test)]

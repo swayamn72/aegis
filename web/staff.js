@@ -166,15 +166,66 @@ export function mountStaff(root,api) {
 
   function reportCard(item) {
     const note=input('Resolution note (optional)',500);
+    const refund=el('select','ds-input');
+    refund.setAttribute('aria-label','Refund if upheld');
+    refund.append(new Option('Full refund','full'));
+    if (item.partial) refund.append(new Option('Units not delivered','partial'));
+    refund.append(new Option('No refund','none'));
     const resolve=outcome=>async()=>{
-      await api('staff_resolve',{id:item.id,outcome,note:note.value});
+      await api('staff_resolve',{id:item.id,outcome,note:note.value,
+        refund:item.paidCoachReport && outcome==='upheld'?refund.value:undefined});
       card.replaceChildren(badge(label(outcome)+' #'+item.id,'success'));
     };
     const actions=controls(item.targetName,[['Upheld',resolve('upheld')],['Dismissed',resolve('dismissed')]]);
     if (item.targetName!=='Deleted account') {
       actions.append(button('Open account',()=>open(3,item.targetName)));
     }
-    const card=box('ds-card ds-stack',report(item),note,actions);
+    const card=box('ds-card ds-stack',report(item),item.paidCoachReport && muted('Refund if upheld'),
+      item.paidCoachReport && refund,note,actions);
+    return card;
+  }
+
+  function payment(item) {
+    const {id,paymentId,kind}=item;
+    const card=box('ds-card ds-stack',heading(item.title),copy('@'+(item.player || 'Deleted account')+
+      ' → @'+(item.coach || 'Deleted account')),copy(money(item.amount/100)+' · '+paymentId));
+    const act=(text,decision,fields=()=>({}))=>button(text,()=>run(async()=>{
+      await api('staff_payment',{id,paymentId,decision,...fields()});
+      await queue(6);
+      return 'Payment action saved.';
+    }));
+    if (kind==='review') {
+      const coach=el('input');
+      coach.type='checkbox';
+      const option=el('label','ds-row');
+      option.append(coach,'Pay the coach if denied');
+      card.append(badge('Refund waiting for review','gold'),copy(label(item.reason)),muted(when(item.at)));
+      if (item.reason==='player_cancel_late') card.append(option);
+      card.append(row(act('Approve','approve'),act('Deny','deny',()=>({payCoach:coach.checked}))));
+    } else if (kind==='dispute') {
+      const chat=box('staff-proof ds-stack');
+      card.append(badge('Open dispute','gold'),copy(item.dispute+' · '+item.reason),
+        copy(item.respondBy?'Respond in Razorpay by '+when(item.respondBy):'Check the response deadline in Razorpay.'),
+        muted([item.status,'Booked '+when(item.created),item.slot && 'Start '+when(item.slot),
+          item.expires && 'Expiry '+when(item.expires),item.completed && 'Completed '+when(item.completed),
+          (item.done ?? 'Unknown')+' of '+item.units+' delivered'].filter(Boolean).join(' · ')),
+        heading('Report history'));
+      if (!item.reports.length) card.append(muted('No reports.'));
+      for (const r of item.reports) card.append(copy([when(r.created),label(r.reason),r.status,r.note,r.response].filter(Boolean).join(' · ')));
+      if (item.requestId) card.append(button('View order chat',()=>run(async()=>{
+        const {messages}=await api('staff_dispute_chat',{paymentId});
+        chat.replaceChildren(muted(messages.length?'Latest '+messages.length+' messages':'No messages.'),
+          ...messages.map(m=>copy(when(m.at)+' · '+m.author+' · '+m.text)));
+      })),chat);
+    } else if (item.needsRecovery || item.captureReview) {
+      const note=input('Required reconciliation note',440,'textarea');
+      card.append(badge(item.captureReview?'Capture review':'Needs recovery','gold'),
+        muted('Reconcile in Razorpay before marking this handled.'),note,
+        act('Mark handled','handled',()=>({note:note.value.trim()})));
+    } else {
+      const step={reverse:'Reversal',refund:'Refund',release:'Release'}[item.failure];
+      card.append(badge(step+' failed','staff-danger'),act('Retry','retry'));
+    }
     return card;
   }
 
@@ -207,13 +258,14 @@ export function mountStaff(root,api) {
       1:['staff_pros','pros',application,'No pending applications.'],
       2:['staff_reports','reports',reportCard,'No open reports.'],
       5:['staff_payouts','payouts',payout,'No payout requests.'],
+      6:['staff_payments','items',payment,'No payment issues.'],
       4:['staff_log','actions',audit,'No actions recorded.'],
     }[tab];
     const list=box(tab===4?'ds-card staff-log':'staff-grid');
     const more=button('Load more',()=>run(()=>load(next)));
     let next;
     async function load(cursor) {
-      const data=await api(op,{[tab===1 || tab===5?'after':'before']:cursor});
+      const data=await api(op,{[tab===1 || tab===5 || tab===6?'after':'before']:cursor});
       list.append(...data[field].map(render));
       if (!list.childElementCount) list.append(muted(empty));
       next=data.next;
@@ -291,6 +343,7 @@ export function mountStaff(root,api) {
       const totals=await api('staff_overview');
       if (totals.payments && bar.children.length===tabs.length) {
         bar.append(button('Payouts',()=>open(5),'ds-chip'));
+        bar.append(button('Payments',()=>open(6),'ds-chip'));
       }
       const grid=box('staff-grid staff-metrics');
       for (const [key,title,symbol,to] of metrics) {
@@ -299,6 +352,9 @@ export function mountStaff(root,api) {
         grid.append(card);
       }
       panel.append(grid);
+      if (totals.coachReview?.length) panel.append(box('ds-card ds-stack',heading('Coaches to review'),
+        muted('At least 3 cancellations or upheld no-shows in 90 days.'),
+        ...totals.coachReview.map(tag=>button('@'+tag,()=>open(3,tag)))));
     });
   }
   tabs.forEach((name,i)=>bar.append(button(name,()=>open(i),'ds-chip')));

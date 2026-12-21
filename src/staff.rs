@@ -59,8 +59,19 @@ fn flag(v: &Value) -> Result<bool, Fail> {
 
 pub async fn handle(db: &PgPool, me: &str, op: &str, v: &Value) -> Res {
     let paid = crate::payments::payments_mode() != crate::payments::Mode::Off;
-    if matches!(op, "staff_payout" | "staff_payouts") && !paid {
+    if matches!(
+        op,
+        "staff_payout"
+            | "staff_payouts"
+            | "staff_payments"
+            | "staff_payment"
+            | "staff_dispute_chat"
+    ) && !paid
+    {
         return Err((404, "Unknown action."));
+    }
+    if matches!(op, "staff_payment" | "staff_dispute_chat") {
+        return payment_action(db, me, v, op == "staff_dispute_chat").await;
     }
     if op == "staff_payout" {
         return payout(db, me, v).await;
@@ -68,6 +79,10 @@ pub async fn handle(db: &PgPool, me: &str, op: &str, v: &Value) -> Res {
     if op == "staff_overview" && paid {
         let mut data = read(db, me, op, v).await?;
         data["payments"] = true.into();
+        data["coachReview"]=json!(sqlx::query_scalar::<_,String>("SELECT u.username FROM coach_review c JOIN account_users u ON u.id=c.coach
+            WHERE c.third_at>=floor(extract(epoch FROM now()))::bigint-7776000 AND u.username_key IS NOT NULL
+            AND EXISTS(SELECT 1 FROM staff WHERE account_id=$1) ORDER BY c.third_at DESC,c.coach LIMIT 50")
+            .bind(me).fetch_all(db).await.map_err(|_|DB_ERROR)?);
         return Ok(data);
     }
     let mut detail = None;
@@ -96,14 +111,38 @@ pub async fn handle(db: &PgPool, me: &str, op: &str, v: &Value) -> Res {
         }
         "staff_resolve" => {
             let id = v["id"].as_i64().filter(|n| *n > 0).ok_or(BAD_ID)?;
-            return resolve(
+            let choice = match &v["refund"] {
+                Value::Null => None,
+                Value::String(s) if matches!(s.as_str(), "full" | "partial" | "none") => {
+                    Some(s.as_str())
+                }
+                _ => return Err((400, "Choose a refund outcome.")),
+            };
+            let result = resolve(
                 db,
                 Some(me),
                 id,
                 v["outcome"].as_str().unwrap_or_default(),
                 note(&v["note"])?,
+                choice,
             )
-            .await;
+            .await?;
+            if paid
+                && let Some(payment) = sqlx::query_scalar::<_, String>(
+                    "SELECT p.id FROM reports r
+                JOIN payments p ON p.request_id=r.request_id WHERE r.id=$1 AND p.checkout_env=$2
+                AND EXISTS(SELECT 1 FROM staff WHERE account_id=$3)",
+                )
+                .bind(id)
+                .bind(crate::payments::mode())
+                .bind(me)
+                .fetch_optional(db)
+                .await
+                .map_err(|_| DB_ERROR)?
+            {
+                crate::payments::refunds::drain(db, &payment).await?;
+            }
+            return Ok(result);
         }
         "staff_suspend" => {
             let reason = v["reason"]
@@ -142,11 +181,20 @@ pub async fn resolve(
     id: i64,
     outcome: &str,
     note: Option<&str>,
+    choice: Option<&str>,
 ) -> Res {
     if !matches!(outcome, "upheld" | "dismissed") {
         return Err((400, "Choose upheld or dismissed."));
     }
-    change(db, me, "resolve", &id.to_string(), note, Some(outcome)).await
+    change(
+        db,
+        me,
+        "resolve",
+        &id.to_string(),
+        note,
+        Some((outcome, choice)),
+    )
+    .await
 }
 
 // HTTP can only supply a resolved actor. The operator branch is reachable
@@ -157,8 +205,12 @@ async fn change(
     cmd: &str,
     tag: &str,
     detail: Option<&str>,
-    outcome: Option<&str>,
+    resolution: Option<(&str, Option<&str>)>,
 ) -> Res {
+    let outcome = resolution.map(|v| v.0);
+    let choice = resolution
+        .and_then(|v| v.1)
+        .filter(|_| outcome == Some("upheld"));
     let actor = if me.is_some() {
         "SELECT u.id,u.username FROM staff s JOIN account_users u ON u.id=s.account_id
          WHERE s.account_id=$1 AND u.suspended_at IS NULL"
@@ -202,8 +254,16 @@ async fn change(
         }
         "resolve" if outcome.is_some() => {
             missing = (404, "Open report not found.");
-            "UPDATE reports SET status='resolved',outcome=$5 WHERE id=$2::text::bigint AND status='open'
-             AND EXISTS(SELECT 1 FROM allowed) RETURNING target"
+            if me.is_some() {
+                "UPDATE reports SET status='resolved',outcome=$5,refund_choice=$6
+                 WHERE id=$2::text::bigint AND status='open' AND EXISTS(SELECT 1 FROM allowed)
+                 AND ($6::text IS DISTINCT FROM 'partial' OR EXISTS(SELECT 1 FROM coach_requests o
+                     WHERE o.id=reports.request_id AND o.units_done BETWEEN 1 AND o.units_total-1))
+                 RETURNING target"
+            } else {
+                "UPDATE reports SET status='resolved',outcome=$5 WHERE id=$2::text::bigint AND status='open'
+                 AND EXISTS(SELECT 1 FROM allowed) RETURNING target"
+            }
         }
         "suspend" | "unsuspend" if me.is_some() => {
             missing = (403, "This account cannot be suspended or reinstated.");
@@ -227,21 +287,29 @@ async fn change(
             FROM changed c JOIN account_users u ON u.id=c.target CROSS JOIN allowed a
         ) SELECT EXISTS(SELECT 1 FROM allowed), EXISTS(SELECT 1 FROM changed)"
     );
-    let (allowed, changed): (bool, bool) = sqlx::query_as(&sql)
+    let annotated;
+    let detail = if let Some(choice) = choice {
+        annotated = format!("Refund {choice} · {}", detail.unwrap_or(""));
+        Some(annotated.as_str())
+    } else {
+        detail
+    };
+    let mut query = sqlx::query_as(&sql)
         .bind(me)
         .bind(tag.to_ascii_lowercase())
         .bind(detail)
         .bind(cmd)
-        .bind(outcome)
-        .fetch_one(db)
-        .await
-        .map_err(|e| {
-            if e.as_database_error().and_then(|e| e.code()).as_deref() == Some("P0403") {
-                PROTECTED
-            } else {
-                DB_ERROR
-            }
-        })?;
+        .bind(outcome);
+    if cmd == "resolve" && me.is_some() {
+        query = query.bind(choice);
+    }
+    let (allowed, changed): (bool, bool) = query.fetch_one(db).await.map_err(|e| {
+        if e.as_database_error().and_then(|e| e.code()).as_deref() == Some("P0403") {
+            PROTECTED
+        } else {
+            DB_ERROR
+        }
+    })?;
     if !allowed {
         return Err(DENIED);
     }
@@ -290,6 +358,9 @@ const PROS: &str = "SELECT jsonb_build_object('username',username,'game',game,
 
 const REPORTS: &str = "SELECT to_jsonb(r) || jsonb_build_object(
     'reporterName',a.username,'targetName',b.username,
+    'paidCoachReport',r.problem AND r.target=o.coach_id AND EXISTS(SELECT 1 FROM payments p
+        WHERE p.request_id=o.id AND p.checkout_env IS NOT NULL AND p.status IN ('captured','partly_refunded','disputed')),
+    'partial',o.units_done BETWEEN 1 AND o.units_total-1,
     'order',CASE WHEN o.id IS NOT NULL THEN jsonb_build_object('title',o.title,
         'kind',coalesce(o.offer_kind,o.kind),'format',o.kind,'slot',o.slot,'status',o.status,'price',o.price) END)
     FROM reports r JOIN account_users a ON a.id=r.reporter JOIN account_users b ON b.id=r.target
@@ -301,6 +372,166 @@ const PAYOUTS: &str = "SELECT jsonb_build_object('id',p.account_id,'username',u.
     'providerAccount',p.provider_account,'kyc',p.kyc,'updated',p.updated)
     FROM payout_accounts p JOIN account_users u ON u.id=p.account_id
     WHERE (p.updated,p.account_id)>($2,$3) ORDER BY p.updated,p.account_id LIMIT 26";
+
+// Limit each index scan before looking up order context. Never return provider
+// destinations, webhook payloads or participant contact information.
+const PAYMENTS:&str="SELECT jsonb_build_object('id',q.id,'at',q.at,'kind',q.kind,
+    'paymentId',p.id,'title',p.title,'player',a.username,'coach',b.username,
+    'amount',coalesce(d.amount,f.amount,p.total),'reason',coalesce(d.reason,f.reason),
+    'respondBy',d.respond_by,'dispute',d.provider_dispute,'failure',p.failed_step,
+    'captureReview',p.capture_review,'needsRecovery',p.needs_recovery,'requestId',p.request_id,
+    'slot',coalesce(o.slot,p.slot),'created',p.created,'expires',o.expires,'completed',o.completed_at,
+    'units',p.units_total,'done',o.units_done,'status',o.status,
+    'reports',ARRAY(SELECT jsonb_build_object('reason',r.reason,'created',r.created,
+        'status',coalesce(r.outcome,r.status),'note',r.note,'response',r.response)
+        FROM reports r WHERE r.request_id=p.request_id ORDER BY r.created DESC,r.id DESC LIMIT 20))
+    FROM (
+      (SELECT id,created AS at,payment_id,'review' AS kind FROM refunds
+        WHERE status='review' AND (created,id)>($2,$3) ORDER BY created,id LIMIT 26)
+      UNION ALL
+      (SELECT id,created,payment_id,'dispute' FROM disputes
+        WHERE status IN ('open','under_review') AND (created,id)>($2,$3) ORDER BY created,id LIMIT 26)
+      UNION ALL
+      (SELECT id,updated,id,'alert' FROM payments
+        WHERE (needs_recovery OR capture_review OR failed_step IS NOT NULL)
+        AND (updated,id)>($2,$3) ORDER BY updated,id LIMIT 26)
+      ORDER BY at,id LIMIT 26
+    ) q JOIN payments p ON p.id=q.payment_id
+    LEFT JOIN coach_requests o ON o.id=p.request_id
+    LEFT JOIN account_users a ON a.id=p.player LEFT JOIN account_users b ON b.id=p.coach
+    LEFT JOIN refunds f ON f.id=q.id AND q.kind='review'
+    LEFT JOIN disputes d ON d.id=q.id AND q.kind='dispute'
+    ORDER BY q.at,q.id";
+
+async fn payment_action(db: &PgPool, me: &str, v: &Value, chat: bool) -> Res {
+    let id = v["paymentId"]
+        .as_str()
+        .filter(|s| uuid::Uuid::parse_str(s).is_ok())
+        .ok_or(BAD_ID)?;
+    let action = if chat {
+        "chat"
+    } else {
+        v["decision"].as_str().ok_or(BAD_ID)?
+    };
+    let detail = note(&v["note"])?;
+    let pay = v["payCoach"] == true;
+    let mut tx = db.begin().await.map_err(|_| DB_ERROR)?;
+    let (player,room):(String,Option<String>)=sqlx::query_as("SELECT player,request_id FROM payments
+        WHERE id=$1 AND checkout_env=$2 AND EXISTS(SELECT 1 FROM staff WHERE account_id=$3) FOR UPDATE")
+        .bind(id).bind(crate::payments::mode()).bind(me).fetch_optional(&mut *tx).await.map_err(|_|DB_ERROR)?.ok_or(DENIED)?;
+    let stale = (409, "This item has changed. Refresh Payments.");
+    let mut res = json!({"saved":true});
+    let mut wake = false;
+    let audit = match action {
+        "approve" | "deny" => {
+            let approve = action == "approve";
+            let reason: String = sqlx::query_scalar(
+                "UPDATE refunds SET status=CASE WHEN $3 THEN 'pending' ELSE 'failed' END,
+                denied=NOT $3,created_by=$4,updated=floor(extract(epoch FROM now()))
+                WHERE payment_id=$1 AND id=$2 AND status='review' RETURNING reason",
+            )
+            .bind(id)
+            .bind(v["id"].as_str().ok_or(BAD_ID)?)
+            .bind(approve)
+            .bind(me)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|_| DB_ERROR)?
+            .ok_or(stale)?;
+            if pay && (approve || reason != "player_cancel_late") {
+                return Err((400, "Only denied late cancellations can pay the coach."));
+            }
+            if !approve && !pay && reason == "player_cancel_late" {
+                sqlx::query("UPDATE payments SET reverse_due=coach_share WHERE id=$1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|_| DB_ERROR)?;
+            }
+            wake = true;
+            if approve {
+                "refund-approve"
+            } else {
+                "refund-deny"
+            }
+        }
+        "retry" => {
+            if sqlx::query("SELECT id FROM payments WHERE id=$1 AND failed_step IS NOT NULL AND lease_until IS NULL AND NOT needs_recovery")
+                .bind(id).fetch_optional(&mut *tx).await.map_err(|_|DB_ERROR)?.is_none(){return Err(stale);}
+            wake = true;
+            "payment-retry"
+        }
+        "handled" => {
+            if detail.is_none() {
+                return Err((400, "A reconciliation note is required."));
+            }
+            if sqlx::query("UPDATE payments SET needs_recovery=false,capture_review=false,settle_at=NULL,failed_step=NULL
+                WHERE id=$1 AND (needs_recovery OR capture_review) AND lease_until IS NULL")
+                .bind(id).execute(&mut *tx).await.map_err(|_|DB_ERROR)?.rows_affected()!=1{return Err(stale);}
+            "payment-handled"
+        }
+        "chat" if chat => {
+            if !sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM disputes WHERE payment_id=$1
+                AND status IN ('open','under_review'))",
+            )
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|_| DB_ERROR)?
+            {
+                return Err(stale);
+            }
+            let mut messages:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('author',u.username,'text',m.body,'at',m.sent_at)
+                FROM session_messages m JOIN account_users u ON u.id=m.sender WHERE m.room=$1
+                AND EXISTS(SELECT 1 FROM disputes WHERE payment_id=$2 AND status IN ('open','under_review'))
+                AND EXISTS(SELECT 1 FROM staff WHERE account_id=$3) ORDER BY m.seq DESC LIMIT 100")
+                .bind(room).bind(id).bind(me).fetch_all(&mut *tx).await.map_err(|_|DB_ERROR)?;
+            messages.reverse();
+            res = json!({"messages":messages});
+            "dispute-chat"
+        }
+        _ => return Err((400, "Choose a payment action.")),
+    };
+    if wake {
+        sqlx::query("UPDATE payments SET settle_at=0 WHERE id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DB_ERROR)?;
+    }
+    let detail = format!(
+        "{id} {}{}",
+        if pay { "Pay the coach. " } else { "" },
+        detail.unwrap_or("")
+    );
+    if detail.chars().count() > 500 {
+        return Err((400, "Shorten the note to 440 characters."));
+    }
+    if sqlx::query(
+        "INSERT INTO staff_actions(staff_id,staff_name,action,target_id,target_name,detail,at)
+        SELECT s.account_id,a.username,$2,u.id,u.username,$3,floor(extract(epoch FROM now()))
+        FROM staff s JOIN account_users a ON a.id=s.account_id LEFT JOIN account_users u ON u.id=$4
+        WHERE s.account_id=$1 AND a.suspended_at IS NULL",
+    )
+    .bind(me)
+    .bind(audit)
+    .bind(detail)
+    .bind(player)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| DB_ERROR)?
+    .rows_affected()
+        != 1
+    {
+        return Err(DENIED);
+    }
+    tx.commit().await.map_err(|_| DB_ERROR)?;
+    if wake {
+        crate::payments::refunds::drain(db, id).await?;
+    }
+    Ok(res)
+}
 
 async fn payout(db: &PgPool, me: &str, v: &Value) -> Res {
     let id = v["id"]
@@ -407,6 +638,7 @@ async fn read(db: &PgPool, me: &str, op: &str, v: &Value) -> Res {
         }
         _ => {
             let (sql, field, time, size) = match op {
+                "staff_payments" => (PAYMENTS, "items", "at", 25),
                 "staff_payouts" => (PAYOUTS, "payouts", "updated", 25),
                 "staff_pros" => (PROS, "pros", "applied", 25),
                 "staff_reports" => (REPORTS, "reports", "created", 25),
@@ -423,7 +655,7 @@ async fn read(db: &PgPool, me: &str, op: &str, v: &Value) -> Res {
         query = query.bind(key);
     }
     if page.is_some() {
-        let pros = matches!(op, "staff_pros" | "staff_payouts");
+        let pros = matches!(op, "staff_pros" | "staff_payouts" | "staff_payments");
         let (at, id) = cursor(&v[if pros { "after" } else { "before" }], pros)?;
         query = query.bind(at).bind(id);
     }

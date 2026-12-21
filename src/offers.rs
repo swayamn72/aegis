@@ -632,6 +632,7 @@ pub(super) async fn advance(db: &PgPool, me: &str, action: &str, v: &Value, now:
     let mut claimed = false;
     let mut rejection = None;
     let mut capture = None;
+    let mut settlement = None;
     if action == "respond" {
         let mut status = v["status"].as_str().ok_or(STALE)?;
         if seller != (status != "cancelled") {
@@ -728,7 +729,19 @@ pub(super) async fn advance(db: &PgPool, me: &str, action: &str, v: &Value, now:
             tx.commit().await.map_err(fail)?;
             return Err((409, "This order has expired."));
         }
-        if r.offer_kind.as_deref() == Some("gameplay_review") {
+        if op == "cancel"
+            && let Some((payment, state, env)) = &charge
+        {
+            if state != "captured" || env != payments::mode() {
+                return Err(STALE);
+            }
+            payments::refunds::cancel(&mut tx, payment, seller, v, now).await?;
+            settlement = Some(payment.clone());
+            r.status = "cancelled".into();
+            r.proposal = None;
+            r.proposed_by_seller = None;
+            release = true;
+        } else if r.offer_kind.as_deref() == Some("gameplay_review") {
             delivery = r.review(op, seller, v, now)?;
         } else {
             r.schedule(op, seller, v, now)?;
@@ -766,6 +779,9 @@ pub(super) async fn advance(db: &PgPool, me: &str, action: &str, v: &Value, now:
         rules::displace(&mut tx, &r.coach_id, slot).await?;
     }
     tx.commit().await.map_err(booked)?;
+    if let Some(payment) = settlement {
+        payments::refunds::drain(db, &payment).await?;
+    }
     if let Some(payment) = capture {
         payments::capture(db, &payment).await?;
     }

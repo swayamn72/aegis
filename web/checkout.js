@@ -75,7 +75,7 @@ export async function checkout({api,mode,tag,offer,slot,form,message,openRequest
   }
   if (order.request) body.append(element('p','Your money is reserved, not charged, until @'+tag+' accepts (up to 24 hours).'));
   body.append(element('small','GST included','ds-muted'),
-    element('p','Cancel 24 h or more before: refund except the service fee. Under 24 h: 50%.','ds-muted'),
+    element('p','Cancel before scheduling or at least 24 hours ahead for a refund minus the service fee. Inside 24 hours you get 50% of the offer price. Partly delivered orders are refunded for unused units.','ds-muted'),
     policy,live,error,pay);
   dialog.append(body);
   form.append(dialog);
