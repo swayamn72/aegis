@@ -83,6 +83,10 @@ BEGIN;
   GRANT SELECT, INSERT ON player_reviews TO aegis_app;
   GRANT UPDATE (revealed_at) ON reviews, player_reviews TO aegis_app;
   GRANT INSERT (problem), UPDATE (response, responded_at, outcome) ON reports TO aegis_app;
+  -- 0019. Payments ledger: the app reads its own rows for export; writes come in later rounds.
+  GRANT SELECT (id, request_id, player, coach, title, total, price, player_fee, seller_fee,
+    coach_share, aegis_fee, gst_in_fee, refunded, status, created, updated) ON payments TO aegis_app;
+  GRANT SELECT (id, payment_id, amount, reason, status, created, updated) ON refunds TO aegis_app;
   -- 0012. Profiles, recruitment posts and chat read markers.
   GRANT UPDATE (achievements, links) ON player_cards TO aegis_app;
   GRANT SELECT, INSERT, UPDATE (expires) ON team_posts TO aegis_app;
@@ -113,6 +117,7 @@ BEGIN;
   GRANT SELECT (review_pending, review_deadline, units_done), UPDATE (review_pending) ON coach_requests TO aegis_retention;
   GRANT SELECT (rating, revealed_at), UPDATE (revealed_at) ON reviews TO aegis_retention;
   GRANT SELECT (request_id, seller, player, rating, revealed_at), UPDATE (revealed_at) ON player_reviews TO aegis_retention;
+  GRANT SELECT, UPDATE (processed_at), DELETE ON payment_events TO aegis_retention;
   GRANT SELECT (review_count, rating_sum), UPDATE (review_count, rating_sum) ON coach_profiles TO aegis_retention;
   GRANT SELECT (id, username, username_key), UPDATE (created_at), DELETE ON account_users TO aegis_retention;
   GRANT SELECT (account_id, status, updated), UPDATE (updated), DELETE ON coach_profiles TO aegis_retention;
