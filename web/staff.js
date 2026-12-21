@@ -18,6 +18,7 @@ export function orderSummary(order) {
 
 export function confirmation(action,username) {
   switch (action) {
+    case 'Upheld': return 'Uphold this report against @'+username+'? Upheld no-shows appear publicly for 180 days.';
     case 'Revoke pro':
     case 'Reject': return 'Reject @'+username+' for pro play? Any active match packs will pause.';
     case 'Hide listing': return 'Hide @'+username+' from the coach directory?';
@@ -63,9 +64,10 @@ function audit(item) {
 }
 
 function report(item) {
-  return box('ds-stack',row(badge(label(item.reason),'gold'),badge(label(item.status)),
+  return box('ds-stack',row(badge(label(item.reason),'gold'),badge(label(item.outcome || item.status)),
     muted('#'+item.id+' · '+when(item.created))),
     heading(item.reporterName+' → '+item.targetName),item.note && copy(item.note),
+    item.response && box('staff-proof',el('strong','','Response from '+item.targetName),copy(item.response)),
     item.order && box('staff-context',icon('calendar'),copy(orderSummary(item.order))));
 }
 
@@ -164,10 +166,11 @@ export function mountStaff(root,api) {
 
   function reportCard(item) {
     const note=input('Resolution note (optional)',500);
-    const actions=row(button('Resolve',()=>run(async()=>{
-      await api('staff_resolve',{id:item.id,note:note.value});
-      card.replaceChildren(badge('Resolved #'+item.id,'success'));
-    }),'ds-btn primary'));
+    const resolve=outcome=>async()=>{
+      await api('staff_resolve',{id:item.id,outcome,note:note.value});
+      card.replaceChildren(badge(label(outcome)+' #'+item.id,'success'));
+    };
+    const actions=controls(item.targetName,[['Upheld',resolve('upheld')],['Dismissed',resolve('dismissed')]]);
     if (item.targetName!=='Deleted account') {
       actions.append(button('Open account',()=>open(3,item.targetName)));
     }
@@ -241,6 +244,7 @@ export function mountStaff(root,api) {
       if (!a.staff) actions.push(a.suspended?['Unsuspend',change('unsuspend')]:['Suspend',change('suspend')]);
       detail.replaceChildren(
         box('ds-card ds-stack',heading('@'+a.username),muted('Joined '+when(a.created)),badges(a),
+          row(badge('Upheld no-shows: '+a.upheldNoShows),badge('Upheld reports: '+a.upheldReports)),
           a.suspended && copy(when(a.suspendedAt)+' · '+a.reason),controls(username,actions)),
         box('ds-card ds-stack',heading('Recent reports'),...a.reports.map(report),!a.reports.length && muted('No reports.')),
         box('ds-card ds-stack',heading('Account history'),...a.history.map(audit),!a.history.length && muted('No actions recorded.')));

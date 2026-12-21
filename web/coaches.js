@@ -298,11 +298,16 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
     head.append(avatar(coach),who);
     return head;
   }
+  function reliability({unitsCompleted=0,noShows=0}) {
+    const line=node('small',unitsCompleted+(unitsCompleted===1?' session':' sessions')+' completed','ds-muted dir-reliability');
+    if (noShows) line.append(node('span',' · '),node('span',noShows+(noShows===1?' no-show':' no-shows'),'ds-badge gold'));
+    return line;
+  }
   function card(coach) {
     const item=node('li');
     const button=action('',()=>showDetail(coach,button),'dir-card ds-card');
     button.dataset.coach=String(coach.id);
-    button.append(identity(coach,'strong'));
+    button.append(identity(coach,'strong'),reliability(coach));
     if (coach.achievement) button.append(achievement(coach));
     if (coach.specialty) button.append(node('strong',coach.specialty,'dir-spec'));
     if (coach.bio) button.append(node('span',coach.bio,'dir-excerpt'));
@@ -328,7 +333,8 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
     const head=identity(coach,'h2');
     const title=head.lastElementChild.firstElementChild;
     title.tabIndex=-1;
-    intro.append(head);
+    const reliabilityLine=reliability(coach);
+    intro.append(head,reliabilityLine);
     if (coach.achievement) intro.append(achievement(coach));
     const line=node('p');
     line.hidden=true;
@@ -355,6 +361,7 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
       try {
         const detail=await api('detail',{coachId:coach.id});
         offers.replaceChildren();
+        reliabilityLine.replaceWith(reliability(detail));
         const choices=[];
         const focusAreas=[...new Set(detail.offers.flatMap(f=>f.focus))];
         line.textContent=focusAreas.map(label).join(' · ') || gameName(coach.game,games);
@@ -388,12 +395,32 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
             action('Book a session',chosen.open,'ds-btn primary'));
         }
         reviews.append(node('h3','Player reviews'),ratingSummary(detail));
-        for (const r of detail.reviews) {
-          reviews.append(node('strong',r.tag+' · '+r.rating+' ★'));
-          if (r.text) reviews.append(node('p',r.text));
+        const more=action('More reviews',async()=>{
+          more.disabled=true;
+          error.textContent='';
+          try {
+            const page=await api('detail',{coachId:coach.id,reviewCursor:next});
+            appendReviews(page);
+          } catch(e) { error.textContent=e.message; }
+          finally { more.disabled=false; }
+        },'ds-btn ghost');
+        const error=node('p','','ds-error');
+        error.setAttribute('role','alert');
+        let next;
+        function appendReviews(page) {
+          for (const r of page.reviews) {
+            reviews.append(node('strong',r.tag+' · '+r.rating+' ★'));
+            if (r.text) reviews.append(node('p',r.text));
+          }
+          next=page.nextReview;
+          more.hidden=!next;
+          reviews.append(error,more);
         }
+        appendReviews(detail);
       } catch(error) {
-        offers.replaceChildren(node('p',error.message,'ds-error'),action('Try again',loadDetail));
+        const alert=node('p',error.message,'ds-error');
+        alert.setAttribute('role','alert');
+        offers.replaceChildren(alert,action('Try again',loadDetail));
       }
     }
     loadDetail();

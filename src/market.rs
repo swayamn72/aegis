@@ -170,6 +170,16 @@ pub async fn admin(cmd: &str, args: &[String]) -> Outcome {
     }
 }
 
+// main passes only the ID to the existing resolve entry point.
+pub(crate) fn resolve_outcome() -> Result<String, (u16, &'static str)> {
+    let mut args = env::args().skip(3);
+    let outcome = args.next().unwrap_or_else(|| "dismissed".into());
+    if args.next().is_some() || !matches!(outcome.as_str(), "upheld" | "dismissed") {
+        return Err((400, "Use resolve ID [upheld|dismissed]."));
+    }
+    Ok(outcome)
+}
+
 async fn action(
     db: &PgPool,
     body: Value,
@@ -193,9 +203,8 @@ async fn action(
         "recovery_regenerate" | "device_revoke" | "logout_all" => "post",
         "team_card_save" | "team_invite" | "team_respond" | "team_post" | "team_post_create"
         | "team_post_close" => "post",
-        "report" | "block" | "unblock" | "review" | "export" | "delete_account" | "confirm_age" => {
-            "post"
-        }
+        "problem" | "problem_response" | "report" | "block" | "unblock" | "review" | "export"
+        | "delete_account" | "confirm_age" => "post",
         _ => op,
     };
     let key = accounts::attempt_key(op, name, &body);
@@ -234,6 +243,19 @@ async fn action(
         let (id, _) = actor
             .filter(|(_, user)| user.staff && user.adult && crate::staff::web(headers))
             .ok_or(crate::staff::DENIED)?;
+        if matches!(
+            op,
+            "staff_overview"
+                | "staff_accounts"
+                | "staff_account"
+                | "staff_reports"
+                | "staff_pros"
+                | "staff_log"
+        ) {
+            coaches::reveal_due(db, now, 32)
+                .await
+                .map_err(|_| DB_ERROR)?;
+        }
         return Ok(crate::staff::handle(db, &id, op, &body).await?);
     }
     let (id, user) = actor.ok_or((401, "Sign in to continue."))?;
@@ -259,7 +281,10 @@ async fn action(
             .map_err(|_| ActionError::Limited(1, "Please retry in a moment."))?;
         return accounts::password_action(db, &id, &name, token, &body, now).await;
     }
-    if matches!(op, "report" | "block" | "unblock" | "blocks") {
+    if matches!(
+        op,
+        "problem" | "problem_response" | "report" | "block" | "unblock" | "blocks"
+    ) {
         return Ok(reports::handle(db, op, &id, &body, now).await?);
     }
     if matches!(op, "messages" | "post" | "ticket") {

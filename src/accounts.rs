@@ -575,7 +575,13 @@ fn export_cursor<'a>(
     let valid = if numeric {
         s.parse::<i64>().is_ok_and(|n| n > 0 && n.to_string() == s)
     } else {
-        Uuid::parse_str(s).is_ok_and(|u| u.to_string() == s)
+        // Each order can contribute two rows. Seek by UUID plus review direction.
+        let key = if field == "reviews" && s.len() == 37 {
+            s.strip_suffix(['0', '1']).ok_or(BAD_CURSOR)?
+        } else {
+            s
+        };
+        Uuid::parse_str(key).is_ok_and(|u| u.to_string() == key)
     };
     valid.then_some(Some(s)).ok_or(BAD_CURSOR)
 }
@@ -619,7 +625,7 @@ pub async fn export(db: &PgPool, id: &str, body: &Value) -> Outcome {
         ("offers","SELECT id,to_jsonb(f)-'seller'-'legacy_price' FROM offers f
            WHERE seller=$1 AND id>$2 ORDER BY id LIMIT $3"),
         ("requests",
-         "SELECT r.id, (to_jsonb(r)-'coach_id'-'player_id') || jsonb_build_object('coach',c.username,'player',p.username)
+         "SELECT r.id, (to_jsonb(r)-'coach_id'-'player_id'-'review_pending') || jsonb_build_object('coach',c.username,'player',p.username)
           FROM (
             (SELECT * FROM coach_requests WHERE coach_id=$1 AND id>$2 ORDER BY id LIMIT $3)
             UNION ALL
@@ -631,15 +637,40 @@ pub async fn export(db: &PgPool, id: &str, body: &Value) -> Outcome {
          "SELECT seq::text, jsonb_build_object('room',room,'body',body,'sent_at',sent_at)
           FROM session_messages WHERE sender=$1 AND seq>$2::text::bigint ORDER BY session_messages.seq LIMIT $3"),
         ("reports",
-         "SELECT r.id::text, jsonb_build_object('id',r.id::text,'target',u.username,'request_id',r.request_id,
-                 'reason',r.reason,'note',r.note,'created',r.created,'status',r.status)
-          FROM reports r JOIN account_users u ON u.id=r.target
-          WHERE r.reporter=$1 AND r.id>$2::text::bigint ORDER BY r.id LIMIT $3"),
+         "SELECT r.id::text, jsonb_build_object('id',r.id::text,'request_id',r.request_id,
+                 'response',r.response,'responded_at',r.responded_at) ||
+            CASE WHEN r.reporter=$1 THEN jsonb_build_object('target',u.username,
+                 'reason',r.reason,'note',r.note,'created',r.created,'status',r.status,'outcome',r.outcome)
+            ELSE jsonb_build_object('incoming',true) END
+          FROM (
+            (SELECT * FROM reports WHERE reporter=$1 AND id>$2::text::bigint ORDER BY id LIMIT $3)
+            UNION ALL
+            (SELECT * FROM reports WHERE target=$1 AND responded_at IS NOT NULL
+                AND id>$2::text::bigint ORDER BY id LIMIT $3)
+            ORDER BY id LIMIT $3
+          ) r JOIN account_users u ON u.id=r.target ORDER BY r.id"),
         ("reviews",
-         "SELECT r.request_id, jsonb_build_object('request_id',r.request_id,'coach',u.username,
-                 'rating',r.rating,'text',r.text,'created',r.created)
-          FROM reviews r JOIN account_users u ON u.id=r.coach
-          WHERE r.player=$1 AND r.request_id>$2 ORDER BY r.request_id LIMIT $3"),
+         "SELECT r.request_id||r.direction, jsonb_build_object('request_id',r.request_id,
+                 'coach',c.username,'player',p.username,'written',r.written,
+                 'subject',CASE WHEN r.direction='0' THEN 'coach' ELSE 'player' END,
+                 'rating',r.rating,'text',r.text,'created',r.created,'revealed_at',r.revealed_at)
+          FROM (
+            (SELECT request_id,coach,player,rating,text,created,revealed_at,'0' AS direction,true AS written FROM reviews
+             WHERE player=$1 AND request_id>=left($2,36) AND request_id||'0'>$2 ORDER BY request_id LIMIT $3)
+            UNION ALL
+            (SELECT request_id,coach,player,rating,text,created,revealed_at,'0',false FROM reviews
+             WHERE coach=$1 AND revealed_at IS NOT NULL AND request_id>=left($2,36)
+               AND request_id||'0'>$2 ORDER BY request_id LIMIT $3)
+            UNION ALL
+            (SELECT request_id,seller,player,rating,text,created,revealed_at,'1',true FROM player_reviews
+             WHERE seller=$1 AND request_id>=left($2,36) AND request_id||'1'>$2 ORDER BY request_id LIMIT $3)
+            UNION ALL
+            (SELECT request_id,seller,player,rating,text,created,revealed_at,'1',false FROM player_reviews
+             WHERE player=$1 AND revealed_at IS NOT NULL AND request_id>=left($2,36)
+               AND request_id||'1'>$2 ORDER BY request_id LIMIT $3)
+            ORDER BY request_id,direction LIMIT $3
+          ) r JOIN account_users c ON c.id=r.coach JOIN account_users p ON p.id=r.player
+          ORDER BY r.request_id,r.direction"),
         ("blocks",
          "SELECT b.blocked, jsonb_build_object('username',u.username,'created',b.created)
           FROM blocks b JOIN account_users u ON u.id=b.blocked

@@ -24,14 +24,94 @@ fn details(input: &Value) -> Result<(&str, Option<&str>), Fail> {
         Some(r @ ("harassment" | "scam_or_payment" | "inappropriate" | "no_show" | "other")) => r,
         _ => return Err((400, "Choose a report reason.")),
     };
-    let note = match &input["note"] {
+    Ok((reason, note(&input["note"])?))
+}
+
+fn note(value: &Value) -> Result<Option<&str>, Fail> {
+    let note = match value {
         Value::Null => None,
         Value::String(s) if !s.contains('\0') && s.chars().count() <= 500 => {
             Some(s.trim()).filter(|s| !s.is_empty())
         }
         _ => return Err((400, "Enter a note of up to 500 characters.")),
     };
+    Ok(note)
+}
+
+fn problem_details(input: &Value) -> Result<(&str, Option<&str>), Fail> {
+    let reason = match input["reason"].as_str() {
+        Some(r @ ("no_show" | "late" | "conditions_not_met" | "behaviour" | "other")) => r,
+        _ => return Err((400, "Choose a problem reason.")),
+    };
+    let note = note(&input["note"])?;
+    if matches!(reason, "conditions_not_met" | "other") && note.is_none() {
+        return Err((400, "Add a note about what happened."));
+    }
     Ok((reason, note))
+}
+
+async fn problem(db: &PgPool, me: &str, input: &Value, now: i64) -> Res {
+    let request = id(&input["requestId"])?.ok_or((400, "Choose an order."))?;
+    let (reason, note) = problem_details(input)?;
+    let (eligible, added): (bool, bool) = sqlx::query_as(
+        "WITH eligible AS (
+            SELECT id,CASE WHEN coach_id=$2 THEN player_id ELSE coach_id END AS target
+            FROM coach_requests WHERE id=$1 AND $2 IN (coach_id,player_id)
+              AND ((status='accepted' AND expires IS NULL) OR problem_deadline >= $3)
+            LIMIT 1 FOR SHARE
+         ), saved AS (
+            INSERT INTO reports(reporter,target,request_id,reason,note,created,problem)
+            SELECT $2,target,id,$4,$5,$3,true FROM eligible
+            ON CONFLICT DO NOTHING RETURNING id
+         ) SELECT EXISTS(SELECT 1 FROM eligible), EXISTS(SELECT 1 FROM saved)",
+    )
+    .bind(request)
+    .bind(me)
+    .bind(now)
+    .bind(reason)
+    .bind(note)
+    .fetch_one(db)
+    .await
+    .map_err(|_| DB_ERROR)?;
+    if !eligible {
+        return Err((
+            403,
+            "Problems can be reported up to 3 days after the order ends.",
+        ));
+    }
+    if !added {
+        return Err((409, "You already have an open report for this order."));
+    }
+    Ok(json!({"reported":true}))
+}
+
+async fn respond(db: &PgPool, me: &str, input: &Value, now: i64) -> Res {
+    let id = input["id"]
+        .as_i64()
+        .filter(|n| *n > 0)
+        .ok_or((400, "Choose a report."))?;
+    let invalid = (400, "Add your side in 1 to 500 characters.");
+    let response = note(&input["response"])
+        .map_err(|_| invalid)?
+        .ok_or(invalid)?;
+    let updated = sqlx::query(
+        "UPDATE reports SET response=$3,responded_at=$4
+        WHERE id=$1 AND target=$2 AND problem AND status='open' AND responded_at IS NULL",
+    )
+    .bind(id)
+    .bind(me)
+    .bind(response)
+    .bind(now)
+    .execute(db)
+    .await
+    .map_err(|_| DB_ERROR)?;
+    if updated.rows_affected() == 0 {
+        return Err((
+            403,
+            "Only the reported participant can respond once to an open problem.",
+        ));
+    }
+    Ok(json!({"responded":true}))
 }
 
 // A session identifies the other participant. Never trust a client-supplied
@@ -69,6 +149,12 @@ async fn target(
 }
 
 pub async fn handle(db: &PgPool, op: &str, me: &str, input: &Value, now: i64) -> Res {
+    if op == "problem" {
+        return problem(db, me, input, now).await;
+    }
+    if op == "problem_response" {
+        return respond(db, me, input, now).await;
+    }
     if op == "blocks" {
         let after = id(&input["after"])?.unwrap_or_default();
         let mut rows: Vec<Value> = sqlx::query_scalar(
@@ -116,7 +202,7 @@ pub async fn handle(db: &PgPool, op: &str, me: &str, input: &Value, now: i64) ->
         let result = sqlx::query(
             "INSERT INTO reports (reporter, target, request_id, reason, note, created)
              VALUES ($1, $2, $3, $4, $5, $6)
-             ON CONFLICT (reporter, target, request_id) WHERE status = 'open' DO NOTHING",
+             ON CONFLICT DO NOTHING",
         )
         .bind(me)
         .bind(other)
@@ -159,7 +245,7 @@ pub async fn resolve(db: &PgPool, raw: &str) -> Res {
         .ok()
         .filter(|&n| n > 0)
         .ok_or((400, "Use resolve ID."))?;
-    crate::staff::admin(db, "resolve", &id.to_string()).await
+    crate::staff::resolve(db, None, id, &crate::market::resolve_outcome()?, None).await
 }
 
 #[cfg(test)]
@@ -204,6 +290,53 @@ mod tests {
         for note in [json!("界".repeat(501)), json!("a\0b"), json!(42), json!([])] {
             assert_eq!(
                 details(&json!({"reason":"other","note":note}))
+                    .unwrap_err()
+                    .0,
+                400
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_problems_fail_before_queries() {
+        let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+        let request = "12345678-90ab-cdef-0123-456789abcdef";
+        for reason in [
+            "no_show",
+            "late",
+            "conditions_not_met",
+            "behaviour",
+            "other",
+        ] {
+            assert_eq!(
+                problem_details(&json!({"reason":reason,"note":" ok "})),
+                Ok((reason, Some("ok")))
+            );
+        }
+        for (reason, note) in [
+            ("other", " "),
+            ("conditions_not_met", ""),
+            ("scam_or_payment", "x"),
+            ("unknown", "x"),
+            ("late", &"a".repeat(501)),
+            ("behaviour", "a\0b"),
+        ] {
+            let input = json!({"requestId":request,"reason":reason,"note":note});
+            assert_eq!(
+                handle(&db, "problem", "me", &input, 0).await.unwrap_err().0,
+                400
+            );
+        }
+        for response in [
+            json!(" "),
+            json!(true),
+            json!("a".repeat(501)),
+            json!("x\0"),
+        ] {
+            let input = json!({"id":1,"response":response});
+            assert_eq!(
+                handle(&db, "problem_response", "me", &input, 0)
+                    .await
                     .unwrap_err()
                     .0,
                 400

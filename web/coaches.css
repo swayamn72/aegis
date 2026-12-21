@@ -156,6 +156,7 @@
 .directory .offer-card > svg { color:var(--accent-soft); }
 .offer-copy span { color:var(--text-2); font-size:var(--fs-sm); }
 .dir-reviews { gap:var(--s2); }
+#market .dir-reliability { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s1); margin-top:0; padding-top:0; }
 .dir-reviews strong { margin-top:var(--s2); }
 .dir-sticky {
   position:sticky; bottom:var(--dock); z-index:1; display:grid; justify-self:center;

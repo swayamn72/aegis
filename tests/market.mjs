@@ -35,6 +35,8 @@ try {
   const listing=await find();
   assert.ok(listing);
   const offer=(await a.api('detail',{coachId:listing.id})).body.offers.find(f=>f.format==='solo');
+  assert.equal(listing.unitsCompleted,0);
+  assert.equal(listing.noShows,0);
   assert.equal(listing.verified,false);
   assert.equal(listing.evidence,undefined);
   admin('verify',coach.name);
@@ -46,6 +48,8 @@ try {
   const outsider=players.find(c=>c!==winner);
   const {id}= (await coach.api('mine')).body.requests[0];
   assert.equal((await winner.api('post',{id,text:'early'})).status,403);
+  assert.equal((await winner.api('problem',{requestId:id,reason:'late'})).status,403);
+  assert.equal((await winner.api('review',{id,rating:5})).status,403);
   assert.equal((await outsider.api('respond',{id,status:'accepted'})).status,403);
   assert.equal((await coach.api('respond',{id,status:'accepted'})).status,200);
   assert.equal((await outsider.api('messages',{id})).status,403);
@@ -89,6 +93,8 @@ try {
   assert.deepEqual(pending.map(r=>r.status).sort(),[200,200,200,200,200,409]);
   for (const {status,body} of pending) if (status===200)
     assert.equal((await winner.api('respond',{id:body.id,status:'cancelled'})).status,200);
+  assert.ok((await winner.api('mine')).body.requests.filter(r=>r.status==='cancelled')
+    .every(r=>!r.canReport && !r.canReview));
   const times=[];
   const start=performance.now();
   await Promise.all(Array.from({length:10},async()=>{

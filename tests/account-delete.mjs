@@ -61,6 +61,7 @@ for (const api of [coach.api,player.api]) assert.equal((await api('unit',{id:pas
 assert.equal((await player.api('mine')).body.requests.find(r=>r.id===past).canReview,true);
 assert.equal((await player.api('review',{id:past,rating:4,text:'Helpful drills'})).status,200);
 assert.equal((await player.api('review',{id:past,rating:5})).status,409);
+assert.equal((await coach.api('review',{id:past,rating:5,text:'Prepared'})).status,200);
 assert.equal((await player.api('report',{requestId:open,reason:'other',note:'private note'})).status,200);
 
 // Export holds the user's own records only.
@@ -69,7 +70,8 @@ assert.equal(mine.account.username,player.name);
 assert.equal(mine.coach,null);
 assert.equal(mine.requests.length,2);
 assert.deepEqual(mine.messages.map(m=>m.body),['player secret']);
-assert.equal(mine.reviews[0].text,'Helpful drills');
+assert.equal(mine.reviews.find(r=>r.written).text,'Helpful drills');
+assert.equal(mine.reviews.find(r=>!r.written).text,'Prepared');
 assert.equal(mine.reports[0].note,'private note');
 assert.ok(!JSON.stringify(mine).includes('Private proof'),'export leaked coach evidence');
 assert.equal((await coach.api('export')).body.coach.evidence,'Private proof');
@@ -87,6 +89,8 @@ assert.equal((await client()('register',{username:'delplayer',password:randomUUI
 const reqs=(await coach.api('mine')).body.requests;
 assert.equal(reqs.find(r=>r.id===open).status,'cancelled');
 assert.equal(reqs.find(r=>r.id===past).status,'completed');
+assert.equal(reqs.find(r=>r.id===past).myReview.text,'');
+assert.equal(reqs.find(r=>r.id===past).myReview.rating,5);
 assert.ok(reqs.every(r=>r.player==='Deleted account'));
 const chat=(await coach.api('messages',{id:open}));
 assert.equal(chat.status,200,JSON.stringify(chat.body));
