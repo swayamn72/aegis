@@ -36,6 +36,17 @@ below is built and tested first in **test mode, switched off by default**.
 UPI caveat: a voided UPI payment may leave the player's account and come back
 within a few days. They are still not charged.
 
+Checked in Razorpay's docs (December 2026):
+- With the Orders API and manual capture, a payment that is authorised but
+  never captured is auto-refunded after the capture timeout (default 3 days;
+  older pages say 5; set per account in Payment Capture Settings).
+- No processing fee is deducted for such an auto-refund, as long as the refund
+  speed is Normal (Instant refunds carry a fee). Money reaches the player in
+  about 5-7 working days after that.
+- Refunding a payment needs it captured; voiding the full authorised amount
+  early appears to be supported, but this is not clearly documented. Ask
+  Razorpay. If early void is not available, losers simply wait for the timeout.
+
 Offers without a slot (match packs, weekly and monthly plans, gameplay reviews)
 are paid at purchase; units are scheduled afterwards as today. They count
 against the coach's capacity while active.
