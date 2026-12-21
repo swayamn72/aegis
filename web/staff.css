@@ -41,3 +41,7 @@
 }
 
 .staff-payout .ds-input, .staff-tabs .ds-chip:last-child:nth-child(6) { min-height: var(--tap); }
+.staff-records .ds-input { width:auto; max-width:100%; }
+.staff-days { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr)); gap:var(--s2); }
+.staff-days .staff-row { border-top:1px solid var(--border); padding-top:var(--s2); }
+.staff-days .ds-btn { font-variant-numeric:tabular-nums; font-size:var(--fs-sm); }

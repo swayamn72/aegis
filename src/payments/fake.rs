@@ -1,5 +1,6 @@
 use super::provider::*;
 use ring::hmac;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 
 fn local_key() -> hmac::Key {
@@ -29,6 +30,8 @@ pub enum Call {
 
 #[derive(Default)]
 struct State {
+    settlements: BTreeMap<i64, HashMap<String, Settlement>>,
+    recorded: HashSet<String>,
     attempts: usize,
     calls: Vec<Call>,
     fail_next: Option<Call>,
@@ -38,6 +41,37 @@ struct State {
 pub struct FakeProvider(Mutex<State>);
 
 impl FakeProvider {
+    // Simulate a separate provider ledger. Replaying a successful operation
+    // must not duplicate it, even across midnight.
+    fn settled(&self, kind: &'static str, id: &str, amount: i64) {
+        let mut state = self.0.lock().unwrap();
+        if !state.recorded.insert(id.to_owned()) {
+            return;
+        }
+        let day = super::records::india_day(super::checkout::now());
+        let rows = state.settlements.entry(day).or_default();
+        if rows.len() < MAX_SETTLEMENTS {
+            rows.insert(
+                id.into(),
+                Settlement {
+                    kind,
+                    id: id.into(),
+                    amount,
+                },
+            );
+        }
+    }
+
+    #[cfg(test)]
+    pub fn inject(&self, day: SettlementDay, item: Settlement) {
+        self.0
+            .lock()
+            .unwrap()
+            .settlements
+            .entry(super::records::india_day(day.start))
+            .or_default()
+            .insert(item.id.clone(), item);
+    }
     pub fn calls(&self) -> Vec<Call> {
         self.0.lock().unwrap().calls.clone()
     }
@@ -61,6 +95,16 @@ impl FakeProvider {
 }
 
 impl PaymentProvider for FakeProvider {
+    async fn settlements(&self, day: SettlementDay) -> ProviderResult<Vec<Settlement>> {
+        let state = self.0.lock().unwrap();
+        let Some(items) = state.settlements.get(&super::records::india_day(day.start)) else {
+            return Ok(vec![]);
+        };
+        if items.len() >= MAX_SETTLEMENTS {
+            return Err(ProviderError::Limit);
+        }
+        Ok(items.values().cloned().collect())
+    }
     async fn create_order(&self, request: CreateOrder) -> ProviderResult<Order> {
         let receipt = request.receipt.clone();
         self.record(Call::CreateOrder(request))?;
@@ -70,7 +114,9 @@ impl PaymentProvider for FakeProvider {
     }
     async fn capture(&self, request: Capture) -> ProviderResult<Payment> {
         let payment_id = request.payment_id.clone();
+        let amount = request.amount;
         self.record(Call::Capture(request))?;
+        self.settled("payment", &payment_id, amount);
         Ok(Payment { payment_id })
     }
     async fn void(&self, request: Void) -> ProviderResult<Voided> {
@@ -79,7 +125,9 @@ impl PaymentProvider for FakeProvider {
     }
     async fn refund(&self, request: Refund) -> ProviderResult<Refunded> {
         let id = request.idempotency_key.clone();
+        let amount = request.amount;
         self.record(Call::Refund(request))?;
+        self.settled("refund", &format!("rfnd_{id}"), amount);
         Ok(Refunded {
             processed: true,
             refund_id: format!("rfnd_{id}"),
@@ -96,7 +144,9 @@ impl PaymentProvider for FakeProvider {
     }
     async fn create_held_transfer(&self, request: CreateHeldTransfer) -> ProviderResult<Transfer> {
         let id = request.payment_id.clone();
+        let amount = request.amount;
         self.record(Call::CreateHeldTransfer(request))?;
+        self.settled("transfer", &format!("trf_{id}"), amount);
         Ok(Transfer {
             transfer_id: format!("trf_{id}"),
         })

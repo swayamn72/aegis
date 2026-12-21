@@ -75,6 +75,11 @@ impl RazorpayProvider {
         if let Some(key) = refund {
             req = req.header("X-Refund-Idempotency", key);
         }
+        let max_bytes = if path.starts_with("settlements/") {
+            512 * 1024
+        } else {
+            65536
+        };
         let mut res = req.send().await.map_err(|_| ProviderError::Unavailable)?;
         let status = res.status();
         if status == StatusCode::NOT_FOUND {
@@ -85,7 +90,7 @@ impl RazorpayProvider {
         }
         let mut bytes = Vec::new();
         while let Some(chunk) = res.chunk().await.map_err(|_| ProviderError::Unavailable)? {
-            if bytes.len() + chunk.len() > 65536 {
+            if bytes.len() + chunk.len() > max_bytes {
                 return Err(ProviderError::InvalidResponse);
             }
             bytes.extend_from_slice(&chunk);
@@ -144,6 +149,53 @@ pub(super) fn verify(key: &hmac::Key, message: &[u8], signature: &str) -> Provid
 }
 
 impl PaymentProvider for RazorpayProvider {
+    async fn settlements(&self, date: SettlementDay) -> ProviderResult<Vec<Settlement>> {
+        let mut rows = Vec::new();
+        let SettlementDay {
+            year, month, day, ..
+        } = date;
+        // Bound raw rows too, including adjustments which we do not reconcile.
+        for skip in (0..MAX_SETTLEMENTS).step_by(100) {
+            let path = format!(
+                "settlements/recon/combined?year={year}&month={month}&day={day}&count=100&skip={skip}"
+            );
+            let data = self.send(Method::GET, &path, Value::Null, None).await?;
+            let items = data["items"]
+                .as_array()
+                .filter(|v| v.len() <= 100)
+                .ok_or(ProviderError::InvalidResponse)?;
+            for item in items {
+                let kind = match item["type"]
+                    .as_str()
+                    .ok_or(ProviderError::InvalidResponse)?
+                {
+                    "payment" => "payment",
+                    "refund" => "refund",
+                    "transfer" => "transfer",
+                    _ => continue,
+                };
+                let id = item["entity_id"]
+                    .as_str()
+                    .or_else(|| item["id"].as_str())
+                    .filter(|s| valid_id(s))
+                    .ok_or(ProviderError::InvalidResponse)?;
+                let amount = item["amount"]
+                    .as_i64()
+                    .filter(|n| *n >= 0)
+                    .ok_or(ProviderError::InvalidResponse)?;
+                rows.push(Settlement {
+                    kind,
+                    id: id.into(),
+                    amount,
+                });
+            }
+            if items.len() < 100 {
+                return Ok(rows);
+            }
+        }
+        Err(ProviderError::Limit)
+    }
+
     fn verify_checkout_signature(
         &self,
         order_id: &str,
@@ -359,6 +411,17 @@ mod tests {
 
     fn stub_response(method: &str, path: &str) -> (u16, Value) {
         match path {
+            "/v1/settlements/recon/combined?year=2026&month=4&day=1&count=100&skip=0" => {
+                let items:Vec<_>=(0..100).map(|n| json!({
+                    "entity_id":format!("pay_{n}"),"type":"payment","amount":100,"notes":"ignore"
+                })).collect();
+                (200, json!({"items":items}))
+            }
+            "/v1/settlements/recon/combined?year=2026&month=4&day=1&count=100&skip=100" => (
+                200,
+                json!({"items":[{"entity_id":"rfnd_1","type":"refund","amount":50},
+                    {"entity_id":"trf_1","type":"transfer","amount":40},{"type":"adjustment"}]}),
+            ),
             "/v1/payments/pay/refund" => (
                 200,
                 json!({"id":"result","amount":100,"payment_id":"pay","status":"processed"}),
@@ -408,7 +471,7 @@ mod tests {
                         } else {
                             serde_json::from_slice(&bytes).unwrap()
                         };
-                        let path = parts.uri.path().to_owned();
+                        let path = parts.uri.path_and_query().unwrap().to_string();
                         let auth = parts
                             .headers
                             .get("authorization")
@@ -553,6 +616,44 @@ mod tests {
         );
         assert_eq!(rx.recv().await.unwrap().0, "GET");
         assert!(rx.try_recv().is_err());
+        let date = SettlementDay {
+            year: 2026,
+            month: 4,
+            day: 1,
+            start: 0,
+        };
+        let rows = p.settlements(date).await.unwrap();
+        assert_eq!(rows.len(), 102);
+        assert_eq!(
+            rows[99],
+            Settlement {
+                kind: "payment",
+                id: "pay_99".into(),
+                amount: 100
+            }
+        );
+        assert_eq!(
+            rows[100],
+            Settlement {
+                kind: "refund",
+                id: "rfnd_1".into(),
+                amount: 50
+            }
+        );
+        assert_eq!(
+            rows[101],
+            Settlement {
+                kind: "transfer",
+                id: "trf_1".into(),
+                amount: 40
+            }
+        );
+        for skip in [0, 100] {
+            let (method, path, auth, key, body) = rx.recv().await.unwrap();
+            assert_eq!(method, "GET");
+            assert!(path.ends_with(&format!("skip={skip}")));
+            assert!(auth && key.is_none() && body.is_null());
+        }
         use ProviderError::*;
         for (id, error) in [
             ("missing", NotFound),

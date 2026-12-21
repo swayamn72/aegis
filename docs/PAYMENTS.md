@@ -336,6 +336,68 @@ GRANT SELECT ON unsettled_bookings TO aegis_retention;
 GRANT SELECT (id,created), UPDATE (created), DELETE ON coach_strikes TO aegis_retention;
 ```
 
+**Round 5 built.** Migration 0023 records each capture, confirmed transfer,
+processed refund, release and reversal. Earnings group current balances by
+transfer creation day in India. The last 90 days include today. Returned
+amounts are reversals of the coach share. The all-time figure covers the
+selected environment. Only confirmed releases count as paid out.
+
+Open an order to view or copy a receipt. Set `AEGIS_BUSINESS_NAME`,
+`AEGIS_BUSINESS_ADDRESS` and `AEGIS_GSTIN` together to show a tax invoice.
+A malformed GSTIN stops startup. The format check does not verify registration.
+Business details are read from the current server configuration.
+
+After 06:00 IST the minute worker checks the previous India day once. Staff
+can recheck a date under Payments. Each check replaces that day's differences
+for the current environment. Compare gross captures, processed refunds and
+new held transfers by provider ID and amount in paise. A failed or limited
+run requires manual review. The limit is 5,000 items. Fake operations live
+in memory, so a restart can leave earlier transactions unmatched.
+
+Staff can download a month in India time. Each page is audited. For the
+operator CLI set `AEGIS_AUTO_MIGRATE=0` and choose `AEGIS_PAYMENTS=fake` or
+`test` to match the ledger. Run `aegis payments-export YYYY-MM <file.csv>`
+with a fresh filename. Provider credentials are unnecessary for this command.
+Quote fields appear only on payment rows. Payouts are the released share
+after reversals. Optional `AEGIS_TCS_BPS` and `AEGIS_TDS_BPS` accept 0–200
+basis points each, default zero. The export applies current rates to each
+released share, rounded half up to paise. These columns are estimates for
+the CA and do not change the transfer. Before 0023 only a cumulative
+reversal survives. Its backfill uses the last transfer update and the
+original transfer uses its creation date. Check these dates manually.
+
+### Round 5 grants
+
+Add these after 0022 in the grants pass of `scripts/db-roles.sql`.
+
+```sql
+GRANT SELECT (coach,checkout_env,created,updated) ON transfers TO aegis_app;
+GRANT SELECT (issued,fee,gst) ON fee_invoices TO aegis_app;
+GRANT SELECT ON earnings_totals, money_events TO aegis_app;
+GRANT SELECT ON payment_export TO aegis_app, aegis_operator;
+GRANT SELECT, INSERT (env,day,status,checked_at,counts,scheduled,attempt),
+    UPDATE (status,checked_at,counts,scheduled,attempt) ON recon_runs TO aegis_app;
+GRANT SELECT, INSERT ON recon_items TO aegis_app;
+GRANT SELECT (id,checked_at), UPDATE (checked_at), DELETE ON recon_runs TO aegis_retention;
+```
+
+### Remaining before launch
+
+- Run `scripts/check-market.ps1 -Test records`, payment regressions, purge,
+  and the role drill on disposable databases. Check operator export, refusal
+  to overwrite, anonymisation, concurrent retries, daily scheduling and query
+  plans. The retention run removes eight-year-old reconciliation runs and
+  cascades their items. The original ledger remains owner-protected. Agree
+  the eight-year disposal procedure for ledger and derived data with the CA.
+- Verify paid and free screens on phones and desktop, clipboard fallback,
+  receipt access, staff checks and CSV contents. Complete the
+  [Razorpay test run](PAYMENTS-TESTMODE.md). Confirm settlement report dates,
+  IDs, amounts and Route coverage before relying on its results.
+- Complete phases 0 and 10, confirm tax bases, rates, invoice details and
+  any required withholding with the CA, obtain legal review, publish the
+  updated policies, bump `TERMS_VERSION` and collect fresh consent. Live
+  mode still requires a separate reviewed change.
+
 1. Phase 1: foundations and refund maths (no UI).
 2. Phases 2 + 3: coach KYC and instant checkout, with the fake provider.
 3. Phase 4: approve first, capacity, waitlist.

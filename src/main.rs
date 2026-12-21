@@ -30,6 +30,9 @@ const PLAIN: &str = "text/plain; charset=utf-8";
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|cmd| cmd == "payments-export") {
+        return payments::export::cli(&args[1..]).await;
+    }
     if args.first().is_some_and(|cmd| cmd == "payments-status") {
         if args.len() != 1 {
             return Err("Usage: aegis payments-status".into());
@@ -161,10 +164,10 @@ async fn serve_asset(path: &str) -> io::Result<Response<Body>> {
         "app.js" | "storage.js" | "dashboard.js" | "home.js" | "planner.js" | "assistant.js"
         | "training.js" | "homework.js" | "reminders.js" | "chat.js" | "coaches.js"
         | "checkout.js" | "offers.js" | "coach-tools.js" | "session-chat.js" | "market.js"
-        | "staff.js" | "teammates.js" => "text/javascript; charset=utf-8",
+        | "staff.js" | "receipt.js" | "teammates.js" => "text/javascript; charset=utf-8",
         "tokens.css" | "style.css" | "dashboard.css" | "home.css" | "coaches.css"
         | "checkout.css" | "coach-tools.css" | "session-chat.css" | "teammates.css"
-        | "staff.css" | "legal.css" => "text/css; charset=utf-8",
+        | "staff.css" | "receipt.css" | "legal.css" => "text/css; charset=utf-8",
         "logo.png" | "aegi.png" | "aegi-orange.png" | "aegi-yellow.png" | "aegi-red.png" => {
             "image/png"
         }
@@ -502,6 +505,8 @@ mod tests {
         for (path, mime) in [
             ("/checkout.js", "text/javascript; charset=utf-8"),
             ("/checkout.css", "text/css; charset=utf-8"),
+            ("/receipt.js", "text/javascript; charset=utf-8"),
+            ("/receipt.css", "text/css; charset=utf-8"),
             ("/staff.js", "text/javascript; charset=utf-8"),
             ("/staff.css", "text/css; charset=utf-8"),
             ("/legal.css", "text/css; charset=utf-8"),

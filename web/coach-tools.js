@@ -1,7 +1,8 @@
 // Coach application form and session requests list for signed-in users.
 // Server data is untrusted: everything is rendered with textContent, never HTML.
-import {cancelPrompt,paymentNote,releaseText,problems,reviewNotice,starState,kinds,formats,focuses,summary,money,fee,tracker,label as displayLabel,gameName,icon,kindIcons} from './offers.js';
+import {cancelPrompt,paymentNote,releaseText,problems,reviewNotice,starState,kinds,formats,focuses,summary,money,fee,tracker,label as displayLabel,gameName,icon,kindIcons,indiaDate,payoutText} from './offers.js';
 import { coachDrafts } from './storage.js';
+import { viewReceipt } from './receipt.js';
 
 const LIMITS = { game: 40, language: 40, specialty: 60, bio: 400, achievement: 160, evidence: 300 };
 const TEXT_FIELDS = Object.keys(LIMITS);
@@ -393,7 +394,9 @@ export function mountApplication(root, { api, user, openDirectory, openRequests,
 
   function tabs() {
     const bar=el('div',{class:'seller-tabs',role:'group','aria-label':'Seller tools'});
-    for (const name of ['Overview','Requests','Offers','Availability','Profile','Verification']) {
+    const names=['Overview','Requests','Offers','Availability','Profile','Verification'];
+    if (data.payments) names.splice(2,0,'Earnings');
+    for (const name of names) {
       const tab=button(name,()=>switchTab(name),'ds-chip');
       tab.setAttribute('aria-pressed',String(name===activeTab));
       bar.append(tab);
@@ -409,6 +412,49 @@ export function mountApplication(root, { api, user, openDirectory, openRequests,
     errors=[];
     if (name==='Overview') load();
     else showForm();
+  }
+
+  function earnings() {
+    const totals=el('dl',{class:'seller-metrics earnings-totals'});
+    const history=el('div',{class:'ds-stack'});
+    const status=el('p',{role:'status',class:'ds-muted'});
+    const more=button('Load more',loadPage);
+    const panel=el('section',{class:'seller-overview'},el('h3',{text:'Earnings'}),totals,
+      el('p',{class:'ds-muted',text:'Payouts go to the bank account you verified with Razorpay. Aegis never sees your bank details.'}),
+      el('h3',{text:'Payout history'}),history,status,more);
+    let before;
+    async function loadPage() {
+      more.disabled=true;
+      status.textContent='Loading…';
+      try {
+        const page=await api('earnings',{before});
+        if (page.totals) {
+          for (const [key,name] of [['held','On hold'],['paid','Paid out'],['returned','Returned to players']]) {
+            totals.append(el('div',{class:'ds-card'},el('dt',{text:name+' · Last 90 days'}),
+              el('dd',{text:money(page.totals.recent[key]/100)}),
+              el('dt',{text:'All time'}),el('dd',{class:'lifetime',text:money(page.totals.all[key]/100)})));
+          }
+        }
+        for (const item of page.items) {
+          const card=el('article',{class:'ds-card ds-stack earning'},
+            el('div',{class:'request-top'},el('strong',{text:item.title}),
+              el('strong',{text:'Your share '+money(item.share/100)})),
+            el('p',{class:'ds-muted',text:item.player+' · '+indiaDate(item.at)}),
+            el('p',{text:payoutText(item)}));
+          if (item.number) card.append(button('Receipt '+item.number,()=>viewReceipt(card,api,item.paymentId),'text-link'));
+          history.append(card);
+        }
+        before=page.next;
+        more.hidden=!before;
+        more.textContent='Load more';
+        status.textContent=history.childElementCount?'':'No payouts yet.';
+      } catch (error) {
+        status.textContent=message(error);
+        more.textContent='Try again';
+      } finally {more.disabled=false;}
+    }
+    loadPage();
+    return panel;
   }
 
   function overview() {
@@ -651,7 +697,8 @@ export function mountApplication(root, { api, user, openDirectory, openRequests,
         const target=el('div');
         dashboard(target);
         mountRequests(target,{api,user,openDirectory,openChat,openHistory,sellerOnly:true});
-      } else dashboard(activeTab==='Overview'?overview():activeTab==='Offers'?manager():verification());
+      } else if (activeTab==='Earnings' && data.payments) dashboard(earnings());
+      else dashboard(activeTab==='Overview'?overview():activeTab==='Offers'?manager():verification());
       return;
     }
     const form = el('form', { class: 'coach-form', novalidate: true });
@@ -1085,6 +1132,9 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
       text:(incoming?'Respond by ':'Coach response due by ')+formatSlot(request.created+86400)}));
     if (request.invoice) li.append(el('p',{class:'order-receipt',
       text:'Paid '+money(request.paid/100)+' · Receipt '+request.invoice}));
+    if (selected && request.invoice && request.paymentId) {
+      li.append(button('View receipt',()=>viewReceipt(li,api,request.paymentId)));
+    }
     if (incoming) li.append(el('small',{class:'ds-muted',text:request.playerReviewCount
       ? '★ '+request.playerRating+' ('+request.playerReviewCount+') as a player':'New player'}));
     if (incoming ? request.playerVerified : request.coachVerified) {

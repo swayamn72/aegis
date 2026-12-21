@@ -248,7 +248,9 @@ async fn action(
         "notices" => "read",
         "checkout_start" => "checkout",
         "checkout_confirm" | "checkout_fake" | "payout_request" | "staff_payout" => "post",
-        "checkout_status" | "staff_payouts" => "read",
+        "checkout_status" | "staff_payouts" | "earnings" | "receipt" | "staff_recon"
+        | "staff_export" => "read",
+        "staff_reconcile" => "post",
         "staff_payment" | "staff_dispute_chat" | "staff_pro_review" | "staff_verify"
         | "staff_listing" | "staff_resolve" | "staff_suspend" | "staff_unsuspend" => "post",
         "staff_overview" | "staff_accounts" | "staff_account" | "staff_reports" | "staff_pros"
@@ -320,6 +322,17 @@ async fn action(
     }
     if op == "confirm_age" {
         return Ok(accounts::confirm_age(db, &id, birth, now).await?);
+    }
+    if payments::payments_mode() != payments::Mode::Off {
+        match op {
+            "earnings" => return Ok(payments::records::earnings(db, &id, &body, now).await?),
+            "receipt" => {
+                return Ok(
+                    payments::records::receipt(db, &id, &body, crate::staff::web(headers)).await?,
+                );
+            }
+            _ => {}
+        }
     }
     if payments::payments_mode() != payments::Mode::Off
         && matches!(

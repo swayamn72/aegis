@@ -1,0 +1,182 @@
+// Run only through check-market -Test records or the disposable role drill.
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+
+
+assert.equal(process.env.AEGIS_PAYMENTS,'fake');
+const db=process.env.AEGIS_TEST_CHECKOUT_DB;
+assert.match(db,/^aegis_check_[0-9a-f]{32}$/);
+const drill=process.env.AEGIS_TEST_SQL_USER==='drill_admin';
+const sql=query=>execFileSync(process.env.ProgramFiles+'\\PostgreSQL\\18\\bin\\psql.exe',
+  ['-X','-h','127.0.0.1','-p',drill?'55490':'55483','-U',drill?'drill_admin':'aegis_dev',
+   '-d',db,'-v','ON_ERROR_STOP=1','-qtAc',query],{encoding:'utf8',windowsHide:true}).trim();
+
+const run=randomUUID().slice(0,8);
+const origin='http://127.0.0.1:4198';
+async function account(prefix) {
+  let cookie='';
+  const username=prefix+run;
+  const api=async(action,input={},expected=200)=>{
+    const response=await fetch(origin+'/api/market',{method:'POST',
+      headers:{'content-type':'application/json',origin,...(cookie && {cookie})},
+      body:JSON.stringify({action,...input})});
+    const set=response.headers.get('set-cookie');
+    if (set) cookie=set.split(';')[0];
+    const data=await response.json();
+    assert.equal(response.status,expected,action+' '+(data?.error||''));
+    return data;
+  };
+  const password=randomUUID();
+  await api('register',{username,password,birthDate:'1995-05-05',acceptTerms:true});
+  return {username,api,password};
+}
+
+const seller=await account('RecCoach'),staff=await account('RecStaff');
+const payer=await account('RecPlayer'),other=await account('RecOther');
+const uid=user=>sql("SELECT id FROM account_users WHERE username='"+user.username+"'");
+const coach=uid(seller),admin=uid(staff);
+sql("INSERT INTO staff(account_id,added_at) VALUES('"+admin+"',0)");
+const late=Math.ceil(Date.now()/3600000)*3600+3600,early=late+36*3600;
+await seller.api('apply',{game:'Arena',language:run,specialty:'Aim',bio:'Practice',achievement:'Finalist',slots:[late,early]});
+const title='Records '+run;
+const offerId=(await seller.api('offer',{game:'moba',kind:'session',format:'solo',title,units:1,price:300})).id;
+await seller.api('payout_request');
+await staff.api('staff_payout',{id:coach,kyc:'active',providerAccount:'acc_'+run+'ABC123'});
+
+async function pages(api,action,params,field,cursor='after') {
+  const result=[];
+  let next;
+  do {
+    const page=await api(action,{...params,[cursor]:next});
+    if (field==='csv') result.push(page.csv);
+    else result.push(...page[field]);
+    next=page.next;
+  } while (next);
+  return result;
+}
+async function buy(slot) {
+  const {paymentId}=await payer.api('checkout_start',{offerId,slot});
+  const signed=await payer.api('checkout_fake',{paymentId});
+  const {requestId,invoice,state}=await payer.api('checkout_confirm',signed);
+  assert.equal(state,'booked');
+  return {paymentId,requestId,invoice};
+}
+async function balances(held,paid,returned) {
+  const totals=(await seller.api('earnings')).totals;
+  assert.deepEqual(totals.recent,{held,paid,returned});
+  assert.deepEqual(totals.all,totals.recent);
+}
+const first=await buy(late);
+await balances(25500,0,0);
+for (const who of [payer,seller,staff]) {
+  const r=await who.api('receipt',{paymentId:first.paymentId});
+  assert.equal(r.heading,'Receipt');
+  assert.equal(r.business,null);
+  assert.equal(r.number,first.invoice);
+  assert.equal(r.player,payer.username);
+  assert.equal(r.coach,seller.username);
+  assert.equal(r.price,30000);
+  assert.equal(r.total,31500);
+  assert.equal(r.fee,6000);
+  assert.equal(r.gst,915);
+  assert.equal(r.refunds.length,0);
+}
+await other.api('receipt',{paymentId:first.paymentId},403);
+for (const action of ['staff_export','staff_reconcile','staff_recon']) await payer.api(action,{},403);
+await staff.api('staff_export',{month:'2026-13'},400);
+await staff.api('staff_reconcile',{day:'2026-02-30'},400);
+
+await payer.api('unit',{id:first.requestId,op:'cancel'});
+await balances(0,12750,12750);
+const receipt=await seller.api('receipt',{paymentId:first.paymentId});
+assert.equal(receipt.status,'partly_refunded');
+assert.equal(receipt.refunds[0].amount,15000);
+assert.equal(receipt.refunds[0].status,'processed');
+const second=await buy(early);
+await balances(25500,12750,12750);
+const history=await pages(seller.api,'earnings',{},'items','before');
+assert.equal(history.find(r=>r.number===first.invoice).share,12750);
+assert.equal(history.find(r=>r.number===second.invoice).status,'held');
+assert.deepEqual((await other.api('earnings')).items,[]);
+await payer.api('unit',{id:second.requestId,op:'cancel'});
+await balances(0,12750,38250);
+
+const {days}=await staff.api('staff_recon');
+assert.equal(days.length,14);
+const today=days[0].day;
+const check=day=>staff.api('staff_reconcile',{day});
+const live=await check(today);
+// Drill restarts the in-memory provider between suites. Earlier fake rows
+// may be missing at the provider, but none from this suite may be missing.
+if (!drill) assert.equal(live.status,'ok');
+assert.notEqual(live.status,'failed');
+const differences=day=>pages(staff.api,'staff_recon',{day},'items');
+assert.ok(!(await differences(today)).some(r=>[first.paymentId,second.paymentId].includes(r.payment_id)));
+assert.ok((await staff.api('staff_recon')).days.some(r=>r.day===today && r.status===live.status));
+
+const current=await pages(staff.api,'staff_export',{month:today.slice(0,7)},'csv');
+const rows=current.join('').split('\r\n').filter(s=>s.includes(first.paymentId));
+assert.equal(rows.length,4);
+for (const kind of ['payment','refund','reversal','payout']) {
+  assert.equal(rows.filter(s=>s.includes('"'+kind+'","'+first.invoice+'"')).length,1);
+}
+assert.ok(rows.some(s=>s.includes('"315.00","300.00","15.00","45.00","60.00","9.15"')));
+assert.ok(rows.some(s=>s.includes('"127.50","0.00","0.00","0.00","released"')));
+
+// A clean historical day is independent of earlier drill fixtures. Add
+// unmatched ledger entries on both sides of midnight, including tied times.
+const day='2024-04-01';
+assert.equal((await check(day)).status,'ok');
+const edge=Date.parse('2024-03-31T18:30:00Z')/1000;
+const batch='batch_'+run+'_';
+sql(`INSERT INTO payments(id,player,coach,title,game,units_total,provider,provider_order,provider_payment,
+  mode,total,price,player_fee,seller_fee,coach_share,aegis_fee,gst_in_fee,status,created,updated,checkout_env)
+  SELECT gen_random_uuid()::text,player,coach,title,game,units_total,provider,'${batch}'||n,'pay_${batch}'||n,
+    mode,total,price,player_fee,seller_fee,coach_share,aegis_fee,gst_in_fee,'captured',
+    ${edge}-(n=0)::int,${edge}-(n=0)::int,checkout_env
+  FROM payments CROSS JOIN generate_series(0,101) n WHERE id='${first.paymentId}'`);
+sql(`SELECT (issue_fee_invoice(id,created)).number FROM payments WHERE left(provider_order,${batch.length})='${batch}'`);
+for (let n=0;n<2;n++) {
+  const result=await check(day);
+  assert.equal(result.status,'mismatch');
+  assert.equal(result.counts.mismatches,101);
+  const mismatches=await differences(day);
+  assert.equal(mismatches.length,101);
+  assert.equal(new Set(mismatches.map(r=>r.provider_id)).size,101);
+  assert.ok(mismatches.every(r=>r.ours===31500 && r.theirs===null && r.note==='Missing at provider'));
+}
+const april=await pages(staff.api,'staff_export',{month:'2024-04'},'csv');
+assert.ok(april.length>=2);
+assert.match(april[0],/^# TCS\/TDS rates: set by the operator after CA advice\r\n"date","type"/);
+const tied=april.join('').split('\r\n').filter(s=>s.includes(title));
+assert.equal(tied.length,101);
+assert.equal(new Set(tied).size,101);
+assert.ok(tied.every(s=>s.startsWith('"2024-04-01 00:00:00","payment"')));
+const march=await pages(staff.api,'staff_export',{month:'2024-03'},'csv');
+const before=march.join('').split('\r\n').filter(s=>s.includes(title));
+assert.equal(before.length,1);
+assert.match(before[0],/^"2024-03-31 23:59:59"/);
+// Old transfers with identical times must appear once across the earnings pages.
+sql(`INSERT INTO transfers(payment_id,coach,amount,status,provider_transfer,created,updated,release_after)
+  SELECT id,coach,coach_share,'released','trf_'||id,created,created,created
+  FROM payments WHERE left(provider_order,${batch.length})='${batch}'`);
+const all=await pages(seller.api,'earnings',{},'items','before');
+assert.equal(all.length,104);
+assert.equal(new Set(all.map(row=>row.paymentId)).size,104);
+assert.ok(all.every((r,i)=>!i || all[i-1].at>=r.at));
+const totals=(await seller.api('earnings')).totals;
+assert.equal(totals.recent.paid,12750);
+assert.equal(totals.all.paid,12750+102*25500);
+assert.equal(sql(`SELECT count(*) FROM staff_actions WHERE staff_id='${admin}' AND action='reconcile'`),'4');
+assert.equal(Number(sql(`SELECT count(*) FROM staff_actions WHERE staff_id='${admin}' AND action='payments-export'`)),
+  current.length+april.length+march.length);
+await payer.api('delete_account',{username:payer.username,password:payer.password});
+assert.equal((await seller.api('receipt',{paymentId:first.paymentId})).player,'deleted user');
+const closed=(await pages(staff.api,'staff_export',{month:'2024-04'},'csv')).join('');
+assert.ok(closed.includes('"deleted user","'+seller.username+'"'));
+assert.ok(!closed.includes(payer.username));
+await seller.api('delete_account',{username:seller.username,password:seller.password});
+assert.equal(sql(`SELECT count(*) FROM earnings_totals WHERE coach='${coach}'`),'0');
+assert.equal((await staff.api('receipt',{paymentId:second.paymentId})).coach,'deleted user');
+console.log('Passed earnings, receipts, access, reconciliation, audit, monthly CSV and anonymisation.');

@@ -88,6 +88,11 @@
 }
 
 .coach-tools .order-receipt { color: var(--success); overflow-wrap: anywhere; }
+.earnings-totals { grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); }
+.earnings-totals,.earning { overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.earnings-totals dt:nth-of-type(2) { margin-top:var(--s2); }
+.earnings-totals .lifetime { font-size:var(--fs-md); }
+.earning .text-link { align-self:start; }
 
 .coach-tools .booking-settings fieldset label {
   display:flex; align-items:center; gap:var(--s3); min-height:var(--tap); padding-block:var(--s2); cursor:pointer;
