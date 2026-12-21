@@ -105,13 +105,16 @@ BEGIN
 END $$;`);
 
 const accounts = {};
-for (const name of reviewers) accounts[name] = await account(name);
-const demoPassword = randomUUID().slice(0, 18);
-accounts.DemoPlayer = await account('DemoPlayer', demoPassword);
+// A few accounts get passwords written to .aegis/demo-accounts.txt so you can sign in as them.
+const signIn = {DemoPlayer: 'player, with bookings and chats', NovaAim: 'verified pro coach, seller tools',
+  MiraMacro: 'verified coach, a pending request to answer', AstraPlays: 'teammate player, recruitment post'};
+const passwords = Object.fromEntries(Object.keys(signIn).map(n => [n, randomUUID().slice(0, 18)]));
+for (const name of reviewers) accounts[name] = await account(name, passwords[name]);
+accounts.DemoPlayer = await account('DemoPlayer', passwords.DemoPlayer);
 
 const offerIds = {};
 for (const [i, s] of sellers.entries()) {
-  const api = accounts[s.name] = await account(s.name);
+  const api = accounts[s.name] = await account(s.name, passwords[s.name]);
   const own = slots(12);
   await api('apply', {game: s.game, language: s.lang, specialty: s.specialty, bio: s.bio,
     achievement: s.achievement, evidence: 'Profile links shared with staff.', slots: own, solo: 0, team: 0});
@@ -190,7 +193,8 @@ await accounts.PixelPeek('team_invite', {recipient: 'DemoPlayer', note: 'New to 
 
 mkdirSync('.aegis', {recursive: true});
 writeFileSync('.aegis/demo-accounts.txt',
-  `Local demo accounts (development database only).\nSign in on ${base} as DemoPlayer with password: ${demoPassword}\n` +
-  `Other demo accounts have random passwords and are only for display.\n`);
+  `Local demo accounts (development database only). Sign in on ${base}\n\n` +
+  Object.entries(signIn).map(([n, what]) => `${n.padEnd(12)} ${passwords[n]}   (${what})`).join('\n') +
+  `\n\nOther demo accounts have random passwords and are only for display.\n`);
 console.log(`Seeded ${sellers.length} coaches and pros, ${reviewers.length + 1} players, reviews, bookings, posts and chats.`);
 console.log('Demo sign-in details: .aegis/demo-accounts.txt');
