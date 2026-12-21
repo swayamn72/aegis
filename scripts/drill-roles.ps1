@@ -79,10 +79,14 @@ try {
     Expect-Denied drill_app 'CREATE TABLE x (i int)'
     Expect-Denied drill_app 'CREATE TEMP TABLE x (i int)'
     Expect-Denied drill_app 'SET ROLE aegis_owner'
-    Expect-Denied drill_app "UPDATE account_users SET verified = true"
-    Expect-Denied drill_app "INSERT INTO verification_log (account_id, verified) VALUES ('x', true)"
+    # Staff edits go through the app with a staff check in SQL; it may never grant staff or rewrite the log.
+    Expect-Denied drill_app "INSERT INTO staff (account_id, added_at) VALUES ('x', 0)"
+    Expect-Denied drill_app 'DELETE FROM staff'
+    Expect-Denied drill_app "UPDATE staff_actions SET detail = 'x'"
+    Expect-Denied drill_app 'DELETE FROM staff_actions'
+    Expect-Denied drill_app "UPDATE account_users SET username = 'x'"
     Expect-Denied drill_app 'DELETE FROM _sqlx_migrations'
-    Expect-Denied drill_app "UPDATE reports SET status = 'resolved'"
+    Expect-Denied drill_app "UPDATE reports SET note = 'x'"
     Expect-Denied drill_app 'DELETE FROM account_users'
     Expect-Denied drill_cli 'CREATE TABLE x (i int)'
     Expect-Denied drill_cli 'DELETE FROM session_messages'
@@ -98,7 +102,7 @@ try {
     Step 'marketplace flow as aegis_app, CLI as aegis_operator'
     $env:AEGIS_TEST_SQL_USER = 'drill_admin'
     $env:AEGIS_TEST_PURGE_URL = Url 'drill_purge' 'aegis_retention'
-    foreach ($t in 'market', 'account-delete', 'purge', 'teammates', 'training-sync', 'account-safety', 'offers') {
+    foreach ($t in 'market', 'account-delete', 'purge', 'teammates', 'training-sync', 'account-safety', 'offers', 'staff') {
         $server = Start-Server
         $env:DATABASE_URL = Url 'drill_cli' 'aegis_operator'
         Push-Location $root

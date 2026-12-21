@@ -64,6 +64,15 @@ BEGIN;
   GRANT SELECT, UPDATE (slot, expires, units_done, proposal, proposed_by_seller, player_done, seller_done,
     recording, due, feedback, completed_at, revision, deliveries) ON coach_requests TO aegis_app;
   GRANT SELECT (slot) ON reserved_slots TO aegis_app;
+  -- 0016. Staff page. Every staff statement also checks the staff table in SQL.
+  GRANT SELECT ON staff TO aegis_app;
+  GRANT SELECT, INSERT ON staff_actions TO aegis_app;
+  GRANT SELECT (suspended_at, suspended_reason), UPDATE (verified, suspended_at, suspended_reason)
+    ON account_users TO aegis_app;
+  GRANT UPDATE (pro_status) ON coach_profiles TO aegis_app;
+  GRANT UPDATE (status) ON reports TO aegis_app;
+  GRANT INSERT (account_id, verified) ON verification_log TO aegis_app;
+  GRANT SELECT (fingerprint, expires) ON suspended_refresh TO aegis_app;
   -- 0012. Profiles, recruitment posts and chat read markers.
   GRANT UPDATE (achievements, links) ON player_cards TO aegis_app;
   GRANT SELECT, INSERT, UPDATE (expires) ON team_posts TO aegis_app;
@@ -78,10 +87,16 @@ BEGIN;
   GRANT UPDATE (pro_status) ON coach_profiles TO aegis_operator;
   GRANT SELECT, UPDATE (status) ON reports TO aegis_operator;
   GRANT INSERT (account_id, verified) ON verification_log TO aegis_operator;
+  -- 0016. Staff membership is granted only from the CLI.
+  GRANT SELECT, INSERT, DELETE ON staff TO aegis_operator;
+  GRANT INSERT ON staff_actions TO aegis_operator;
+  GRANT SELECT (suspended_at) ON account_users TO aegis_operator;
 
   -- Daily purge runs as aegis_retention, a cron-only role. Staff logins keep
   -- aegis_operator, which cannot delete chat, accounts or reports.
   -- FOR UPDATE needs UPDATE on one column per locked table: use inert columns.
+  GRANT SELECT (id, at), UPDATE (at), DELETE ON staff_actions TO aegis_retention;
+  GRANT SELECT (fingerprint, expires), UPDATE (expires), DELETE ON suspended_refresh TO aegis_retention;
   GRANT SELECT (id, username, username_key), UPDATE (created_at), DELETE ON account_users TO aegis_retention;
   GRANT SELECT (account_id, status, updated), UPDATE (updated), DELETE ON coach_profiles TO aegis_retention;
   GRANT SELECT, UPDATE (resolved_at), DELETE ON reports TO aegis_retention;
