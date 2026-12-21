@@ -17,7 +17,9 @@ below is built and tested first in **test mode, switched off by default**.
 2. The player picks an offer (and a slot) and goes straight to payment. No
    request, no acceptance step.
 3. Opening checkout **locks the slot for 6 minutes** for that player, with a
-   visible countdown. Closing checkout or a failed payment frees it at once. Others
+   visible countdown. The checks and the lock happen in one transaction, so
+   only one player can be paying for a slot; everyone else sees "Being booked"
+   and cannot open checkout. Closing checkout or a failed payment frees it at once. Others
    see it as "being booked". The lock is a row in `reserved_slots` with
    `hold_until`; the existing overlap constraint still prevents double booking.
 4. **First to pay wins.** On payment the lock becomes the booking. If checkout
