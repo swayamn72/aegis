@@ -1,3 +1,4 @@
+import {fee as service,money} from './offers.js';
 export function pose(mascot, hour = new Date().getHours()) {
   if (mascot !== 'blue') return './aegi-' + mascot + '.png';
   return hour >= 23 || hour < 5 ? './aegi-sleep.webp' : './aegi-play.webp';
@@ -10,8 +11,8 @@ export function goalTiles(options, saved) {
   }));
 }
 
-export function coachPreview({tag,verified,reviewCount,rating,solo,team}) {
-  const price=Math.min(...[solo,team].filter(n=>n>0));
+export function coachPreview({tag,verified,reviewCount,rating,solo,team,price:offerPrice}) {
+  const price=offerPrice??Math.min(...[solo,team].filter(n=>n>0));
   return {
     tag, verified, initials:tag.replaceAll('_','').slice(0,2).toUpperCase() || '?',
     stars:reviewCount ? '★ '+rating : '',
@@ -43,7 +44,7 @@ export function showGoals(root,options,saved,choose) {
   }));
 }
 
-function card(coach,open) {
+function card(coach,open,fees) {
   const {tag,initials,verified,stars,fee}=coachPreview(coach);
   const button=node('button');
   button.onclick=open;
@@ -52,7 +53,8 @@ function card(coach,open) {
   button.append(avatar,node('strong',tag));
   if (verified) button.append(node('small','✓ Verified','verified'));
   if (stars) button.append(node('span',stars,'stars'));
-  if (fee) button.append(node('span',fee,'fee'));
+  if (coach.pro) button.append(node('small','Pro','verified'));
+  if (fee) button.append(node('span',fee+(fees?' + '+money(service(coach.price,fees.player))+' fee':''),'fee'));
   return button;
 }
 
@@ -63,9 +65,9 @@ export function showCoaches(section,api,open) {
   requestAnimationFrame(()=>requestAnimationFrame(async ()=>{
     if (!active) return;
     try {
-      const {coaches}=await api('browse',{limit:3});
+      const {coaches,fees}=await api('browse',{limit:3});
       if (!active || !coaches.length) return;
-      section.querySelector('#previews').replaceChildren(...coaches.map(c=>card(c,open)));
+      section.querySelector('#previews').replaceChildren(...coaches.map(c=>card(c,open,fees)));
       section.hidden=false;
     } catch {} // Training also works offline.
   }));

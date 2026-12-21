@@ -1,14 +1,9 @@
-// Player-facing coach directory and session request flow.
-// Only reviewed listings come from api('browse'). Every listing field is shown with textContent.
-// Prices are whole INR per 60-minute session (0 = not offered); slots are future UTC epoch seconds.
-
 import { reportMenu } from './session-chat.js';
 
-const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
+import {kinds,formats,focuses,summary,money,fee} from './offers.js';
 const when = new Intl.DateTimeFormat(undefined, {
   weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
 });
-const KINDS = { solo: 'Solo', team: 'Team' };
 
 function node(tag, text, cls) {
   const el = document.createElement(tag);
@@ -22,19 +17,18 @@ function action(label, handler, cls) {
   el.addEventListener('click', handler);
   return el;
 }
-function price(value) {
-  return Number.isInteger(value) && value > 0 ? value : 0;
-}
 function openSlots(coach) {
   const now = Date.now() / 1000;
   return (Array.isArray(coach.slots) ? coach.slots : []).filter(s => Number.isInteger(s) && s > now);
 }
-function initials(tag) {
-  const letters = Array.from(String(tag || '').replace(/[^\p{L}\p{N}]/gu, ''));
-  return letters.slice(0, 2).join('').toUpperCase() || '?';
+function avatar(pro) {
+  return Object.assign(node('img',null,'dir-avatar'),{src:pro?'./aegi-play.webp':'./aegi-cheer.webp',alt:''});
 }
-function offered(coach) {
-  return Object.keys(KINDS).filter(kind => price(coach[kind]));
+function seller(tag,coach) {
+  const name=node(tag,coach.tag);
+  if (coach.pro) name.append(node('span','Pro','dir-badge'));
+  if (coach.verified) name.append(node('span','✓ Verified','verified'));
+  return name;
 }
 function ratingSummary({ rating, reviewCount }) {
   if (!reviewCount) return node('small', 'No reviews yet');
@@ -51,7 +45,9 @@ function field(label, input) {
 
 export function mountDirectory(root, { api, user, openAccount, openApplication, openRequests }) {
   const requested = new Set();
+  let pro=root.closest?.('[data-directory]')?.dataset.directory==='pro';
   let filters = {};
+  let rates;
   let load = 0;
   let cursor = null;
   let loading = false;
@@ -60,13 +56,24 @@ export function mountDirectory(root, { api, user, openAccount, openApplication, 
 
   function topBar() {
     const bar = node('div', null, 'dir-top');
-    const title = node('h2', 'Find a coach');
+    const title = node('h2',pro?'Play with a pro':'Get coaching');
+    const sky=node('div',null,'offer-sky');
+    sky.append(avatar(pro),title);
     const actions = node('div', null, 'dir-actions');
     actions.append(
       action('My sessions', () => openRequests(), 'dir-ghost'),
-      action('Become a coach', () => openApplication(), 'dir-soft'),
+      action('Seller tools', () => openApplication(), 'dir-soft'),
     );
-    bar.append(title, actions);
+    actions.append(action(pro?'Get coaching':'Play with a pro',()=>{
+      pro=!pro;
+      const host=root.closest?.('[data-directory]');
+      if (host) host.dataset.directory=pro?'pro':'coach';
+      setKinds();
+      form.reset();
+      showList();
+      search();
+    },'dir-ghost'));
+    bar.append(sky,actions);
     return bar;
   }
 
@@ -77,10 +84,10 @@ export function mountDirectory(root, { api, user, openAccount, openApplication, 
     const input = Object.assign(node('input'), { type: 'text', maxLength: 40, placeholder: 'Any' });
     input.setAttribute('list', list.id);
     const seen = new Set();
-    function suggest(value) {
-      if (seen.size >= 50 || seen.has(value)) return;
+    function suggest(value,label=value) {
+      if (seen.size >= 200 || seen.has(value)) return;
       seen.add(value);
-      list.append(new Option(value, value));
+      list.append(new Option(label, value));
     }
     return { input, list, suggest };
   }
@@ -88,8 +95,32 @@ export function mountDirectory(root, { api, user, openAccount, openApplication, 
   const game = exact('game');
   const language = exact('language');
   const kind = node('select');
-  kind.append(new Option('Any session', ''));
-  for (const [value, label] of Object.entries(KINDS)) kind.append(new Option(label, value));
+  function setKinds() {
+    kind.replaceChildren();
+    if (!pro) kind.append(new Option('All coaching',''));
+    for (const [value,label] of Object.entries(kinds)) {
+      if (pro===(value==='match_pack')) kind.append(new Option(label,value));
+    }
+  }
+  setKinds();
+  let gamesLoaded=false;
+  game.input.addEventListener('focus',async()=>{
+    if (gamesLoaded) return;
+    try {
+      const {games}=await api('games');
+      games.forEach(g=>game.suggest(g.slug,g.name));
+      gamesLoaded=true;
+    } catch {}
+  });
+  function select(values) {
+    const input=node('select');
+    for (const [key,label] of Object.entries(values)) input.append(new Option(label,key));
+    return input;
+  }
+  const any=list=>select({'':'Any',...Object.fromEntries(list.map(x=>[x,x.replaceAll('_',' ')]))});
+  const format=any(formats), focus=any(focuses);
+  const sort=select({'':'Newest',rating:'Top rated',price:'Lowest price'});
+  const min=Object.assign(node('input'),{type:'number',min:'0',max:'100000',placeholder:'Any'});
   const budget = Object.assign(node('input'), {
     type: 'number', min: '0', max: '100000', step: '1', inputMode: 'numeric', placeholder: 'Any',
   });
@@ -104,8 +135,9 @@ export function mountDirectory(root, { api, user, openAccount, openApplication, 
     game.input.focus();
   }, 'dir-ghost'));
   form.append(
-    field('Game (exact)', game.input), field('Session', kind),
+    field('Game', game.input), field('Offer', kind),
     field('Language (exact)', language.input), field('Max budget (₹)', budget),
+    field('Format',format),field('Focus',focus),field('Min price (₹)',min),field('Sort by',sort),
     game.list, language.list, actions,
   );
   form.addEventListener('submit', e => { e.preventDefault(); search(); });
@@ -124,7 +156,11 @@ export function mountDirectory(root, { api, user, openAccount, openApplication, 
     filters = {};
     if (game.input.value.trim()) filters.game = game.input.value.trim();
     if (language.input.value.trim()) filters.language = language.input.value.trim();
-    if (kind.value) filters.kind = kind.value;
+    if (pro || kind.value) filters.kind=pro?'match_pack':kind.value;
+    if (format.value) filters.format=format.value;
+    if (focus.value) filters.focus=focus.value;
+    if (sort.value) filters.sort=sort.value;
+    if (min.value) filters.min=Number(min.value);
     if (budget.value !== '') filters.budget = Number(budget.value);
     results.replaceChildren();
     pager.replaceChildren();
@@ -136,18 +172,19 @@ export function mountDirectory(root, { api, user, openAccount, openApplication, 
     const token = ++load;
     loading = true;
     more.setAttribute('aria-disabled', 'true');
-    count.textContent = 'Loading coaches…';
+    count.textContent = 'Finding offers…';
     try {
-      const { coaches, next } = await api('browse', cursor ? { ...filters, cursor } : filters);
+      const { coaches, next, fees } = await api('browse', cursor ? { ...filters, cursor } : filters);
       if (token !== load) return;
+      rates=fees;
       const cards = coaches.map(card);
       for (const coach of coaches) {
-        game.suggest(coach.game);
+        game.suggest(coach.offer_game||coach.game);
         language.suggest(coach.language);
       }
       results.append(...cards);
       const total = results.childElementCount;
-      count.textContent = `${total} ${total === 1 ? 'coach' : 'coaches'} shown`;
+      count.textContent = `${total} ${total === 1 ? 'seller' : 'sellers'} shown`;
       if (document.activeElement === more) {
         const target = cards[0]?.firstElementChild || results.lastElementChild?.firstElementChild || game.input;
         target.focus();
@@ -157,11 +194,11 @@ export function mountDirectory(root, { api, user, openAccount, openApplication, 
       if (!total) {
         const empty = node('li', null, 'dir-empty');
         if (Object.keys(filters).length) {
-          empty.append(node('p', 'No coaches match these filters.'));
+          empty.append(node('p', 'No sellers match these filters.'));
         } else {
           empty.append(node('h3', 'No coaches listed yet'),
-            node('p', 'Reviewed coaches appear here once their listing is approved. Share your skills and be one of the first.'),
-            action('Become a coach', () => openApplication(), 'primary dir-cta'));
+            node('p', 'Share your skills with a coaching offer.'),
+            action('Seller tools', () => openApplication(), 'primary dir-cta'));
         }
         results.append(empty);
       }
@@ -184,18 +221,15 @@ export function mountDirectory(root, { api, user, openAccount, openApplication, 
     const button = action('', () => showDetail(coach, button), 'dir-card');
     button.dataset.coach = String(coach.id);
     const head = node('span', null, 'dir-head');
-    const avatar = node('span', initials(coach.tag), 'dir-avatar');
-    avatar.setAttribute('aria-hidden', 'true');
-    const who = node('span', null, 'dir-who');
-    const name=node('strong',coach.tag);
-    if(coach.verified) name.append(node('span','✓ Aegis Verified','verified'));
-    who.append(name, node('small', [coach.game, coach.language].filter(Boolean).join(' · ')), ratingSummary(coach));
-    head.append(avatar, who);
+    const who=node('span',null,'dir-who');
+    const name=seller('strong',coach);
+    who.append(name, node('small', [coach.offer_game||coach.game, coach.language].filter(Boolean).join(' · ')), ratingSummary(coach));
+    head.append(avatar(coach.pro), who);
     button.append(head);
     if (coach.achievement) button.append(node('span', coach.achievement, 'dir-badge'));
     if (coach.specialty) button.append(node('span', coach.specialty, 'dir-spec'));
     const fees = node('span', null, 'dir-fees');
-    for (const kind of offered(coach)) fees.append(node('span', `${KINDS[kind]} ${rupees.format(price(coach[kind]))}`));
+    if (coach.price) fees.append(node('span','From '+money(coach.price)+' + '+money(fee(coach.price,rates.player))+' service fee'));
     const next = openSlots(coach)[0];
     button.append(fees, node('span', next ? `Next: ${when.format(next * 1000)}` : 'No open times', 'dir-next'));
     item.append(button);
@@ -216,141 +250,88 @@ export function mountDirectory(root, { api, user, openAccount, openApplication, 
     return set;
   }
 
-  function reviewSection(coach) {
-    const section = node('section', null, 'dir-reviews');
-    const heading = node('h3', 'Player reviews');
-    const status = node('div');
-    status.setAttribute('role', 'status');
-    section.append(heading, status);
-    async function loadReviews() {
-      status.replaceChildren(node('p', 'Loading reviews…'));
-      try {
-        const detail = await api('detail', { coachId: coach.id });
-        status.replaceChildren(ratingSummary(detail));
-        if (!detail.reviews.length) return;
-        const list = node('ul');
-        for (const { tag, rating, text } of detail.reviews) {
-          const item = node('li');
-          item.append(node('strong', tag), node('span', `${rating} / 5 ★`, 'dir-rating'));
-          if (text) item.append(node('p', text));
-          list.append(item);
-        }
-        section.append(list);
-      } catch (error) {
-        status.replaceChildren(node('p', error?.message || 'Could not load reviews.', 'dir-error'),
-          action('Try again', loadReviews, 'dir-ghost'));
-      }
-    }
-    if (coach.reviewCount) loadReviews();
-    else status.append(ratingSummary(coach));
-    return section;
-  }
-
-  function showDetail(coach, button) {
-    const kinds = offered(coach);
-    let kind = kinds.length === 1 ? kinds[0] : (kinds.includes(filters.kind) ? filters.kind : '');
-    let slot = null;
-    let busy = false;
-
-    const back = action('← All coaches', () => { showList(); button.focus(); }, 'dir-back');
-    const view = node('article', null, 'dir-detail');
-    const head = node('div', null, 'dir-head');
-    const avatar = node('span', initials(coach.tag), 'dir-avatar');
-    avatar.setAttribute('aria-hidden', 'true');
-    const title = node('h2', coach.tag);
-    if(coach.verified) title.append(node('span','✓ Aegis Verified','verified'));
-    title.tabIndex = -1;
-    const who = node('div', null, 'dir-who');
-    who.append(title, node('small', [coach.game, coach.language].filter(Boolean).join(' · ')));
-    head.append(avatar, who);
-    view.append(head);
-    if (coach.achievement) view.append(node('span', coach.achievement, 'dir-badge'));
-    if (coach.specialty) view.append(node('h3', coach.specialty, 'dir-spec'));
-    if (coach.bio) view.append(node('p', coach.bio, 'dir-bio'));
-    if (user && user.username.toLowerCase() !== coach.tag.toLowerCase()) {
-      view.append(reportMenu(api, coach.tag, { targetId: coach.id }).menu);
-    }
-
-    const form = node('form', null, 'dir-request');
-    form.noValidate = true;
-    const total = node('p', '', 'dir-total');
-    total.setAttribute('aria-live', 'polite');
-    const message = node('div', null, 'dir-message');
-    message.setAttribute('role', 'alert');
-    const submit = node('button', 'Send request', 'primary');
-    submit.type = 'submit';
-
-    const update = () => {
-      total.textContent = kind ? `${KINDS[kind]} session · 60 min · ${rupees.format(price(coach[kind]))}` : 'Choose a session type to see the price.';
-      submit.disabled = busy || !kind || slot == null || requested.has(`${coach.id}:${slot}`);
-      if (slot != null && requested.has(`${coach.id}:${slot}`)) message.replaceChildren(node('p', 'You already requested this time.'));
-    };
-
-    const slots = openSlots(coach);
-    if (kinds.length) {
-      form.append(radios('Session type', 'dir-kind', kinds.map(k => [k, `${KINDS[k]} · ${rupees.format(price(coach[k]))}`]), kind,
-        value => { kind = value; message.replaceChildren(); update(); }));
-    }
-    if (slots.length) {
-      form.append(radios('Pick a time (your local time)', 'dir-slot', slots.map(s => [s, when.format(s * 1000)]), '',
-        value => { slot = Number(value); message.replaceChildren(); update(); }));
-    } else {
-      form.append(node('p', 'This coach has no open times right now. Check back later.'));
-    }
-    form.append(
-      total,
-      node('p', 'Sending a request is free and non-binding. No payment is taken here — the coach reviews your request and you can follow it in My sessions.', 'dir-note'),
-      message,
-      submit,
-    );
-
-    form.addEventListener('submit', async e => {
-      e.preventDefault();
-      if (busy) return;
-      message.replaceChildren();
-      if (!user) {
-        message.append(node('p', 'Sign in to send a session request.'), action('Sign in', () => openAccount(), 'dir-soft'));
-        return;
-      }
-      const now = Date.now() / 1000;
-      if (!kind || !price(coach[kind]) || !coach.slots?.includes(slot) || slot <= now) {
-        message.append(node('p', 'Choose a session type and an upcoming time.', 'dir-error'));
-        return;
-      }
-      busy = true;
-      submit.textContent = 'Sending…';
-      update();
-      try {
-        await api('request', { coachId: coach.id, kind, slot });
-        requested.add(`${coach.id}:${slot}`);
-        const done = node('div', null, 'dir-done');
-        done.setAttribute('role', 'status');
-        done.append(
-          node('h3', 'Request sent'),
-          node('p', `${KINDS[kind]} session with ${coach.tag} on ${when.format(slot * 1000)} is pending the coach's review.`),
-          action('View my sessions', () => openRequests(), 'primary dir-cta'),
-        );
-        form.replaceWith(done);
-        done.querySelector('h3').tabIndex = -1;
-        done.querySelector('h3').focus();
-      } catch (err) {
-        message.append(node('p', err?.message || 'Could not send the request. Please try again.', 'dir-error'));
-      } finally {
-        busy = false;
-        submit.textContent = 'Send request';
-        update();
-      }
-    });
-
-    if (kinds.length) view.append(form);
-    else view.append(node('p', 'This coach is not taking sessions right now.', 'dir-note'));
-    view.append(reviewSection(coach));
-    update();
-    root.replaceChildren(topBar(), back, view);
+  function showDetail(coach,button) {
+    const back=action('← All sellers',()=>{showList();button.focus();},'dir-back');
+    const view=node('article',null,'dir-detail');
+    const title=seller('h2',coach);
+    title.tabIndex=-1;
+    const head=node('div',null,'dir-head');
+    head.append(avatar(coach.pro),title);
+    view.append(head,node('small',coach.game+' · '+coach.language),node('strong',coach.specialty),
+      node('span',coach.achievement,'dir-badge'),node('p',coach.bio,'dir-bio'));
+    if (user && user.username!==coach.tag) view.append(reportMenu(api,coach.tag,{targetId:coach.id}).menu);
+    const offers=node('div','Loading offers…','offer-list');
+    const reviews=node('section',null,'dir-reviews');
+    view.append(offers,reviews);
+    root.replaceChildren(topBar(),back,view);
     title.focus();
+    api('detail',{coachId:coach.id}).then(detail=>{
+      offers.replaceChildren();
+      for (const f of detail.offers) {
+        const card=node('article',null,'offer-card');
+        const tags=node('div',null,'dir-fees');
+        for (const tag of f.focus) tags.append(node('span',tag.replaceAll('_',' ')));
+        const amount=fee(f.price,detail.fees.player);
+        card.append(node('small',kinds[f.kind]),node('h3',f.title),node('p',summary(f)),tags,
+          node('p',f.description),node('strong',money(f.price)+' + '+money(amount)+' service fee'));
+        if (user?.username!==coach.tag) card.append(action('Book',()=>book(coach,f,detail.fees,card),'primary'));
+        offers.append(card);
+      }
+      if (!offers.childElementCount) offers.textContent='No active offers.';
+      reviews.append(node('h3','Player reviews'),ratingSummary(detail));
+      for (const r of detail.reviews) reviews.append(node('strong',r.tag+' · '+r.rating+' ★'),node('p',r.text));
+    }).catch(e=>{offers.textContent=e.message;});
   }
 
+  function book(coach,f,fees,card) {
+    const form=node('form',null,'dir-request');
+    const amount=fee(f.price,fees.player);
+    let slot=null,busy=false;
+    const review=f.kind==='gameplay_review';
+    const submit=node('button','Request booking','primary');
+    submit.type='submit';
+    submit.disabled=!review;
+    form.append(node('h2',f.title),node('strong',coach.tag+' · '+kinds[f.kind]),node('p',summary(f)));
+    if (review) form.append(node('p','Send your recording link after acceptance.'));
+    else {
+      const slots=openSlots(coach).filter(s=>!requested.has(coach.id+':'+s) && s<Date.now()/1000+f.valid_days*86400);
+      if (slots.length) form.append(radios('First hour · local time','dir-slot',slots.map(s=>[s,when.format(s*1000)]),'',
+        value=>{slot=value;submit.disabled=busy;}));
+      else form.append(node('p','No open times in this period. Check back later.'));
+    }
+    if (f.kind==='match_pack') form.append(node('p','Play on your own accounts. Account sharing and boosting are not allowed.'));
+    const message=node('div',null,'dir-message');
+    message.setAttribute('role','alert');
+    form.append(node('span','Offer price · '+money(f.price)),
+      node('span','Aegis service fee ('+fees.player+'%) · '+money(amount)),
+      node('strong','You pay '+money(f.price+amount),'dir-total'),node('small','No payment is taken yet.'),
+      message,submit,action('Back to offers',()=>{form.remove();card.querySelector('button').focus();},'dir-ghost'));
+    root.querySelector('.dir-request')?.remove();
+    card.after(form);
+    form.tabIndex=-1;
+    form.focus();
+    form.scrollIntoView({block:'nearest'});
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if (submit.disabled) return;
+      if (!user) return message.replaceChildren(action('Sign in to book',()=>openAccount(),'dir-soft'));
+      busy=submit.disabled=true;
+      for (const input of form.querySelectorAll('input')) input.disabled=true;
+      try {
+        await api('request',{coachId:coach.id,offerId:f.id,revision:f.revision,slot});
+        if (slot) requested.add(coach.id+':'+slot);
+        const done=node('div',null,'dir-done');
+        done.append(node('h3','Request sent'),action('View my sessions',()=>openRequests(),'primary'));
+        form.replaceWith(done);
+        done.querySelector('button').focus();
+      } catch(e) {
+        message.textContent=e.message;
+        busy=submit.disabled=false;
+        for (const input of form.querySelectorAll('input')) input.disabled=false;
+      }
+    };
+  }
   showList();
-  loadPage();
-  return () => { ++load; };
+  search();
+  return ()=>{++load;};
 }

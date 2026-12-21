@@ -194,12 +194,7 @@ function chooseGoal(value) {
   if (value==='coach') return go('coaches');
   if (value==='teach') return go('coaches',{start:'apply'});
   if (value==='teammates') return go('coaches',{start:'teammates'});
-  const body=modal('Coming soon');
-  const image=node('img','','thinking');
-  image.src='./aegi-think.webp';
-  image.alt='Aegi';
-  body.append(image,node('p','Aegi is still building practice with a pro. It’s coming soon.'),
-    action('OK',()=>sheet.close(),'primary'));
+  if (value==='pro') return go('coaches',{start:'pro'});
 }
 
 function greet() {
@@ -254,6 +249,7 @@ function go(to,options) {
   $('market').hidden=to!=='coaches';
   if(to==='coaches'){
     const root=node('div','Opening coaches…');
+    if (options?.start==='pro') root.dataset.directory='pro';
     $('market').replaceChildren(root);
     import('./market.js').then(({mountMarket})=>{
       if (root.isConnected && view==='coaches' && !$('home').hidden) leaveMarket=mountMarket(root,profile,options);

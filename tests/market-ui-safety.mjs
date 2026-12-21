@@ -49,8 +49,15 @@ async function profile(goal,handle) {
   await p.fill('#handle',handle);
   await p.click('#submit');
   await p.locator('nav [data-view=coaches]').waitFor();
-  await api(p.request,'register',{username:handle,password:randomUUID(),birthDate:'1995-05-05'});
   await p.click('nav [data-view=coaches]');
+  await button(p,'Sign in').first().click();
+  await button(p,'Create an account').click();
+  await p.fill('input[name=username]',handle);
+  await p.fill('input[name=password]',randomUUID());
+  await p.fill('input[name=birthDate]','1995-05-05');
+  await p.getByRole('button',{name:'Create account'}).click();
+  await p.getByLabel('I saved them').check();
+  await p.locator('.account-form').getByRole('button',{name:'Continue',exact:true}).click();
   await p.getByText('@'+handle,{exact:true}).waitFor();
   return p;
 }
@@ -67,13 +74,13 @@ async function registrationLimit() {
 }
 
 async function application(c,slot) {
-  const open=()=>button(c.locator('.dir-top'),'Become a coach').click();
+  const open=()=>button(c.locator('.dir-top'),'Seller tools').click();
   const key='aegis.coach.'+coach.toLowerCase();
-  const fields={game,language:'English',specialty:'Aim practice',evidence:'Regional finals replay',solo:'400'};
+  const fields={game,language:game,specialty:'Aim practice'};
   await open();
   for (const [name,value] of Object.entries(fields)) await c.fill('#coach-'+name,value);
   // A previous edit can already have triggered the debounced save in headed mode.
-  await c.waitForFunction(key=>JSON.parse(localStorage.getItem(key))?.solo==='400',key);
+  await c.waitForFunction(key=>JSON.parse(localStorage.getItem(key))?.specialty==='Aim practice',key);
   await c.reload();
   await c.click('nav [data-view=coaches]');
   await open();
@@ -82,21 +89,27 @@ async function application(c,slot) {
   await snap(c,'draft-restored');
   await c.fill('#coach-bio','Replay reviews for new players.');
   await c.fill('#coach-achievement','Regional finalist');
-  await c.fill('#coach-team','0');
+
   const time=s=>new Date(s*1000).toISOString().slice(0,16);
   await c.fill('#coach-slot-0',time(slot));
   await c.click('#coach-add-slot');
   await c.fill('#coach-slot-1',time(slot+7200));
-  await button(c,'Review application').click();
-  await button(c,'Send for review').click();
-  await c.getByRole('heading',{name:'Sent for review'}).waitFor();
+  await button(c,'Preview profile').click();
+  await c.getByRole('button',{name:'Publish profile'}).click();
+  await c.getByRole('button',{name:'Add offer'}).click();
+  await c.fill('input[name=title]','Solo session');
+  await c.selectOption('select[name=game]','other');
+  await c.fill('input[name=price]','400');
+  await c.getByText('You receive ₹340 after 15% commission').waitFor();
+  await c.getByRole('button',{name:'Save offer'}).click();
+  await c.getByRole('heading',{name:'Solo session'}).waitFor();
   assert.equal(await c.evaluate(key=>localStorage.getItem(key),key),null,'submitted draft must be removed');
-  assert.equal(admin('approve '+coach).status,'approved');
+
 }
 
 async function directory(p) {
   await button(p.locator('.market-bar'),'Coaches').click();
-  await p.locator('input[list=dir-game]').fill(game);
+  await p.locator('input[list=dir-language]').fill(game);
   await button(p,'Apply filters').click();
 }
 
@@ -105,8 +118,10 @@ async function book(p,slot) {
   const card=p.locator('.dir-card').filter({hasText:coach});
   const coachId=await card.getAttribute('data-coach');
   await card.click();
+  await button(p,'Book').click();
+  await p.getByText('You pay ₹420').waitFor();
   await p.locator(`input[name=dir-slot][value="${slot}"]`).check();
-  await button(p,'Send request').click();
+  await button(p,'Request booking').click();
   await p.getByRole('heading',{name:'Request sent'}).waitFor();
   return coachId;
 }
@@ -162,7 +177,7 @@ async function block(p,c,id,coachId,slot) {
 
   // The second time is still free. A stale listing must not allow a new request.
   await directory(p);
-  await p.getByText('No coaches match these filters.').waitFor();
+  await p.getByText('No sellers match these filters.').waitFor();
   assert.equal(await p.locator('.dir-card').count(),0);
   const denied=await api(p.request,'request',{coachId,kind:'solo',slot},409);
   assert.equal(denied.error,"This session isn't available.");

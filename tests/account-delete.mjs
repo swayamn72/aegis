@@ -42,7 +42,7 @@ const hour=Math.ceil(Date.now()/3600000)*3600;
 const [future,later]=[hour+86400,hour+90000];
 assert.equal((await coach.api('apply',{game:'Practice',language:'English',specialty:'Aim',bio:'Drills',
   achievement:'Club finalist',evidence:'Private proof',solo:500,team:0,slots:[future,later]})).status,200);
-admin('approve',coach.name);
+
 const coachId=(await player.api('browse')).body.coaches.find(c=>c.tag===coach.name).id;
 
 // One future session, and one moved into the past so it can be reviewed.
@@ -57,6 +57,7 @@ const [open,past]=ids;
 assert.equal((await player.api('post',{id:open,text:'player secret'})).status,200);
 assert.equal((await coach.api('post',{id:open,text:'coach reply'})).status,200);
 psql(`UPDATE coach_requests SET slot=${hour-7200*3} WHERE id='${past}'`);
+for (const api of [coach.api,player.api]) assert.equal((await api('unit',{id:past,op:'done'})).status,200);
 assert.equal((await player.api('mine')).body.requests.find(r=>r.id===past).canReview,true);
 assert.equal((await player.api('review',{id:past,rating:4,text:'Helpful drills'})).status,200);
 assert.equal((await player.api('review',{id:past,rating:5})).status,409);
@@ -85,7 +86,7 @@ assert.equal((await client()('register',{username:'delplayer',password:randomUUI
 // The coach keeps readable, neutral history. The open slot is bookable again.
 const reqs=(await coach.api('mine')).body.requests;
 assert.equal(reqs.find(r=>r.id===open).status,'cancelled');
-assert.equal(reqs.find(r=>r.id===past).status,'accepted');
+assert.equal(reqs.find(r=>r.id===past).status,'completed');
 assert.ok(reqs.every(r=>r.player==='Deleted account'));
 const chat=(await coach.api('messages',{id:open}));
 assert.equal(chat.status,200,JSON.stringify(chat.body));
@@ -104,9 +105,11 @@ assert.equal(reports[0].reporterName,'Deleted account');
 assert.equal(psql(`SELECT count(*) FROM account_users WHERE username_key='delplayer'`),'0');
 assert.equal(psql(`SELECT count(*) FROM account_sessions s JOIN account_users u ON u.id=s.account_id WHERE u.username='Deleted account'`),'0');
 
+assert.equal((await coach.api('export')).body.offers.length,1);
 // A coach with reviews can close too. The listing and its reviews go.
 assert.equal((await coach.api('delete_account',{password:coach.password})).status,200);
 assert.ok(!(await client()('browse')).body.coaches.some(c=>c.id===coachId));
+assert.equal(psql(`SELECT count(*) FROM offers WHERE seller='${coachId}'`),'0');
 assert.equal(psql(`SELECT count(*) FROM reviews WHERE request_id='${past}'`),'0');
 assert.equal(psql(`SELECT count(*) FROM coach_profiles WHERE account_id='${coachId}'`),'0');
 assert.equal(psql(`SELECT count(*) FROM account_users WHERE username_key IN ('delcoach','delplayer')`),'0');
