@@ -13,20 +13,22 @@ use uuid::Uuid;
 type Outcome = Result<Value, (u16, &'static str)>;
 
 const SESSION_SECS: i64 = 30 * 86_400;
+/// How long a Google confirmation stands in for the password.
+pub(crate) const GOOGLE_CONFIRM_SECS: i64 = 10 * 60;
 const IDLE_SECS: i64 = 60 * 86_400;
 const FAMILY_SECS: i64 = 180 * 86_400;
 const MAX_FAILURES: i32 = 5;
 const COOLDOWN_SECS: i64 = 15 * 60;
 
-const FAILED: (u16, &str) = (500, "Something went wrong. Please try again.");
+pub(crate) const FAILED: (u16, &str) = (500, "Something went wrong. Please try again.");
 const WRONG_LOGIN: (u16, &str) = (401, "Wrong username or password.");
 const WRONG_CODE: (u16, &str) = (401, "That code didn't work.");
-const SUSPENDED: (u16, &str) = (403, "This account is suspended. Contact support.");
-const SIGN_IN: (u16, &str) = (401, "Sign in to continue.");
+pub(crate) const SUSPENDED: (u16, &str) = (403, "This account is suspended. Contact support.");
+pub(crate) const SIGN_IN: (u16, &str) = (401, "Sign in to continue.");
 const BAD_BIRTH_DATE: (u16, &str) = (400, "Enter a valid date of birth.");
 /// The Terms and Privacy notice version shown at sign-up (web/terms.html, web/privacy.html).
 pub const TERMS_VERSION: &str = "2026-12-21";
-const NEED_TERMS: (u16, &str) = (
+pub(crate) const NEED_TERMS: (u16, &str) = (
     400,
     "Agree to the Terms and Privacy notice to create an account.",
 );
@@ -41,7 +43,7 @@ pub struct User {
     pub staff: bool,
 }
 
-fn user_info(username: String, verified: bool, adult: bool) -> User {
+pub(crate) fn user_info(username: String, verified: bool, adult: bool) -> User {
     User {
         username,
         verified,
@@ -61,7 +63,7 @@ fn month_lengths(year: i64) -> [i64; 12] {
     [31, feb, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 }
 
-fn require_adult(birth: &str, now: i64) -> Result<(), (u16, &'static str)> {
+pub(crate) fn require_adult(birth: &str, now: i64) -> Result<(), (u16, &'static str)> {
     if birth.len() != 10
         || !birth.bytes().enumerate().all(|(i, b)| match i {
             4 | 7 => b == b'-',
@@ -105,7 +107,7 @@ pub fn attempt_key<'a>(op: &str, name: &'a str, body: &Value) -> std::borrow::Co
     name.into()
 }
 
-struct Device {
+pub(crate) struct Device {
     family: String,
     created: i64,
     label: String,
@@ -113,6 +115,20 @@ struct Device {
 
 fn refresh_expiry(created: i64, now: i64) -> i64 {
     (now + IDLE_SECS).min(created + FAMILY_SECS)
+}
+
+/// A refresh-token family for native clients; web sessions use the cookie only.
+pub(crate) fn device(native: bool, body: &Value, now: i64) -> Option<Device> {
+    native.then(|| Device {
+        family: Uuid::new_v4().to_string(),
+        created: now,
+        label: match body["label"].as_str() {
+            Some("Android phone") => "Android phone",
+            Some("iPhone") => "iPhone",
+            _ => "Mobile device",
+        }
+        .to_owned(),
+    })
 }
 
 pub async fn sign_in(
@@ -124,23 +140,14 @@ pub async fn sign_in(
 ) -> Result<Value, ActionError> {
     let name = body["username"].as_str().unwrap_or_default().trim();
     let password = body["password"].as_str().unwrap_or_default();
-    let device = native.then(|| Device {
-        family: Uuid::new_v4().to_string(),
-        created: now,
-        label: match body["label"].as_str() {
-            Some("Android phone") => "Android phone",
-            Some("iPhone") => "iPhone",
-            _ => "Mobile device",
-        }
-        .to_owned(),
-    });
+    let device = device(native, body, now);
     match op {
         "register" => {
             let birth = body["birthDate"].as_str().unwrap_or_default();
             if body["acceptTerms"] != Value::Bool(true) {
                 return Err(NEED_TERMS.into());
             }
-            Ok(register(db, name, password, birth, device, now).await?)
+            Ok(register(db, name, password, birth, device, None, now).await?)
         }
         "recover" => {
             let code = body["code"].as_str().unwrap_or_default();
@@ -151,12 +158,15 @@ pub async fn sign_in(
     }
 }
 
-async fn register(
+/// With `google`, the account signs in through Google and gets an unusable random
+/// password until the owner sets one with a recovery code.
+pub(crate) async fn register(
     db: &PgPool,
     username: &str,
     password: &str,
     birth: &str,
     device: Option<Device>,
+    google: Option<&[u8]>,
     now: i64,
 ) -> Outcome {
     require_adult(birth, now)?;
@@ -196,6 +206,25 @@ async fn register(
     .map_err(|_| FAILED)?;
     if added == 0 || held {
         return Err((409, "That username is taken."));
+    }
+    if let Some(sub) = google {
+        let linked = sqlx::query(
+            "INSERT INTO account_google (account_id, sub_hash, linked_at, password_unset)
+             VALUES ($1,$2,$3,true) ON CONFLICT DO NOTHING",
+        )
+        .bind(&id)
+        .bind(sub)
+        .bind(now)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| FAILED)?
+        .rows_affected();
+        if linked == 0 {
+            return Err((
+                409,
+                "This Google account already has an Aegis account. Sign in with Google instead.",
+            ));
+        }
     }
     let user = user_info(username.to_owned(), false, true);
     let mut data = session(&mut tx, &id, user, device, now).await?;
@@ -287,7 +316,7 @@ fn new_code() -> String {
     code
 }
 
-async fn issue_codes(db: &mut PgConnection, id: &str, now: i64) -> Outcome {
+pub(crate) async fn issue_codes(db: &mut PgConnection, id: &str, now: i64) -> Outcome {
     let codes: Vec<_> = (0..8).map(|_| new_code()).collect();
     let hashes: Vec<_> = codes.iter().map(|code| code_hash(code)).collect();
     sqlx::query(
@@ -361,6 +390,20 @@ async fn recover(
         .execute(&mut *tx)
         .await
         .map_err(|_| FAILED)?;
+    // A linked Google account could belong to whoever learned the old password, so recovery
+    // removes it. An account created through Google keeps its original sign-in.
+    sqlx::query("DELETE FROM account_google WHERE account_id=$1 AND NOT password_unset")
+        .bind(&id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| FAILED)?;
+    sqlx::query(
+        "UPDATE account_google SET password_unset=false WHERE account_id=$1 AND password_unset",
+    )
+    .bind(&id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| FAILED)?;
     clear_failures(&mut tx, &key).await?;
     let data = session(&mut tx, &id, user_info(name, verified, adult), device, now).await?;
     tx.commit().await.map_err(|_| FAILED)?;
@@ -520,7 +563,15 @@ pub async fn safety(db: &PgPool, id: &str, token: &str, body: &Value, now: i64) 
             let remaining: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM account_recovery_codes WHERE account_id=$1 AND used_at IS NULL",
             ).bind(id).fetch_one(db).await.map_err(|_| FAILED)?;
-            Ok(json!({"remaining":remaining}))
+            let google: Option<Value> = sqlx::query_scalar(
+                "SELECT jsonb_build_object('linked',true,'passwordSet',NOT password_unset)
+                 FROM account_google WHERE account_id=$1",
+            )
+            .bind(id)
+            .fetch_optional(db)
+            .await
+            .map_err(|_| FAILED)?;
+            Ok(json!({"remaining":remaining,"google":google}))
         }
         Some("devices") => {
             let devices: Vec<Value> = sqlx::query_scalar(
@@ -626,7 +677,9 @@ pub async fn export(db: &PgPool, id: &str, body: &Value) -> Outcome {
             'account', jsonb_build_object('id',u.id,'username',u.username,'verified',u.verified,'created_at',u.created_at,
                 'suspended_at',u.suspended_at,'suspended_reason',u.suspended_reason,
                 'terms_version',u.terms_version,'terms_accepted_at',u.terms_accepted_at)
-                || coalesce((SELECT jsonb_build_object('staff_since',added_at) FROM staff WHERE account_id=u.id),'{}'::jsonb),
+                || coalesce((SELECT jsonb_build_object('staff_since',added_at) FROM staff WHERE account_id=u.id),'{}'::jsonb)
+                || coalesce((SELECT jsonb_build_object('google_linked_at',linked_at,'password_set',NOT password_unset)
+                    FROM account_google WHERE account_id=u.id),'{}'::jsonb),
             'recovery', (SELECT jsonb_build_object('remaining',count(*) FILTER (WHERE used_at IS NULL),
                          'created',max(created)) FROM account_recovery_codes WHERE account_id=u.id),
             'coach', (SELECT to_jsonb(p) FROM coach_profiles p WHERE p.account_id=u.id),
@@ -806,6 +859,31 @@ fn deletion_password<'a>(body: &'a Value, username: &str) -> Result<&'a str, (u1
         .ok_or((400, "Enter your current password."))
 }
 
+/// Check the signed-in owner's current password before linking Google sign-in.
+pub(crate) async fn confirm_password(
+    db: &PgPool,
+    id: &str,
+    username: &str,
+    body: &Value,
+    now: i64,
+) -> Result<(), ActionError> {
+    let pass = deletion_password(body, username)?;
+    let key = username.to_ascii_lowercase();
+    check_attempt(db, &key, now).await?;
+    let hash: Option<String> =
+        sqlx::query_scalar("SELECT password_hash FROM account_users WHERE id=$1")
+            .bind(id)
+            .fetch_optional(db)
+            .await
+            .map_err(|_| FAILED)?;
+    if !verify_password(pass, hash).await? {
+        return Err((403, "Incorrect current password.").into());
+    }
+    let mut conn = db.acquire().await.map_err(|_| FAILED)?;
+    clear_failures(&mut conn, &key).await?;
+    Ok(())
+}
+
 pub async fn password_action(
     db: &PgPool,
     id: &str,
@@ -814,18 +892,58 @@ pub async fn password_action(
     body: &Value,
     now: i64,
 ) -> Result<Value, ActionError> {
-    let pass = deletion_password(body, username)?;
     let key = username.to_ascii_lowercase();
-    check_attempt(db, &key, now).await?;
-    // Don't occupy a connection or hold row locks while hashing.
-    let hash: String = sqlx::query_scalar("SELECT password_hash FROM account_users WHERE id=$1")
+    let google = body["google"] == Value::Bool(true) && body["action"] != "google_unlink";
+    let hash: String = if google {
+        if body.get("username").is_some_and(|s| s != username) {
+            return Err(SIGN_IN.into());
+        }
+        // Confirmed with Google on this session in the last 10 minutes, and still linked.
+        sqlx::query_scalar(
+            "SELECT u.password_hash FROM account_users u
+             JOIN account_sessions s ON s.account_id=u.id
+             JOIN account_google g ON g.account_id=u.id
+             WHERE u.id=$1 AND s.token_hash=$2 AND s.expires_at>$3 AND s.google_confirmed_at>$4",
+        )
         .bind(id)
+        .bind(token_hash(token))
+        .bind(now)
+        .bind(now - GOOGLE_CONFIRM_SECS)
         .fetch_optional(db)
         .await
         .map_err(|_| FAILED)?
-        .ok_or(SIGN_IN)?;
-    if !verify_password(pass, Some(hash.clone())).await? {
-        return Err((403, "Incorrect current password.").into());
+        .ok_or((403, "Confirm with Google again to continue."))?
+    } else {
+        let pass = deletion_password(body, username)?;
+        check_attempt(db, &key, now).await?;
+        // Don't occupy a connection or hold row locks while hashing.
+        let hash: String =
+            sqlx::query_scalar("SELECT password_hash FROM account_users WHERE id=$1")
+                .bind(id)
+                .fetch_optional(db)
+                .await
+                .map_err(|_| FAILED)?
+                .ok_or(SIGN_IN)?;
+        if !verify_password(pass, Some(hash.clone())).await? {
+            return Err((403, "Incorrect current password.").into());
+        }
+        hash
+    };
+    if body["action"] == "google_unlink" {
+        // Keep a way in: only accounts with a password the owner knows can unlink.
+        let removed =
+            sqlx::query("DELETE FROM account_google WHERE account_id=$1 AND NOT password_unset")
+                .bind(id)
+                .execute(db)
+                .await
+                .map_err(|_| FAILED)?
+                .rows_affected();
+        if removed == 0 {
+            return Err((409, "Google sign-in is not linked to this account.").into());
+        }
+        let mut conn = db.acquire().await.map_err(|_| FAILED)?;
+        clear_failures(&mut conn, &key).await?;
+        return Ok(json!({"unlinked":true}));
     }
     if body["action"] == "recovery_regenerate" {
         let mut tx = db.begin().await.map_err(|_| FAILED)?;
@@ -864,13 +982,13 @@ pub async fn password_action(
     Ok(json!({"deleted":true,"token":""}))
 }
 
-fn new_token() -> String {
+pub(crate) fn new_token() -> String {
     let mut bytes = [0; 32];
     OsRng.fill_bytes(&mut bytes);
     hex::encode(bytes)
 }
 
-async fn session(
+pub(crate) async fn session(
     db: &mut PgConnection,
     account: &str,
     user: User,
@@ -971,7 +1089,7 @@ async fn prune_failures(db: &PgPool, now: i64) -> Result<(), (u16, &'static str)
     Ok(())
 }
 
-async fn hash_password(password: &str) -> Result<String, (u16, &'static str)> {
+pub(crate) async fn hash_password(password: &str) -> Result<String, (u16, &'static str)> {
     let password = password.to_owned();
     spawn_blocking(move || {
         let salt = SaltString::generate(&mut OsRng);
@@ -1005,7 +1123,7 @@ pub fn valid_username(name: &str) -> bool {
     (3..=20).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-fn token_hash(token: &str) -> Vec<u8> {
+pub(crate) fn token_hash(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 

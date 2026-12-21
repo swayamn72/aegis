@@ -1,6 +1,7 @@
 mod accounts;
 mod claude;
 mod coaches;
+mod google;
 mod limits;
 mod live;
 mod market;
@@ -43,6 +44,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if args.is_empty() {
         payments::init()?;
+        google::init()?;
     }
     if args.first().is_some_and(|cmd| cmd == "migrate") {
         if args.len() != 1 {
@@ -125,6 +127,10 @@ async fn serve(req: Request<Body>, peer: IpAddr) -> Result<Response<Body>, Infal
         && payments::payments_mode() != payments::Mode::Off
     {
         Ok(payments::webhook(req).await)
+    } else if req.uri().path() == "/auth/google/callback" && req.method() == Method::GET {
+        Ok(google::callback(req.uri()).await)
+    } else if req.uri().path() == "/auth/google/fake" && req.method() == Method::GET {
+        Ok(google::fake_page(req.uri()))
     } else if req.uri().path() == "/api/profile" {
         handle_profile(req).await
     } else if req.uri().path() == "/api/market" {

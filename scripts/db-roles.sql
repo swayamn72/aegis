@@ -125,6 +125,12 @@ BEGIN;
   GRANT SELECT, INSERT (env, day, status, checked_at, counts, scheduled, attempt),
     UPDATE (status, checked_at, counts, scheduled, attempt) ON recon_runs TO aegis_app;
   GRANT SELECT, INSERT ON recon_items TO aegis_app;
+  -- 0024. Google sign-in: only a hash of Google's account id, and short-lived attempts.
+  GRANT SELECT, INSERT (account_id, sub_hash, linked_at, password_unset),
+    UPDATE (password_unset), DELETE ON account_google TO aegis_app;
+  GRANT SELECT, INSERT (state_hash, binding_hash, verifier, nonce, purpose, account_id, session_hash,
+    native, created, expires), UPDATE (ticket_hash, sub_hash, expires), DELETE ON google_logins TO aegis_app;
+  GRANT UPDATE (google_confirmed_at) ON account_sessions TO aegis_app;
   -- 0012. Profiles, recruitment posts and chat read markers.
   GRANT UPDATE (achievements, links) ON player_cards TO aegis_app;
   GRANT SELECT, INSERT, UPDATE (expires) ON team_posts TO aegis_app;
@@ -161,6 +167,7 @@ BEGIN;
   GRANT SELECT ON unsettled_bookings TO aegis_retention;
   GRANT SELECT (id, created), UPDATE (created), DELETE ON coach_strikes TO aegis_retention;
   GRANT SELECT (id, checked_at), UPDATE (checked_at), DELETE ON recon_runs TO aegis_retention;
+  GRANT SELECT (state_hash, expires), UPDATE (expires), DELETE ON google_logins TO aegis_retention;
   GRANT SELECT (review_count, rating_sum), UPDATE (review_count, rating_sum) ON coach_profiles TO aegis_retention;
   GRANT SELECT (id, username, username_key), UPDATE (created_at), DELETE ON account_users TO aegis_retention;
   GRANT SELECT (account_id, status, updated), UPDATE (updated), DELETE ON coach_profiles TO aegis_retention;

@@ -1,4 +1,4 @@
-import {marketAPI as api, socketURL, coachDrafts} from './storage.js';
+import {marketAPI as api, socketURL, coachDrafts, openExternalSignIn} from './storage.js';
 import {mountDirectory} from './coaches.js';
 import {mountApplication,mountRequests} from './coach-tools.js';
 import {mountSessionChat,chatBubble} from './session-chat.js';
@@ -63,6 +63,20 @@ export function recoveryText(username,codes) {
     'Keep these codes private. Creating new codes cancels this set.',''].join('\n');
 }
 
+// The page that starts a Google sign-in keeps a secret; only this tab can finish it.
+async function googleStart(purpose,input={},then) {
+  const bytes=crypto.getRandomValues(new Uint8Array(32));
+  const binding=btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  const {url}=await api('google_start',{...input,purpose,binding});
+  sessionStorage.setItem('aegis.google',JSON.stringify({binding,purpose,then}));
+  openExternalSignIn(url);
+}
+
+let googleEnabled;
+function googleOptions() {
+  return googleEnabled??=api('google_options').then(o=>o.google).catch(()=>{googleEnabled=undefined;return false;});
+}
+
 function birthField() {
   const today=new Date().toISOString().slice(0,10);
   return `<label>Date of birth<input class="ds-input" name="birthDate" type="date" required min="1900-01-01" max="${today}" autocomplete="off" aria-describedby="birth-hint"></label>
@@ -112,7 +126,7 @@ function accountErrors(form) {
 }
 
 export function mountMarket(root,profile,{start}={}) {
-  let user=null, leave, closed=false;
+  let user=null, leave, closed=false, googleOnly=false;
   root.dataset.directory??=start==='pro'?'pro':'coach';
   const bar=document.createElement('div');
   bar.className='market-bar';
@@ -303,7 +317,7 @@ export function mountMarket(root,profile,{start}={}) {
       target.querySelector('h2').focus();
     });
   }
-  function regenerate(target,{user:{username}}) {
+  function regenerate(target,{user:{username},request}) {
     target.className='ds-card account-form';
     target.innerHTML=`<form>
       <h2 tabindex="-1">Create new codes</h2>
@@ -318,13 +332,28 @@ export function mountMarket(root,profile,{start}={}) {
     const errorMessage=accountErrors(form);
     target.querySelector('h2').focus();
     cancel.onclick=()=>show(settings);
+    const confirmed=request==='google-codes';
+    if (confirmed || googleOnly) {
+      const field=form.elements.password;
+      field.disabled=field.parentElement.hidden=true;
+      if (!confirmed) {
+        submit.textContent='Confirm with Google';
+        form.onsubmit=async event=>{
+          event.preventDefault();
+          submit.disabled=cancel.disabled=true;
+          try { await googleStart('confirm',{},'codes'); }
+          catch (error) { errorMessage(error.message); submit.disabled=cancel.disabled=false; }
+        };
+        return;
+      }
+    }
     form.onsubmit=async event=>{
       event.preventDefault();
       if (submit.disabled) return;
       submit.disabled=cancel.disabled=true;
       errorMessage();
       try {
-        const data=await api('recovery_regenerate',{username,password:form.elements.password.value});
+        const data=await api('recovery_regenerate',confirmed?{username,google:true}:{username,password:form.elements.password.value});
         if (target.isConnected) saveCodes(data.recoveryCodes,()=>show(settings));
       } catch (error) {
         errorMessage(error.message);
@@ -410,9 +439,15 @@ export function mountMarket(root,profile,{start}={}) {
     const [codeError,deviceError]=section.querySelectorAll('[role=alert]');
     const list=section.querySelector('.device-list');
     create.onclick=()=>show(regenerate);
-    api('recovery_status').then(({remaining})=>{
+    const google=document.createElement('div');
+    google.className='google-account';
+    section.append(google);
+    Promise.all([api('recovery_status'),googleOptions()]).then(([{remaining,google:linked},enabled])=>{
       section.querySelector('h3').textContent='Recovery codes · '+remaining+' left';
       section.querySelector('.code-banner').hidden=remaining!==0;
+      googleOnly=!!linked && !linked.passwordSet;
+      section.dispatchEvent(new Event('google-status'));
+      if (linked || enabled) googleSection(google,linked);
     }).catch(error=>{codeError.textContent=error.message;});
     async function signOut(device) {
       const buttons=section.querySelectorAll('button');
@@ -448,6 +483,44 @@ export function mountMarket(root,profile,{start}={}) {
         list.append(row);
       }
     }).catch(error=>{list.textContent='';deviceError.textContent=error.message;});
+  }
+  function googleSection(box,linked) {
+    box.innerHTML=`<h3>Google sign-in</h3><p></p>
+      <form hidden><label>Current password<input class="ds-input" name="password" type="password" required autocomplete="current-password"></label>
+      <p class="ds-error" role="alert"></p><button class="ds-btn"></button> <button type="button" class="text-link">Cancel</button></form>
+      <button class="text-link" hidden></button>`;
+    const note=box.querySelector('p'), form=box.querySelector('form'), open=box.querySelector(':scope > button');
+    const [submit,cancel]=form.querySelectorAll('button');
+    const errorMessage=accountErrors(form);
+    form.querySelector('[role=alert]').id='google-error';
+    const username=user.username;
+    if (!linked) {
+      note.textContent='Sign in with your Google account as well as your password. Aegis stores only an ID from Google, not your email.';
+      open.textContent=submit.textContent='Link Google account';
+    } else if (linked.passwordSet) {
+      note.textContent='Linked. You can sign in with Google or your password.';
+      open.textContent=submit.textContent='Remove Google sign-in';
+    } else {
+      note.textContent='You sign in with Google. To also use a password, choose "Forgot password?" on the sign-in screen and use a recovery code.';
+      return;
+    }
+    open.hidden=false;
+    open.onclick=()=>{form.hidden=false;open.hidden=true;form.elements.password.focus();};
+    cancel.onclick=()=>{form.reset();errorMessage();form.hidden=true;open.hidden=false;open.focus();};
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if (submit.disabled) return;
+      submit.disabled=cancel.disabled=true;
+      errorMessage();
+      const password=form.elements.password.value;
+      try {
+        if (linked) { await api('google_unlink',{username,password}); show(settings,'google-removed'); }
+        else await googleStart('link',{username,password},'link');
+      } catch (error) {
+        errorMessage(error.message);
+        submit.disabled=cancel.disabled=false;
+      } finally { form.elements.password.value=''; }
+    };
   }
   function settings(target,{user:{username},request}) {
     target.className='ds-card account-form';
@@ -505,16 +578,41 @@ export function mountMarket(root,profile,{start}={}) {
       (form.hidden?remove:form.elements.password).focus();
     };
     cancel.onclick=remove.onclick;
-    if (request==='delete') remove.click();
+    const googleDelete=request==='google-delete';
+    if (request==='delete' || googleDelete) remove.click();
+    const done={'google-linked':'Google sign-in linked.','google-removed':'Google sign-in removed.'}[request];
+    if (done) status.textContent=done;
+    else if (request?.error) downloadError.textContent=request.error;
+    // Accounts without a known password confirm deletion with Google instead.
+    function useGoogle() {
+      const field=form.elements.password;
+      field.disabled=field.parentElement.hidden=true;
+      if (googleDelete) {
+        const confirmed=document.createElement('p');
+        confirmed.textContent='Confirmed with Google.';
+        field.parentElement.after(confirmed);
+        return;
+      }
+      submit.textContent='Confirm with Google';
+      form.dataset.google='start';
+    }
+    if (googleDelete) useGoogle();
+    else target.querySelector('section').addEventListener('google-status',()=>{if (googleOnly) useGoogle();});
     form.onsubmit=async event=>{
       event.preventDefault();
       if (submit.disabled || form.elements.confirm.value!=='DELETE') return;
+      if (form.dataset.google==='start') {
+        submit.disabled=cancel.disabled=true;
+        try { await googleStart('confirm',{},'delete'); }
+        catch (error) { errorMessage(error.message); submit.disabled=cancel.disabled=false; }
+        return;
+      }
       submit.disabled=cancel.disabled=remove.disabled=true;
       for (const button of bar.querySelectorAll('button')) button.disabled=true;
       status.textContent='Deleting account…';
       errorMessage();
       try {
-        await api('delete_account',{username,password:form.elements.password.value});
+        await api('delete_account',googleDelete?{username,google:true}:{username,password:form.elements.password.value});
       } catch (error) {
         errorMessage(error.message);
         status.textContent='';
@@ -542,7 +640,7 @@ export function mountMarket(root,profile,{start}={}) {
       });
     };
   }
-  function openAccount(next=openDirectory) {
+  function openAccount(next=openDirectory,startError) {
     show(target=>{
       let mode='login';
       target.className='ds-card account-form';
@@ -559,22 +657,36 @@ export function mountMarket(root,profile,{start}={}) {
         <button class="ds-btn primary">Sign in</button>
         <button type="button" class="text-link">Forgot password?</button>
         <button type="button" class="text-link">Create an account</button>
-      </form>`;
+      </form>
+      <div class="google-signin" hidden><p>or</p><button type="button" class="ds-btn">Continue with Google</button>
+      <p class="ds-error" role="alert"></p></div>`;
       const form=target.querySelector('form');
       const [button,forgot,swap]=form.querySelectorAll('button');
       const errorMessage=accountErrors(form);
       const {password,code,confirm}=form.elements;
       const birth=form.querySelector('div');
       form.elements.username.value=profile.handle;
+      const google=target.querySelector('.google-signin');
+      const googleButton=google.querySelector('button');
+      const googleError=google.querySelector('[role=alert]');
+      if (startError) errorMessage(startError);
+      googleOptions().then(enabled=>{google.hidden=!enabled || mode==='recover';});
+      googleButton.onclick=async ()=>{
+        googleButton.disabled=true;
+        googleError.textContent='';
+        try { await googleStart('signin'); }
+        catch (error) { googleError.textContent=error.message; googleButton.disabled=false; }
+      };
       function change(action) {
         mode=action;
         const register=mode==='register', recover=mode==='recover';
         button.textContent=register?'Create account':recover?'Reset password':'Sign in';
         form.querySelector('h2').textContent=button.textContent;
-        form.querySelector('h2 + p').textContent=recover?'Enter one of your saved recovery codes. Resetting your password signs you out everywhere.':
+        form.querySelector('h2 + p').textContent=recover?'Enter one of your saved recovery codes. Resetting your password signs you out everywhere and removes a Google account you linked later.':
           'One account for playing and coaching. Your training progress follows you on the web.';
         swap.textContent=register?'I already have an account':recover?'Back to sign in':'Create an account';
         forgot.hidden=mode!=='login';
+        googleOptions().then(enabled=>{google.hidden=!enabled || mode==='recover';});
         target.querySelector('.ds-aegi').hidden=recover;
         password.value=confirm.value=code.value='';
         password.autocomplete=mode==='login'?'current-password':'new-password';
@@ -614,8 +726,70 @@ export function mountMarket(root,profile,{start}={}) {
       };
     });
   }
+  function googleSignup(ticket,binding) {
+    show(target=>{
+      target.className='ds-card account-form';
+      target.innerHTML=`<form>
+        <h2 tabindex="-1">Finish creating your account</h2>
+        <p>Your Google account isn't linked to Aegis yet. Choose a username to create a new account.
+        Already have one? Sign in with your password, then link Google from Account.</p>
+        <label>Username<input class="ds-input" name="username" required pattern="[a-zA-Z0-9_]{3,20}" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+        ${birthField()}
+        <p class="ds-error" role="alert"></p>
+        <button class="ds-btn primary">Create account</button>
+        <button type="button" class="text-link">Cancel</button>
+      </form>`;
+      const form=target.querySelector('form');
+      const [submit,cancel]=form.querySelectorAll('button');
+      const errorMessage=accountErrors(form);
+      form.elements.username.value=profile.handle;
+      target.querySelector('h2').focus();
+      cancel.onclick=()=>{sessionStorage.removeItem('aegis.google');openAccount();};
+      form.onsubmit=async event=>{
+        event.preventDefault();
+        if (submit.disabled) return;
+        submit.disabled=cancel.disabled=true;
+        errorMessage();
+        try {
+          const {recoveryCodes,...account}=await api('google_register',{ticket,binding,
+            username:form.elements.username.value,birthDate:form.elements.birthDate.value,
+            acceptTerms:form.elements.acceptTerms.checked});
+          sessionStorage.removeItem('aegis.google');
+          user=account;
+          await accountChanged();
+          saveCodes(recoveryCodes,openDirectory);
+        } catch (error) {
+          errorMessage(error.message);
+          submit.disabled=cancel.disabled=false;
+        }
+      };
+    });
+  }
+  async function finishGoogle() {
+    const ticket=sessionStorage.getItem('aegis.google.ticket');
+    sessionStorage.removeItem('aegis.google.ticket');
+    let pending=null;
+    try { pending=JSON.parse(sessionStorage.getItem('aegis.google')); } catch {}
+    const failed=message=>{
+      sessionStorage.removeItem('aegis.google');
+      if (user && pending?.purpose!=='signin') show(settings,{error:message});
+      else openAccount(openDirectory,message);
+    };
+    if (!ticket || ticket==='failed' || !pending?.binding) return failed('Google sign-in was cancelled or did not finish. Please try again.');
+    try {
+      const data=await api('google_finish',{ticket,binding:pending.binding});
+      if (data.needsAccount) return googleSignup(ticket,pending.binding);
+      sessionStorage.removeItem('aegis.google');
+      if (data.linked) return show(settings,'google-linked');
+      if (data.confirmed) return pending.then==='codes'?show(regenerate,'google-codes'):show(settings,'google-delete');
+      user=data;
+      await accountChanged();
+      openDirectory();
+    } catch (error) { failed(error.message); }
+  }
   api('me').then(me=>{
     user=me;
+    if (start==='google') return finishGoogle();
     if (start==='apply') openApplication();
     else if (start==='account' || start==='signin') user?show(settings):openAccount();
     else if (start==='bookings' || start==='requests' || start==='sessions') user?openRequests():openAccount(openRequests);

@@ -77,10 +77,12 @@ async function withSession(send,action) {
 export async function marketAPI(action,input={}) {
   if (!AEGIS_API_URL) throw new Error('This is the offline build. Coach services require an Aegis server.');
   await ready;
-  const signIn=['register','login','recover'].includes(action);
+  const signIn=['register','login','recover','google_register'].includes(action);
   const label=Capacitor.getPlatform()==='ios'?'iPhone':'Android phone';
+  // google_finish may sign in (needs a device label) or confirm the current session (needs the bearer).
+  const body=action==='google_finish'?{...input,label}:input;
   const {status,data}=signIn?await marketRequest(action,{...input,label}):
-    await withSession(bearer=>marketRequest(action,input,bearer),action);
+    await withSession(bearer=>marketRequest(action,body,bearer),action);
   if (action==='logout' && status===401 && !token) return {};
   if(status!==200) throw new Error(data?.error || 'Could not reach the marketplace.');
   if (typeof data?.token==='string') {
@@ -149,3 +151,16 @@ if (Capacitor.getPlatform() === 'android') {
     else back.click();
   });
 }
+
+// Google sign-in runs in the system browser (Google blocks it inside app web views)
+// and returns through the app.aegis.play://google link with a one-time ticket.
+export function openExternalSignIn(url) {
+  location.href=url.startsWith('/')?AEGIS_API_URL+url:url;
+}
+
+App.addListener('appUrlOpen',({url})=>{
+  if (!url.startsWith('app.aegis.play://google')) return;
+  const params=new URL(url).searchParams;
+  sessionStorage.setItem('aegis.google.ticket',params.get('ticket')||'failed');
+  document.dispatchEvent(new Event('aegis-google'));
+});

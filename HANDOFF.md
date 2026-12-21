@@ -109,6 +109,8 @@ Future priorities include reviews tied to fulfilled bookings, commission and pay
 - `web/storage.js` and `web/reminders.js` have native counterparts under `mobile/`. The mobile build substitutes those adapters at bundle time. Keep shared module names in the static asset allowlist and mobile copy list together. Never edit generated files under dist or native public asset folders directly.
 - Mobile Preferences and web browser-specific server files are separate stores. No cross-device sync yet. Avoid committing local profiles, chat content, private keys, or APKs.
 
+- `src/google.rs` owns Google sign-in (off by default, migration 0024). See `docs/GOOGLE-SIGNIN.md`. Device testing of the phone return link waits for a hosted server.
+
 ## Verification
 
 Run `cargo fmt --check`, `cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings`, `npm test` and `npm run sync`. Build Android with the Gradle wrapper. Review the iOS simulator workflow on GitHub. It compiles unsigned, without device testing.

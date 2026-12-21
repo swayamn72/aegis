@@ -473,6 +473,17 @@ document.addEventListener('aegis-back',event=>{
   event.preventDefault();
 });
 
+// Google sign-in returns to /?google=<ticket>. Keep the ticket for this tab only and
+// take it out of the address bar and history.
+const googleReturn=new URLSearchParams(location.search).get('google');
+if (googleReturn) {
+  sessionStorage.setItem('aegis.google.ticket',googleReturn);
+  history.replaceState(null,'',location.pathname+location.hash);
+}
+document.addEventListener('aegis-google',()=>{
+  if (state && !$('home').hidden) go('coaches',{start:'google'});
+});
+
 export async function openHome(saved, onProfile, reloadProfile) {
   profile=saved;
   $('ask').replaceChildren();
@@ -492,6 +503,7 @@ export async function openHome(saved, onProfile, reloadProfile) {
     $('home').classList.remove('failed');
     showGoals($('goals'),goals,profile.goal,chooseGoal);
     if (reloadProfile && view==='coaches') draw();
+    else if (sessionStorage.getItem('aegis.google.ticket')) go('coaches',{start:'google'});
     else go('home');
     try {await setReminder(state.reminder);}
     catch (error) {warn(error);}

@@ -255,7 +255,9 @@ async fn action(
         | "staff_listing" | "staff_resolve" | "staff_suspend" | "staff_unsuspend" => "post",
         "staff_overview" | "staff_accounts" | "staff_account" | "staff_reports" | "staff_pros"
         | "staff_log" | "staff_payments" => "read",
-        "recover" | "refresh" => "login",
+        "recover" | "refresh" | "google_start" => "login",
+        "google_register" => "register",
+        "google_unlink" => "post",
         "offer" | "offer_pause" | "offer_delete" | "pro_apply" | "unit" => "post",
         "recovery_regenerate" | "device_revoke" | "logout_all" => "post",
         "team_card_save" | "team_invite" | "team_respond" | "team_post" | "team_post_create"
@@ -280,6 +282,15 @@ async fn action(
     if op == "logout" {
         return Ok(accounts::logout(db, token, native, now).await?);
     }
+    if op == "google_options" {
+        return Ok(crate::google::options());
+    }
+    if op == "google_register" {
+        let _permit = HASHERS
+            .try_acquire()
+            .map_err(|_| ActionError::Limited(1, "Please retry in a moment."))?;
+        return crate::google::register(db, &body, native, now).await;
+    }
     let actor = if token.is_empty() {
         None
     } else {
@@ -293,6 +304,19 @@ async fn action(
     }
     if op == "me" {
         return Ok(json!(actor.map(|(_, user)| user)));
+    }
+    if op == "google_start" {
+        let _permit = HASHERS
+            .try_acquire()
+            .map_err(|_| ActionError::Limited(1, "Please retry in a moment."))?;
+        let actor = actor
+            .as_ref()
+            .map(|(id, user)| (id.as_str(), user.username.as_str(), token));
+        return crate::google::start(db, &body, actor, native, now).await;
+    }
+    if op == "google_finish" {
+        let actor = actor.as_ref().map(|(id, _)| (id.as_str(), token));
+        return crate::google::finish(db, &body, actor, native, now).await;
     }
     if op == "games" {
         return Ok(crate::teammates::games(db).await?);
@@ -362,7 +386,10 @@ async fn action(
     ) {
         return Ok(accounts::safety(db, &id, token, &body, now).await?);
     }
-    if matches!(op, "delete_account" | "recovery_regenerate") {
+    if matches!(
+        op,
+        "delete_account" | "recovery_regenerate" | "google_unlink"
+    ) {
         let _permit = HASHERS
             .try_acquire()
             .map_err(|_| ActionError::Limited(1, "Please retry in a moment."))?;

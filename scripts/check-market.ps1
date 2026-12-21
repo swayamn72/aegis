@@ -15,6 +15,14 @@ if ($Test -in 'checkout','booking-rules','refunds','records') {
 } else {
     Remove-Item Env:AEGIS_PAYMENTS -ErrorAction SilentlyContinue
 }
+if ($Test -eq 'google') {
+    $env:AEGIS_GOOGLE = 'fake'
+    $env:AEGIS_LOCAL_HTTP = '1'
+    $env:AEGIS_LOGIN_PER_15_MIN = '60'
+    $env:AEGIS_TEST_CHECKOUT_DB = $dbName
+} else {
+    Remove-Item Env:AEGIS_GOOGLE -ErrorAction SilentlyContinue
+}
 if (Get-NetTCPConnection -LocalPort 4198 -State Listen -ErrorAction SilentlyContinue) {throw 'Test port already occupied.'}
 & "$pgBin\createdb.exe" -h 127.0.0.1 -p 55483 -U aegis_dev $dbName
 if ($LASTEXITCODE -ne 0) {throw 'Could not create the isolated test database.'}
@@ -24,7 +32,7 @@ $second = $null
 # live-multi runs a second instance on 4196 with the same ticket secret.
 if ($Test -eq 'live-multi') { $env:AEGIS_TICKET_SECRET = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N') }
 try {
-    if ($Test -in 'booking-rules','refunds','records') {
+    if ($Test -in 'booking-rules','refunds','records','google') {
         $previousRegister = $env:AEGIS_REGISTER_PER_HOUR
         $previousWrites = $env:AEGIS_WRITES_PER_MIN
         $env:AEGIS_REGISTER_PER_HOUR = '10'
@@ -49,7 +57,7 @@ try {
     node "$PSScriptRoot\..\tests\$Test.mjs"
     if ($LASTEXITCODE -ne 0) {throw 'Marketplace check failed.'}
 } finally {
-    if ($Test -in 'booking-rules','refunds','records') {
+    if ($Test -in 'booking-rules','refunds','records','google') {
         $env:AEGIS_REGISTER_PER_HOUR = $previousRegister
         $env:AEGIS_WRITES_PER_MIN = $previousWrites
     }
@@ -59,7 +67,7 @@ try {
             $p.WaitForExit()
         }
     }
-    Remove-Item Env:AEGIS_TEST_CHECKOUT_DB,Env:AEGIS_PAYMENTS -ErrorAction SilentlyContinue
+    Remove-Item Env:AEGIS_TEST_CHECKOUT_DB,Env:AEGIS_PAYMENTS,Env:AEGIS_GOOGLE,Env:AEGIS_LOGIN_PER_15_MIN -ErrorAction SilentlyContinue
     Remove-Item Env:AEGIS_TICKET_SECRET -ErrorAction SilentlyContinue
     if ($dbName -match '^aegis_check_[a-f0-9]{32}$') {
         & "$pgBin\dropdb.exe" -h 127.0.0.1 -p 55483 -U aegis_dev $dbName

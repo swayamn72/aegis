@@ -35,6 +35,7 @@ coach.example.com {
 | `DATABASE_URL` | Use the restricted app login for the service. Required for `aegis migrate` and when auto-migration is off. Only local development with auto-migration enabled can fall back to files without it. |
 | `AEGIS_AUTO_MIGRATE` | Set `0` for both server and admin CLI to verify migration history read-only. Default `1` applies migrations at startup. Other values fail startup. Explicit `aegis migrate` ignores this switch. |
 | `AEGIS_PORT` | Loopback only, default 4173. Match Caddy. |
+| `AEGIS_GOOGLE` | Optional. `on` enables Google sign-in; see [setup](GOOGLE-SIGNIN.md). |
 | `AEGIS_LOCAL_HTTP` | Leave unset. `1` disables secure cookies and enables local file import. |
 | `AEGIS_DB_POOL` | Start at 4 on a shared VM. Default 6, clamped to 1–32 per process. Idle 120 s, statements 5 s. Leave connections and RAM for PostgreSQL, maintenance, CLI, dumps and two concurrent password hashes. |
 | `AEGIS_DB_ACQUIRE_TIMEOUT_SECS` | Pool acquisition timeout in seconds. Default 4, clamped to 1–60. |

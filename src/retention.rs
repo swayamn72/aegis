@@ -375,6 +375,13 @@ pub async fn purge(db: &PgPool, preview: bool) -> Result<Value, sqlx::Error> {
             c.now - 90 * DAY,
         ),
         ("waitlist", "ctid", "expires", "expires <= $1", c.now),
+        (
+            "google_logins",
+            "state_hash",
+            "expires",
+            "expires <= $1",
+            c.now,
+        ),
         ("notices", "id", "created", "created < $1", c.now - 30 * DAY),
         ("ai_usage", "actor", "day", USAGE, c.usage),
         ("player_devices", "id", "updated_at", DEVICES, c.devices),

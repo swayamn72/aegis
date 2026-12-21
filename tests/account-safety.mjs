@@ -26,7 +26,7 @@ async function api(action,input={},auth={},expected=200) {
 const native={native:true};
 const refresh=(refreshToken,status)=>api('refresh',{refreshToken},native,status);
 const signedOut=async auth=>assert.ok((await api('me',{},auth)).body===null);
-const count=async (auth,n)=>assert.deepEqual((await api('recovery_status',{},auth)).body,{remaining:n});
+const count=async (auth,n)=>assert.deepEqual((await api('recovery_status',{},auth)).body,{remaining:n,google:null});
 const devices=async auth=>(await api('devices',{},auth)).body.devices;
 function codesOf({body:{recoveryCodes:codes}}) {
   assert.equal(codes.length,8);

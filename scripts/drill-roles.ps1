@@ -100,6 +100,9 @@ try {
     Expect-Denied drill_app 'UPDATE disputes SET amount = 1'
     Expect-Denied drill_app 'DELETE FROM refunds'
     Expect-Denied drill_app 'DELETE FROM recon_runs'
+    Expect-Denied drill_app 'UPDATE account_google SET sub_hash = sub_hash'
+    Expect-Denied drill_app 'UPDATE google_logins SET binding_hash = binding_hash'
+    Expect-Denied drill_app 'UPDATE google_logins SET purpose = purpose'
     Expect-Denied drill_app 'UPDATE recon_items SET ours=1'
     Expect-Denied drill_app 'UPDATE refunds SET amount = 1'
     Expect-Denied drill_app "UPDATE fee_invoices SET number = 'x'"
@@ -119,17 +122,18 @@ try {
     Step 'marketplace flow as aegis_app, CLI as aegis_operator'
     $env:AEGIS_TEST_SQL_USER = 'drill_admin'
     $env:AEGIS_TEST_PURGE_URL = Url 'drill_purge' 'aegis_retention'
-    foreach ($t in 'market', 'account-delete', 'purge', 'teammates', 'training-sync', 'account-safety', 'offers', 'staff', 'trust', 'payments', 'checkout', 'booking-rules', 'refunds', 'records') {
+    foreach ($t in 'market', 'account-delete', 'purge', 'teammates', 'training-sync', 'account-safety', 'offers', 'staff', 'trust', 'payments', 'checkout', 'booking-rules', 'refunds', 'records', 'google') {
         if ($t -eq 'booking-rules') {
             # The CHECK needs an existing profile from the preceding checkout fixture.
             Expect-Denied drill_app "UPDATE coach_profiles SET booking_mode='x'"
         }
-        if ($t -in 'booking-rules','refunds','records') {
+        if ($t -in 'booking-rules','refunds','records','google') {
             $previousRegister = $env:AEGIS_REGISTER_PER_HOUR
             $previousWrites = $env:AEGIS_WRITES_PER_MIN
             $env:AEGIS_REGISTER_PER_HOUR = '10'
             $env:AEGIS_WRITES_PER_MIN = '150'
         }
+        if ($t -eq 'google') { $env:AEGIS_GOOGLE = 'fake'; $env:AEGIS_LOGIN_PER_15_MIN = '60'; $env:AEGIS_TEST_CHECKOUT_DB = $db }
         if ($t -in 'checkout','booking-rules','refunds','records') {
             $env:AEGIS_PAYMENTS = 'fake'
             $env:AEGIS_TEST_CHECKOUT_DB = $db
@@ -139,7 +143,7 @@ try {
         try {
             $server = Start-Server
         } finally {
-            if ($t -in 'booking-rules','refunds','records') {
+            if ($t -in 'booking-rules','refunds','records','google') {
                 $env:AEGIS_REGISTER_PER_HOUR = $previousRegister
                 $env:AEGIS_WRITES_PER_MIN = $previousWrites
             }
@@ -150,7 +154,7 @@ try {
         $code = $LASTEXITCODE
         Pop-Location
         Stop-Server $server; $server = $null
-        Remove-Item Env:AEGIS_PAYMENTS,Env:AEGIS_TEST_CHECKOUT_DB -ErrorAction SilentlyContinue
+        Remove-Item Env:AEGIS_PAYMENTS,Env:AEGIS_TEST_CHECKOUT_DB,Env:AEGIS_GOOGLE,Env:AEGIS_LOGIN_PER_15_MIN -ErrorAction SilentlyContinue
         if ($code -ne 0) { throw "$t failed under least-privilege roles" }
     }
 

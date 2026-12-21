@@ -8,6 +8,11 @@ export const coachDrafts = {
   remove: key => window.localStorage.removeItem(key),
 };
 
+// Google sign-in leaves the page and comes back to /?google=<ticket>.
+export function openExternalSignIn(url) {
+  location.assign(url);
+}
+
 let revision;
 export const socketURL = location.origin.replace(/^http/,'ws')+'/api/live';
 export async function marketAPI(action, input={}) {

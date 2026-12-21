@@ -214,3 +214,6 @@
 
 .dir-choice input:disabled { cursor:not-allowed; }
 .dir-choice input:disabled + span { color:var(--text-2); border-style:dashed; }
+#market .google-signin { display:grid; gap:.5rem; margin-top:.75rem; text-align:center; }
+#market .google-signin p { margin:0; }
+#market .google-account form { display:grid; gap:.5rem; }
