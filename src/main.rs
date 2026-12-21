@@ -7,6 +7,7 @@ mod live;
 mod market;
 mod payments;
 mod profile;
+mod push;
 mod reports;
 mod retention;
 mod staff;
@@ -16,11 +17,12 @@ mod training;
 use hyper::{
     Body, Method, Request, Response, Server, StatusCode,
     body::HttpBody,
-    header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, SET_COOKIE},
+    header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, ETAG, IF_NONE_MATCH, SET_COOKIE},
     server::conn::AddrStream,
     service::{make_service_fn, service_fn},
 };
 use profile::Profile;
+use sha2::{Digest, Sha256};
 use std::{convert::Infallible, io, net::IpAddr, path::Path};
 use tokio::fs;
 use uuid::Uuid;
@@ -42,9 +44,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("{}", payments::payments_mode().status());
         return Ok(());
     }
+    if args.first().is_some_and(|cmd| cmd == "push-key") {
+        let [_, path] = args.as_slice() else {
+            return Err("Usage: aegis push-key FILE".into());
+        };
+        push::write_key(path)?;
+        println!("Key saved. Keep it private and back it up.");
+        return Ok(());
+    }
     if args.is_empty() {
         payments::init()?;
         google::init()?;
+        push::init()?;
     }
     if args.first().is_some_and(|cmd| cmd == "migrate") {
         if args.len() != 1 {
@@ -89,6 +100,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server = Server::try_bind(&address)?.serve(service);
     live::start();
     payments::start_worker();
+    push::start_worker();
     println!("Aegis is running at http://{address}");
     server.await?;
     Ok(())
@@ -114,6 +126,7 @@ fn response(status: StatusCode, mime: &str, body: impl Into<Body>) -> Response<B
         .header(CONTENT_TYPE, mime)
         .header(CACHE_CONTROL, "no-store")
         .header("X-Content-Type-Options", "nosniff")
+        .header("Referrer-Policy", "strict-origin-when-cross-origin")
         .header(
             "Content-Security-Policy",
             content_policy(payments::payments_mode()),
@@ -123,6 +136,18 @@ fn response(status: StatusCode, mime: &str, body: impl Into<Body>) -> Response<B
 }
 
 async fn serve(req: Request<Body>, peer: IpAddr) -> Result<Response<Body>, Infallible> {
+    if req.uri().path().starts_with("/api/")
+        && let Err(seconds) = limits::api(peer, req.headers())
+    {
+        let mut res = response(
+            StatusCode::TOO_MANY_REQUESTS,
+            JSON,
+            r#"{"error":"Too many requests. Please try again in a minute."}"#,
+        );
+        res.headers_mut()
+            .insert(hyper::header::RETRY_AFTER, seconds.into());
+        return Ok(res);
+    }
     let result = if req.uri().path() == "/webhooks/razorpay"
         && payments::payments_mode() != payments::Mode::Off
     {
@@ -132,7 +157,7 @@ async fn serve(req: Request<Body>, peer: IpAddr) -> Result<Response<Body>, Infal
     } else if req.uri().path() == "/auth/google/fake" && req.method() == Method::GET {
         Ok(google::fake_page(req.uri()))
     } else if req.uri().path() == "/api/profile" {
-        handle_profile(req).await
+        handle_profile(req, peer).await
     } else if req.uri().path() == "/api/market" {
         market::route(req, peer).await
     } else if req.uri().path() == "/api/live" {
@@ -140,7 +165,15 @@ async fn serve(req: Request<Body>, peer: IpAddr) -> Result<Response<Body>, Infal
     } else if matches!(req.uri().path(), "/api/training" | "/api/chat") {
         training::route(req).await
     } else if req.method() == Method::GET {
-        serve_asset(req.uri().path()).await
+        let known = req.headers().get(IF_NONE_MATCH).cloned();
+        serve_asset(req.uri().path()).await.map(|mut res| {
+            // Unchanged pages and scripts answer 304 without a body.
+            if known.is_some() && known.as_ref() == res.headers().get(ETAG) {
+                *res.status_mut() = StatusCode::NOT_MODIFIED;
+                *res.body_mut() = Body::empty();
+            }
+            res
+        })
     } else {
         Ok(response(
             StatusCode::METHOD_NOT_ALLOWED,
@@ -170,16 +203,17 @@ async fn serve_asset(path: &str) -> io::Result<Response<Body>> {
         "app.js" | "storage.js" | "dashboard.js" | "home.js" | "planner.js" | "assistant.js"
         | "training.js" | "homework.js" | "reminders.js" | "chat.js" | "coaches.js"
         | "checkout.js" | "offers.js" | "coach-tools.js" | "session-chat.js" | "market.js"
-        | "staff.js" | "receipt.js" | "teammates.js" | "motion.js" | "haptics.js" => {
-            "text/javascript; charset=utf-8"
-        }
+        | "staff.js" | "receipt.js" | "teammates.js" | "motion.js" | "haptics.js" | "push.js"
+        | "alerts.js" | "sw.js" => "text/javascript; charset=utf-8",
         "tokens.css" | "style.css" | "dashboard.css" | "home.css" | "coaches.css"
         | "checkout.css" | "coach-tools.css" | "session-chat.css" | "teammates.css"
         | "staff.css" | "receipt.css" | "legal.css" => "text/css; charset=utf-8",
-        "logo.png" | "aegi.png" | "aegi-orange.png" | "aegi-yellow.png" | "aegi-red.png" => {
-            "image/png"
-        }
         "sky.webp"
+        | "logo.webp"
+        | "aegi.webp"
+        | "aegi-orange.webp"
+        | "aegi-yellow.webp"
+        | "aegi-red.webp"
         | "aegi-play.webp"
         | "aegi-sleep.webp"
         | "aegi-think.webp"
@@ -197,8 +231,12 @@ async fn serve_asset(path: &str) -> io::Result<Response<Body>> {
         _ => return Ok(response(StatusCode::NOT_FOUND, PLAIN, "Not found")),
     };
     let bytes = fs::read(Path::new("web").join(name)).await?;
+    let tag = format!("\"{}\"", hex::encode(&Sha256::digest(&bytes)[..16]));
     let mut res = response(StatusCode::OK, mime, bytes);
-    if matches!(mime, "image/png" | "image/webp" | "font/woff2" | "font/ttf") {
+    res.headers_mut().insert(ETAG, tag.parse().unwrap());
+    res.headers_mut()
+        .insert(CACHE_CONTROL, "no-cache".parse().unwrap());
+    if matches!(mime, "image/webp" | "font/woff2" | "font/ttf") {
         res.headers_mut()
             .insert(CACHE_CONTROL, "public, max-age=86400".parse().unwrap());
     }
@@ -215,7 +253,7 @@ fn profile_id(req: &Request<Body>) -> Option<Uuid> {
         .find_map(|pair| Uuid::parse_str(pair.trim().strip_prefix("aegis_local=")?).ok())
 }
 
-async fn handle_profile(mut req: Request<Body>) -> io::Result<Response<Body>> {
+async fn handle_profile(mut req: Request<Body>, peer: IpAddr) -> io::Result<Response<Body>> {
     let browser = profile_id(&req);
     let id = browser.unwrap_or_else(Uuid::new_v4);
     let path = Path::new(".aegis").join(format!("{id}.json"));
@@ -267,6 +305,23 @@ async fn handle_profile(mut req: Request<Body>) -> io::Result<Response<Body>> {
             if let Some(pool) = market::pool() {
                 let account = training::account(&req).await?;
                 let value = serde_json::to_value(&profile)?;
+                // Anyone can invent a browser id, so limit how many new guest rows one address adds.
+                if account.is_none() {
+                    let known: bool = sqlx::query_scalar(
+                        "SELECT EXISTS(SELECT 1 FROM player_devices WHERE id=$1)",
+                    )
+                    .bind(id.to_string())
+                    .fetch_one(pool)
+                    .await
+                    .map_err(io::Error::other)?;
+                    if !known && limits::guest(peer, req.headers()).is_err() {
+                        return Ok(response(
+                            StatusCode::TOO_MANY_REQUESTS,
+                            PLAIN,
+                            "Too many new profiles. Please try again later.",
+                        ));
+                    }
+                }
                 training::device_query(pool, account.as_deref(), browser, || async {
                     let query = if let Some(account) = &account {
                         sqlx::query_scalar::<_, String>(
@@ -376,6 +431,7 @@ mod tests {
     use super::*;
     use hyper::body::to_bytes;
 
+    const PEER: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
     const VALID: &str = r#"{"handle":"player_1","goal":"coach","pace":"casual","time":"night"}"#;
 
     // Each test uses a fresh id, so it can never touch a real profile.
@@ -407,7 +463,7 @@ mod tests {
 
     async fn assert_rejected(mime: Option<&str>, body: impl Into<Body>, status: StatusCode) {
         let id = Uuid::new_v4();
-        let res = handle_profile(request(Method::PUT, id, mime, body))
+        let res = handle_profile(request(Method::PUT, id, mime, body), PEER)
             .await
             .unwrap();
         assert_eq!(res.status(), status);
@@ -459,7 +515,7 @@ mod tests {
     #[tokio::test]
     async fn rejects_other_methods() {
         let id = Uuid::new_v4();
-        let res = handle_profile(request(Method::DELETE, id, None, Body::empty()))
+        let res = handle_profile(request(Method::DELETE, id, None, Body::empty()), PEER)
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
@@ -469,7 +525,7 @@ mod tests {
     #[tokio::test]
     async fn get_without_profile_returns_null_and_keeps_cookie() {
         let id = Uuid::new_v4();
-        let res = handle_profile(request(Method::GET, id, None, Body::empty()))
+        let res = handle_profile(request(Method::GET, id, None, Body::empty()), PEER)
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
@@ -526,11 +582,14 @@ mod tests {
             ("/home.js", "text/javascript; charset=utf-8"),
             ("/motion.js", "text/javascript; charset=utf-8"),
             ("/haptics.js", "text/javascript; charset=utf-8"),
+            ("/push.js", "text/javascript; charset=utf-8"),
+            ("/sw.js", "text/javascript; charset=utf-8"),
             ("/home.css", "text/css; charset=utf-8"),
         ] {
             let res = serve_asset(path).await.unwrap();
             assert_eq!(res.headers()[CONTENT_TYPE], mime, "{path}");
-            assert_eq!(res.headers()[CACHE_CONTROL], "no-store", "{path}");
+            assert_eq!(res.headers()[CACHE_CONTROL], "no-cache", "{path}");
+            assert!(res.headers().contains_key(ETAG), "{path}");
         }
         for path in [
             "/sky.webp",

@@ -212,6 +212,9 @@
   #market { --dock:var(--s2); }
 }
 
+#market .alert-nudge { flex-wrap:wrap; justify-content:space-between; text-align:left; }
+#market .alert-nudge p { flex:1 1 200px; }
+
 /* Sign-up consent */
 #market .terms-consent { display:flex; align-items:flex-start; gap:var(--s2); font-size:var(--fs-sm); color:var(--text-2); margin-top:var(--s3); }
 #market .terms-consent input { width:var(--s5); height:var(--s5); margin-top:2px; accent-color:var(--accent); flex:none; }

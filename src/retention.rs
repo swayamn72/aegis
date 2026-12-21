@@ -57,6 +57,8 @@ const TEAM_IDLE: &str = "sent_at < $1 AND NOT EXISTS (
     AND recent.sent_at >= $1)";
 const AUDIT: &str = "at < extract(epoch FROM ((to_timestamp($1::bigint) AT TIME ZONE 'UTC'
                     - interval '2 years') AT TIME ZONE 'UTC'))::bigint";
+// Aegis refreshes the row whenever it is opened on that device.
+const PUSH: &str = "updated < $1";
 const LOG: &str = "changed_at < ((to_timestamp($1::bigint) AT TIME ZONE 'UTC'
                    - interval '12 months') AT TIME ZONE 'UTC')";
 
@@ -383,6 +385,9 @@ pub async fn purge(db: &PgPool, preview: bool) -> Result<Value, sqlx::Error> {
             c.now,
         ),
         ("notices", "id", "created", "created < $1", c.now - 30 * DAY),
+        // The sender clears these itself; this covers servers with alerts turned off.
+        ("push_queue", "id", "created", "created < $1", c.now - DAY),
+        ("push_devices", "id", "updated", PUSH, c.now - 60 * DAY),
         ("ai_usage", "actor", "day", USAGE, c.usage),
         ("player_devices", "id", "updated_at", DEVICES, c.devices),
         ("team_invites", "id", TEAM_END, &ended, c.team_invites),

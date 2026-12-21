@@ -8,6 +8,8 @@ $pgBin = Join-Path $env:ProgramFiles 'PostgreSQL\18\bin'
 $binPath = (Resolve-Path -LiteralPath "$PSScriptRoot\..\target\debug\aegis.exe").Path
 $env:PGPASSWORD = ([uri]$env:DATABASE_URL).UserInfo.Split(':')[1]
 $env:AEGIS_PORT = '4198'
+# Tests make many calls from one address.
+$env:AEGIS_REQUESTS_PER_MIN = '100000'
 if ($Test -in 'checkout','booking-rules','refunds','records') {
     $env:AEGIS_PAYMENTS = 'fake'
     $env:AEGIS_LOCAL_HTTP = '1'
@@ -23,6 +25,15 @@ if ($Test -eq 'google') {
 } else {
     Remove-Item Env:AEGIS_GOOGLE -ErrorAction SilentlyContinue
 }
+$pushKeys = $null
+if ($Test -eq 'push') {
+    . "$PSScriptRoot\push-test-env.ps1"
+    $pushKeys = Set-PushTestEnv
+    $env:AEGIS_LOCAL_HTTP = '1'
+    $env:AEGIS_TEST_CHECKOUT_DB = $dbName
+} else {
+    Remove-Item Env:AEGIS_PUSH -ErrorAction SilentlyContinue
+}
 if (Get-NetTCPConnection -LocalPort 4198 -State Listen -ErrorAction SilentlyContinue) {throw 'Test port already occupied.'}
 & "$pgBin\createdb.exe" -h 127.0.0.1 -p 55483 -U aegis_dev $dbName
 if ($LASTEXITCODE -ne 0) {throw 'Could not create the isolated test database.'}
@@ -32,7 +43,7 @@ $second = $null
 # live-multi runs a second instance on 4196 with the same ticket secret.
 if ($Test -eq 'live-multi') { $env:AEGIS_TICKET_SECRET = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N') }
 try {
-    if ($Test -in 'booking-rules','refunds','records','google') {
+    if ($Test -in 'booking-rules','refunds','records','google','push') {
         $previousRegister = $env:AEGIS_REGISTER_PER_HOUR
         $previousWrites = $env:AEGIS_WRITES_PER_MIN
         $env:AEGIS_REGISTER_PER_HOUR = '10'
@@ -57,7 +68,7 @@ try {
     node "$PSScriptRoot\..\tests\$Test.mjs"
     if ($LASTEXITCODE -ne 0) {throw 'Marketplace check failed.'}
 } finally {
-    if ($Test -in 'booking-rules','refunds','records','google') {
+    if ($Test -in 'booking-rules','refunds','records','google','push') {
         $env:AEGIS_REGISTER_PER_HOUR = $previousRegister
         $env:AEGIS_WRITES_PER_MIN = $previousWrites
     }
@@ -68,6 +79,7 @@ try {
         }
     }
     Remove-Item Env:AEGIS_TEST_CHECKOUT_DB,Env:AEGIS_PAYMENTS,Env:AEGIS_GOOGLE,Env:AEGIS_LOGIN_PER_15_MIN -ErrorAction SilentlyContinue
+    if ($pushKeys) { Clear-PushTestEnv $pushKeys }
     Remove-Item Env:AEGIS_TICKET_SECRET -ErrorAction SilentlyContinue
     if ($dbName -match '^aegis_check_[a-f0-9]{32}$') {
         & "$pgBin\dropdb.exe" -h 127.0.0.1 -p 55483 -U aegis_dev $dbName

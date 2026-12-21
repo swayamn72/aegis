@@ -703,6 +703,8 @@ pub async fn export(db: &PgPool, id: &str, body: &Value) -> Outcome {
     for (field, query) in [
         ("waitlist","SELECT coach,to_jsonb(w)-'player'-'queue_id' FROM waitlist w
            WHERE player=$1 AND coach>$2 ORDER BY coach LIMIT $3"),
+        ("alert_devices","SELECT id,jsonb_build_object('platform',platform,'created',created,'updated',updated)
+           FROM push_devices WHERE account_id=$1 AND id>$2 ORDER BY id LIMIT $3"),
         ("notices","SELECT id,to_jsonb(n)-'account' FROM notices n
            WHERE account=$1 AND id>$2 ORDER BY id LIMIT $3"),
         ("offers","SELECT id,to_jsonb(f)-'seller'-'legacy_price' FROM offers f

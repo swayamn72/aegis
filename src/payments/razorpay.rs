@@ -230,14 +230,21 @@ impl PaymentProvider for RazorpayProvider {
         })
     }
     async fn capture(&self, r: Capture) -> ProviderResult<Payment> {
-        let data = self
-            .send(
-                Method::POST,
-                &format!("payments/{}/capture", segment(&r.payment_id)?),
-                json!({"amount":r.amount,"currency":"INR"}),
-                None,
-            )
-            .await?;
+        let path = format!("payments/{}", segment(&r.payment_id)?);
+        let body = json!({"amount":r.amount,"currency":"INR"});
+        let data = match self
+            .send(Method::POST, &format!("{path}/capture"), body, None)
+            .await
+        {
+            // A retry after a lost answer is refused because the money is already captured.
+            Err(ProviderError::Rejected) => self
+                .send(Method::GET, &path, Value::Null, None)
+                .await
+                .ok()
+                .filter(|p| p["status"] == "captured")
+                .ok_or(ProviderError::Rejected)?,
+            other => other?,
+        };
         if entity(&data)? != r.payment_id
             || data["status"] != "captured"
             || data["amount"] != r.amount
@@ -439,6 +446,13 @@ mod tests {
                 json!({"id":"pay","amount":10500,"currency":"INR","status":"captured"}),
             ),
             "/v1/payments/pay/transfers" => (200, json!({"items":[{"id":"trf"}]})),
+            "/v1/payments/again/capture" => {
+                (400, json!({"error":{"description":"already captured"}}))
+            }
+            "/v1/payments/again" => (
+                200,
+                json!({"id":"again","amount":10500,"currency":"INR","status":"captured"}),
+            ),
             "/v1/payments/missing/capture" => (404, Value::Null),
             "/v1/payments/slow/capture" => (429, Value::Null),
             "/v1/payments/down/capture" => (503, Value::Null),
@@ -655,6 +669,7 @@ mod tests {
             assert!(auth && key.is_none() && body.is_null());
         }
         use ProviderError::*;
+        assert!(p.capture(capture("again")).await.is_ok());
         for (id, error) in [
             ("missing", NotFound),
             ("slow", Unavailable),

@@ -1,3 +1,6 @@
+// The phone apps can't save files from a web view.
+export const canDownload=true;
+
 export function draftStorage() {
   return window.sessionStorage;
 }
@@ -16,10 +19,11 @@ export function openExternalSignIn(url) {
 let revision;
 export const socketURL = location.origin.replace(/^http/,'ws')+'/api/live';
 export async function marketAPI(action, input={}) {
+  const offline='Could not reach the marketplace.';
   const res=await fetch('/api/market',{method:'POST', headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({...input,action})});
-  const data=await res.json();
-  if (!res.ok) throw new Error(data.error || 'Could not reach the marketplace.');
+    body:JSON.stringify({...input,action})}).catch(()=>{throw new Error(offline);});
+  const data=await res.json().catch(()=>undefined);
+  if (!res.ok || data===undefined) throw new Error(data?.error || offline);
   return data;
 }
 export async function loadTraining() {
@@ -45,6 +49,7 @@ export async function askClaude(body) {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
+  if (res.status===401) throw new Error('Sign in to use cloud replies.');
   if (!res.ok) throw new Error('Cloud reply unavailable.');
   return (await res.json()).text;
 }

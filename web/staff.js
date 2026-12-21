@@ -126,10 +126,10 @@ export function mountStaff(root,api) {
       buttons.hidden=false;
       confirm.replaceChildren();
     }
-    for (const [name,save] of items) {
-      const prompt=confirmation(name,username);
+    for (const [name,save,ask] of items) {
       const start=button(name,()=>{
         if (busy) return;
+        const prompt=ask?.() ?? confirmation(name,username);
         if (!prompt) return run(save);
         buttons.hidden=true;
         const reason=name==='Suspend'?input('Required reason',200,'textarea'):null;
@@ -177,7 +177,8 @@ export function mountStaff(root,api) {
         refund:item.paidCoachReport && outcome==='upheld'?refund.value:undefined});
       card.replaceChildren(badge(label(outcome)+' #'+item.id,'success'));
     };
-    const actions=controls(item.targetName,[['Upheld',resolve('upheld')],['Dismissed',resolve('dismissed')]]);
+    const actions=controls(item.targetName,[['Upheld',resolve('upheld'),()=>item.paidCoachReport?
+      confirmation('Upheld',item.targetName)+' Refund to the player: '+refund.selectedOptions[0].text.toLowerCase()+'.':undefined],['Dismissed',resolve('dismissed')]]);
     if (item.targetName!=='Deleted account') {
       actions.append(button('Open account',()=>open(3,item.targetName)));
     }
@@ -203,7 +204,15 @@ export function mountStaff(root,api) {
       option.append(coach,'Pay the coach if denied');
       card.append(badge('Refund waiting for review','gold'),copy(label(item.reason)),muted(when(item.at)));
       if (item.reason==='player_cancel_late') card.append(option);
-      card.append(row(act('Approve','approve'),act('Deny','deny',()=>({payCoach:coach.checked}))));
+      const decide=(decision,fields=()=>({}))=>async()=>{
+        await api('staff_payment',{id,paymentId,decision,...fields()});
+        await queue(6);
+        return 'Payment action saved.';
+      };
+      card.append(controls('',[
+        ['Approve',decide('approve'),()=>'Refund '+money(item.amount/100)+' to the player?'],
+        ['Deny',decide('deny',()=>({payCoach:coach.checked})),()=>'Deny this '+money(item.amount/100)+' refund?'+(coach.checked?' The coach will be paid.':'')],
+      ]));
     } else if (kind==='dispute') {
       const chat=box('staff-proof ds-stack');
       card.append(badge('Open dispute','gold'),copy(item.dispute+' · '+item.reason),

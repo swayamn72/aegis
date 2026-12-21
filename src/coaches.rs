@@ -552,7 +552,7 @@ pub(crate) async fn reveal_due(db: &PgPool, now: i64, limit: i64) -> Result<i64,
     sqlx::query_scalar(
         "WITH due AS MATERIALIZED (
         SELECT id FROM coach_requests WHERE review_pending AND review_deadline <= $1
-        ORDER BY review_deadline,id LIMIT $2 FOR UPDATE
+        ORDER BY review_deadline,id LIMIT $2 FOR UPDATE SKIP LOCKED
     ), cleared AS (
         UPDATE coach_requests r SET review_pending=false FROM due WHERE r.id=due.id RETURNING r.id
     ), coaches AS (
@@ -720,18 +720,21 @@ async fn apply(db: &PgPool, (me, name): (&str, &str), input: &Value, now: i64) -
     };
     let slots = slots(input, now)?;
     let mut tx = db.begin().await.map_err(fail)?;
-    let saved=sqlx::query("INSERT INTO coach_profiles
+    let saved: Option<String> = sqlx::query_scalar("INSERT INTO coach_profiles
         (account_id,username,game,language,specialty,bio,achievement,evidence,solo,team,slots,status,updated)
-        SELECT $1,$2,$3,$4,$5,$6,$7,$8,0,0,$9,'approved',$10
+        SELECT $1,$2,$3,$4,$5,$6,$7,$8,0,0,$9,
+          -- Retention removes a hidden profile. Saving a new one must not undo the staff decision.
+          CASE WHEN (SELECT action FROM staff_actions WHERE target_id=$1 AND action IN ('approve','reject')
+              ORDER BY at DESC,id DESC LIMIT 1)='reject' THEN 'rejected' ELSE 'approved' END,$10
         WHERE EXISTS (SELECT 1 FROM account_users WHERE id=$1 AND suspended_at IS NULL FOR SHARE)
         ON CONFLICT (account_id) DO UPDATE SET game=excluded.game,language=excluded.language,
         specialty=excluded.specialty,bio=excluded.bio,achievement=excluded.achievement,
-        slots=excluded.slots,updated=excluded.updated WHERE coach_profiles.status='approved'")
+        slots=excluded.slots,updated=excluded.updated WHERE coach_profiles.status='approved' RETURNING status")
         .bind(me).bind(name).bind(game).bind(language).bind(specialty).bind(bio).bind(achievement).bind(evidence)
-        .bind(slots).bind(now).execute(&mut *tx).await.map_err(fail)?;
-    if saved.rows_affected() == 0 {
+        .bind(slots).bind(now).fetch_optional(&mut *tx).await.map_err(fail)?;
+    let Some(status) = saved else {
         return Err((403, "This profile is unavailable."));
-    }
+    };
     // Older clients create a first pair of single sessions with their profile.
     if input.get("solo").is_some() || input.get("team").is_some() {
         for (format, title) in [("solo", "Solo session"), ("team", "Team session")] {
@@ -750,7 +753,7 @@ async fn apply(db: &PgPool, (me, name): (&str, &str), input: &Value, now: i64) -
         }
     }
     tx.commit().await.map_err(fail)?;
-    Ok(json!({"status":"approved"}))
+    Ok(json!({"status":status}))
 }
 
 #[cfg(test)]

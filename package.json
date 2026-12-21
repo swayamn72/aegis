@@ -13,16 +13,17 @@
     "ios": "npm run sync && cap open ios"
   },
   "dependencies": {
-    "@capacitor/android": "8.3.10",
+    "@capacitor/android": "8.7.1",
     "@capacitor/app": "8.1.2",
-    "@capacitor/core": "8.3.10",
+    "@capacitor/core": "8.7.1",
     "@capacitor/haptics": "8.0.3",
-    "@capacitor/ios": "8.3.10",
+    "@capacitor/ios": "8.7.1",
     "@capacitor/local-notifications": "8.3.2",
-    "@capacitor/preferences": "8.0.1"
+    "@capacitor/preferences": "8.0.1",
+    "@capacitor/push-notifications": "8.1.4"
   },
   "devDependencies": {
-    "@capacitor/cli": "8.3.10",
+    "@capacitor/cli": "8.7.1",
     "esbuild": "0.28.2",
     "playwright": "1.66.1"
   }

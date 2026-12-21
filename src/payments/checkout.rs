@@ -566,7 +566,12 @@ async fn process(db: &PgPool, event: Event<'_>) -> Result<()> {
     }
     let same = c.provider_payment.as_deref() == Some(event.payment);
     let mut lost = false;
-    let decision = decide(&c.status, event.kind, same);
+    let mut decision = decide(&c.status, event.kind, same);
+    if decision == Decision::Cancel && c.status == "created" && event.webhook.is_some() {
+        // One declined attempt doesn't end a Razorpay order: the player can try another card
+        // or app on it. Unpaid orders are closed by the sweep.
+        decision = Decision::Ignore;
+    }
     let waiting = awaits_approval(&c.mode, decision, c.retry_at);
     match decision {
         Decision::Claim => {
@@ -652,6 +657,11 @@ async fn process(db: &PgPool, event: Event<'_>) -> Result<()> {
 // Lease one capture at a time across callbacks, workers and server instances.
 // No database connection is held during provider I/O.
 pub(crate) async fn capture(db: &PgPool, id: &str) -> Result<()> {
+    let (db, id) = (db.clone(), id.to_owned());
+    detached(async move { capture_now(&db, &id).await }).await
+}
+
+async fn capture_now(db: &PgPool, id: &str) -> Result<()> {
     let at = now();
     let Some(c)=sqlx::query_as::<_,Charge>("UPDATE payments SET retry_at=$2+60::bigint
         WHERE id=$1 AND checkout_env=$3 AND status='authorised' AND request_id IS NOT NULL AND retry_at<=$2 AND NOT capture_review
@@ -705,10 +715,14 @@ async fn complete(
         SELECT p.id,p.coach,p.coach_share,'pending',coalesce(p.slot+3600,r.expires)+259200,$2,$2
         FROM payments p JOIN coach_requests r ON r.id=p.request_id WHERE p.id=$1 RETURNING id,release_after")
         .bind(&c.id).bind(at).fetch_one(&mut *tx).await.map_err(db_error)?;
-    sqlx::query("UPDATE payments SET settle_at=$2,lease_until=$3 WHERE id=$1")
+    sqlx::query(
+        // An account closed during capture is settled at once.
+        "UPDATE payments SET settle_at=CASE WHEN closure IS NULL THEN $2 ELSE $4 END,lease_until=$3 WHERE id=$1",
+    )
         .bind(&c.id)
         .bind(release_after)
         .bind(at + 90)
+        .bind(at)
         .execute(&mut *tx)
         .await
         .map_err(db_error)?;
@@ -815,15 +829,16 @@ pub async fn handle(db: &PgPool, op: &str, me: &str, v: &Value, at: i64) -> Resu
         Backend::Test(p) => p.verify_checkout_signature(&order, payment, sig),
     }
     .map_err(|_| SIGNATURE)?;
-    process(
-        db,
-        Event {
+    let (pool, payment) = (db.clone(), payment.to_owned());
+    detached(async move {
+        let event = Event {
             order: &order,
-            payment,
+            payment: &payment,
             kind: "payment.authorized",
             webhook: None,
-        },
-    )
+        };
+        process(&pool, event).await
+    })
     .await?;
     outcome(db, id, me).await
 }
@@ -895,8 +910,16 @@ async fn receive(req: Request<Body>) -> Result<()> {
     .await
 }
 
+// The server drops a request's work when the caller disconnects. Money steps must not stop
+// between the provider's answer and our record of it, so they run in their own task.
+pub(super) async fn detached<T: Send + 'static>(
+    work: impl Future<Output = Result<T>> + Send + 'static,
+) -> Result<T> {
+    tokio::spawn(work).await.unwrap_or(Err(DB))
+}
+
 pub async fn webhook(req: Request<Body>) -> Response<Body> {
-    let (status, msg) = receive(req).await.err().unwrap_or((200, "OK"));
+    let (status, msg) = detached(receive(req)).await.err().unwrap_or((200, "OK"));
     crate::response(StatusCode::from_u16(status).unwrap(), crate::PLAIN, msg)
 }
 

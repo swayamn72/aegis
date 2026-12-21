@@ -8,6 +8,7 @@
   --surface: #191a23;
   --raised: #232430;
   --border: #30313d;
+  --field: #6e7082; /* input outlines: 3:1 or better */
   --accent: #8b5cf6;
   --accent-fill: #7742ea; /* behind white text: 5:1 or better */
   --accent-fill-hover: #6a35dc;
@@ -72,7 +73,7 @@ button.ds-card:active { transform: scale(.98); }
 .ds-badge.success { color: var(--success); background: rgb(52 211 153 / .12); }
 .ds-input {
   width: 100%; min-height: var(--tap); padding: 0 var(--s4); border-radius: var(--r-md);
-  background: var(--bg); border: 1px solid var(--border); color: var(--text); font: 400 var(--fs-md) var(--font);
+  background: var(--bg); border: 1px solid var(--field); color: var(--text); font: 400 var(--fs-md) var(--font);
 }
 .ds-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
 .ds-input[aria-invalid=true] { border-color: var(--error); }

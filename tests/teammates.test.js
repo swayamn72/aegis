@@ -58,8 +58,8 @@ test('profile links preserve handles and require the exact site and path',()=>{
 
 
 test('player avatars use only bundled colours and default to blue',()=>{
-  for (const colour of ['red','yellow','orange']) assert.equal(avatarPath(colour),'aegi-'+colour+'.png');
-  for (const other of ['blue',undefined,'../../unknown']) assert.equal(avatarPath(other),'aegi.png');
+  for (const colour of ['red','yellow','orange']) assert.equal(avatarPath(colour),'aegi-'+colour+'.webp');
+  for (const other of ['blue',undefined,'../../unknown']) assert.equal(avatarPath(other),'aegi.webp');
 });
 
 test('post and invitation headings preserve the roles and rank band',()=>{

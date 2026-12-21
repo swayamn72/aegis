@@ -75,6 +75,18 @@ For coaches who want to vet players (for example team scrims):
   14 days.
 - **Coach cancels after booking:** full refund and a strike.
 
+## Open before live payments
+
+- Daily reconciliation compares the day Aegis recorded an event with Razorpay's
+  settlement day, which can be days later. Check real test-mode reports, then
+  match by provider ID across several days.
+- The monthly export keeps the original fee and GST after a refund. Ask the CA
+  about credit notes before filing from it.
+- Suspending a coach cancels pending bookings only. Decide whether paid,
+  undelivered bookings should be refunded automatically.
+- A capture that fails for good after the coach closes their account leaves the
+  payment authorised until the provider returns the money.
+
 ## Decisions (owner to confirm)
 
 | Question | Default in this plan |

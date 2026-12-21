@@ -588,6 +588,12 @@ impl Order {
 pub(super) async fn advance(db: &PgPool, me: &str, action: &str, v: &Value, now: i64) -> Res {
     let id = id(v)?;
     let mut tx = db.begin().await.map_err(fail)?;
+    // Alerts go to the other side only (migration 0025).
+    sqlx::query("SELECT set_config('aegis.actor',$1,true)")
+        .bind(me)
+        .execute(&mut *tx)
+        .await
+        .map_err(fail)?;
     // Lock the profile before any request it might displace. Take the
     // payment lock before its request, as in webhook processing.
     sqlx::query(

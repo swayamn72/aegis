@@ -16,7 +16,7 @@ use tokio::sync::Semaphore;
 static DB: OnceLock<PgPool> = OnceLock::new();
 static MIGRATOR: Migrator = sqlx::migrate!();
 static HASHERS: Semaphore = Semaphore::const_new(2);
-const DB_ERROR: (u16, &str) = (503, "Service temporarily unavailable.");
+pub(crate) const DB_ERROR: (u16, &str) = (503, "Service temporarily unavailable.");
 type Outcome = Result<Value, (u16, &'static str)>;
 
 pub enum ActionError {
@@ -257,7 +257,7 @@ async fn action(
         | "staff_log" | "staff_payments" => "read",
         "recover" | "refresh" | "google_start" => "login",
         "google_register" => "register",
-        "google_unlink" => "post",
+        "google_unlink" | "push_register" | "push_unregister" => "post",
         "offer" | "offer_pause" | "offer_delete" | "pro_apply" | "unit" => "post",
         "recovery_regenerate" | "device_revoke" | "logout_all" => "post",
         "team_card_save" | "team_invite" | "team_respond" | "team_post" | "team_post_create"
@@ -343,6 +343,9 @@ async fn action(
     let (id, user) = actor.ok_or((401, "Sign in to continue."))?;
     if !user.adult && !matches!(op, "export" | "delete_account" | "confirm_age") {
         return Err((403, "Confirm your age to continue.").into());
+    }
+    if op.starts_with("push_") {
+        return Ok(crate::push::handle(db, op, &id, token, &body, now).await?);
     }
     if op == "confirm_age" {
         return Ok(accounts::confirm_age(db, &id, birth, now).await?);

@@ -131,7 +131,7 @@ function restoreDraft() {
 }
 
 function mascotImage(color) {
-  return color === 'blue' ? './aegi.png' : './aegi-' + color + '.png';
+  return color === 'blue' ? './aegi.webp' : './aegi-' + color + '.webp';
 }
 
 function setGuide(src, greeting, hint) {

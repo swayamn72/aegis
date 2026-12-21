@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
     <meta name="theme-color" content="#101116">
     <title>Aegis · Player profile</title>
-    <link rel="icon" href="./aegi.png">
+    <link rel="icon" href="./aegi.webp">
     <link rel="preload" as="font" type="font/woff2" href="./dm-sans.woff2" crossorigin>
     <link rel="stylesheet" href="./tokens.css">
     <link rel="stylesheet" href="./style.css">
@@ -17,14 +17,14 @@
     <main id="onboarding">
       <header>
         <div class="bar">
-          <div class="brand"><img src="./logo.png" alt="Aegis"></div>
+          <div class="brand"><img src="./logo.webp" alt="Aegis"></div>
           <span id="step"></span>
         </div>
         <progress id="progress" class="ds-progress" value="1" max="4" aria-label="Profile setup" hidden></progress>
       </header>
 
       <aside class="guide ds-aegi" aria-label="Your Aegis guide">
-        <img id="aegi" src="./aegi.png" alt="">
+        <img id="aegi" src="./aegi.webp" alt="">
         <div class="ds-bubble" aria-live="polite" aria-atomic="true">
           <strong id="greeting">Hey, I’m Aegi!</strong>
           <span id="hint">Let’s get you set up.</span>
@@ -115,7 +115,7 @@
     </svg>
     <section id="home" class="dash" hidden aria-label="Aegis">
       <header class="topline ds-row">
-        <div class="brand"><img src="./logo.png" alt="Aegis"></div>
+        <div class="brand"><img src="./logo.webp" alt="Aegis"></div>
         <nav aria-label="Main">
           <button data-view="home"><svg class="ds-icon" aria-hidden="true"><use href="#i-home"/></svg>Home</button>
           <button data-view="coaches"><svg class="ds-icon" aria-hidden="true"><use href="#i-gamepad"/></svg>Coaches</button>
@@ -123,7 +123,7 @@
           <button data-view="work"><svg class="ds-icon" aria-hidden="true"><use href="#i-book"/></svg>Homework</button>
           <button data-view="chat"><svg class="ds-icon" aria-hidden="true"><use href="#i-chat"/></svg>Ask Aegi</button>
         </nav>
-        <button id="alerts" class="round" aria-label="Reminders"><svg class="ds-icon" aria-hidden="true"><use href="#i-bell"/></svg></button>
+        <button id="alerts" class="round" aria-label="Notifications"><svg class="ds-icon" aria-hidden="true"><use href="#i-bell"/></svg></button>
         <button id="profile" class="round" aria-label="My profile" aria-haspopup="dialog" aria-controls="sheet"></button>
       </header>
       <div role="alert" id="notice"></div>
@@ -218,6 +218,10 @@
       </form>
     </template>
     <template id="reminder-form">
+      <section id="alert-settings" hidden>
+        <label class="tick"><input type="checkbox" id="alert-switch">Bookings and messages</label>
+        <p>Get an alert on this device when Aegis is closed.</p>
+      </section>
       <form>
         <label class="tick"><input type="checkbox" name="enabled">Remind me every day</label>
         <label>Local time<input class="ds-input" name="time" type="time" required></label>

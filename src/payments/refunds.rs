@@ -491,6 +491,11 @@ async fn finish(
 }
 
 pub async fn drain(db: &PgPool, id: &str) -> Result<()> {
+    let (db, id) = (db.clone(), id.to_owned());
+    super::checkout::detached(async move { drain_now(&db, &id).await }).await
+}
+
+async fn drain_now(db: &PgPool, id: &str) -> Result<()> {
     for _ in 0..4 {
         let at = now();
         let Some(step) = claim(db, id, at).await? else {

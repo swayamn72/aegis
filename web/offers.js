@@ -66,7 +66,7 @@ export function label(value) {
 }
 
 export function avatarPath(colour) {
-  return ['red','yellow','orange'].includes(colour)?'aegi-'+colour+'.png':'aegi.png';
+  return ['red','yellow','orange'].includes(colour)?'aegi-'+colour+'.webp':'aegi.webp';
 }
 
 export function gameName(game,games=[]) {

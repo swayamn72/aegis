@@ -2,6 +2,7 @@ import {reportMenu} from './session-chat.js';
 import {kinds,kindIcons,formats,focuses,summary,money,fee,icon,label,gameName,timezone,slotDays,avatarPath,bookingTimes} from './offers.js';
 import {enter,glide,cheer} from './motion.js';
 import {success} from './haptics.js';
+import {alertNudge} from './alerts.js';
 
 const when=new Intl.DateTimeFormat(undefined,{
   weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit',timeZoneName:'short',
@@ -228,7 +229,8 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
     if (!visible.length && !loading && !failed) {
       const empty=node('li',null,'dir-empty');
       empty.append(art('aegi-think.webp','dir-art'),node('h3','No coaches found'),
-        node('p','Try changing your filters.'),action('Clear filters',clear));
+        node('p',cursor && term?'No match in the coaches loaded so far. Show more to keep looking.':'Try changing your filters.'),
+        action('Clear filters',clear));
       results.append(empty);
     }
     return visible;
@@ -547,7 +549,7 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
     info.setAttribute('aria-controls',hint.id);
     service.firstElementChild.append(info);
     const note=node('div',null,'ds-aegi');
-    note.append(art('aegi.png'),node('div',paid?'Opening checkout doesn’t reserve a slot.':'No payment is taken yet. Your request will be sent to the coach for approval.','ds-bubble'));
+    note.append(art('aegi.webp'),node('div',paid?'Opening checkout doesn’t reserve a slot.':'No payment is taken yet. Your request will be sent to the coach for approval.','ds-bubble'));
     const message=node('div',null,'dir-message ds-error');
     message.setAttribute('role','alert');
     bill.append(node('h3','Price breakdown'),line('Offer price',f.price),service,hint,
@@ -592,6 +594,7 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
     pending.setAttribute('aria-current','step');
     steps.append(first,pending,node('li','Session confirmed'));
     done.append(celebration,title,node('p','Your request is pending. '+tag+' needs to approve it before your session is confirmed.'),steps,
+      alertNudge(api,user.username,'Get an alert when '+tag+' answers.'),
       action('View request',()=>openRequests(id),'ds-btn primary'),action('Explore more coaches',()=>{
         if (host) host.dataset.directory='coach';
         openDirectory();

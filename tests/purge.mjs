@@ -52,6 +52,9 @@ assert.equal(paused.status,200);
 cli('verify','PurgeCoach');
 assert.equal((await rejected('apply',{...app,slots:[hour+86400]})).status,200);
 cli('reject','PurgeReject');
+// Retention removes a hidden profile, but saving a new one keeps it hidden.
+psql(`DELETE FROM coach_profiles WHERE username='PurgeReject'`);
+assert.equal((await rejected('apply',{...app,slots:[hour+86400]})).body.status,'rejected');
 const coachId=(await plain('browse')).body.coaches.find(c=>c.tag==='PurgeCoach').id;
 
 const ids={};
@@ -162,7 +165,8 @@ psql(`INSERT INTO coach_requests(id,coach_id,player_id,slot,kind,price,status,cr
 cli('reject','PurgeCoach');
 psql(`UPDATE coach_profiles SET updated=${old} WHERE account_id='${coachId}'`);
 assert.equal(cli('purge').coach_requests,1);
-assert.equal((await coach('apply',{...app,slots})).status,200);
+assert.equal((await coach('apply',{...app,slots})).body.status,'rejected');
+cli('approve','PurgeCoach');
 const restored=(await client()('detail',{coachId})).body;
 assert.equal(restored.reviewCount,1);
 assert.equal(restored.unitsCompleted,2);

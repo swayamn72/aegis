@@ -1,7 +1,7 @@
 // Run only through check-market -Test checkout or the disposable role drill.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
+import {createHmac,randomUUID} from 'node:crypto';
 import {setTimeout as wait} from 'node:timers/promises';
 
 assert.equal(process.env.AEGIS_PAYMENTS,'fake');
@@ -59,7 +59,7 @@ assert.ok((await staff.api('staff_payouts')).payouts.some(p=>p.id===coachId && p
 await staff.api('staff_payout',payout);
 assert.equal((await seller.api('mine')).kyc,'active');
 assert.equal(sql(`SELECT count(*) FROM staff_actions WHERE action='payout' AND target_id='${coachId}'
-  AND staff_name='${staff.username}' AND detail='active'`),'1');
+  AND staff_name='${staff.username}' AND detail LIKE 'active%none%C123'`),'1');
 assert.equal((await a.api('detail',{coachId})).payable,true);
 await a.api('request',{coachId,...input},409);
 const first=await start(a,0),late=await start(b,0);
@@ -121,6 +121,17 @@ assert.equal(sql(`SELECT r.slot IS NULL,r.units_total,release_after-expires FROM
 
 const failed=await start(b,4);
 assert.equal((await b.api('checkout_fake',{paymentId:failed.paymentId,fail:true})).state,'failed');
+// A declined card on a Razorpay order isn't the end of it: the next attempt still books.
+const retried=await start(b,4), order=sql(`SELECT provider_order FROM payments WHERE id='${retried.paymentId}'`);
+const event=JSON.stringify({event:'payment.failed',payload:{payment:{entity:
+  {id:'pay_declined',order_id:order,amount:31500,currency:'INR'}}}});
+assert.equal((await fetch('http://127.0.0.1:4198/webhooks/razorpay',{method:'POST',body:event,headers:{
+  'x-razorpay-event-id':randomUUID(),
+  'x-razorpay-signature':createHmac('sha256','aegis-local-simulator').update(event).digest('hex')}})).status,200);
+assert.equal((await b.api('checkout_status',{paymentId:retried.paymentId})).state,'open');
+const secondTry=await confirm(b,await signed(b,retried));
+assert.equal(secondTry.state,'booked');
+expire(secondTry.requestId);
 const abandoned=await start(b,5);
 // Backdate a copy at insertion. The immutable creation timestamp and all
 // production triggers stay enabled throughout the fixture.

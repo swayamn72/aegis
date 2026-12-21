@@ -8,6 +8,7 @@ import {openTraining, roll, snapshot, changePlan, toggleTask, addHomework, focus
 import {openChat} from './chat.js';
 import {enter,wave,cheer} from './motion.js';
 import {tap,success} from './haptics.js';
+import {canAlert,alertsOn,turnOn,turnOff,renewAlerts,onAlertTap} from './push.js';
 
 const $ = id => document.getElementById(id);
 const sheet = $('sheet');
@@ -297,6 +298,7 @@ function enterHome() {
   let active=true;
   sessions=[];
   marketAPI('me').then(user=>{
+    renewAlerts(marketAPI,user?.adult===false?null:user?.username).catch(()=>{}); // Try again next launch.
     if (active && user && user.adult!==false) return marketAPI('mine');
   }).then(data=>{
     if (!active || !Array.isArray(data?.requests)) return;
@@ -432,7 +434,7 @@ $('edit-plan').onclick=()=>{
   fields.once.checked=Object.keys(state.today.changes).length>0;
 };
 $('alerts').onclick=()=>{
-  const fields=edit('Daily reminder','reminder-form',async f=>{
+  const fields=edit('Notifications','reminder-form',async f=>{
     const value=f.enabled.checked ? f.time.value : null;
     const previous=state.reminder;
     try {
@@ -448,8 +450,37 @@ $('alerts').onclick=()=>{
   fields.time.value=state.reminder||state.settings.start;
   fields.time.disabled=!state.reminder;
   fields.enabled.onchange=()=>{fields.time.disabled=!fields.enabled.checked;};
-  $('sheet-body').querySelector('p').textContent=reminderHint;
+  $('sheet-body').querySelector('form p').textContent=reminderHint;
+  showAlertSwitch().catch(()=>{}); // Training reminders still work without the marketplace.
 };
+
+async function showAlertSwitch() {
+  const section=$('alert-settings');
+  const toggle=$('alert-switch');
+  const user=await marketAPI('me');
+  if (!user || user.adult===false) return;
+  const options=await marketAPI('push_options');
+  if (!await canAlert(options)) return;
+  toggle.checked=await alertsOn(user.username);
+  toggle.onchange=async ()=>{
+    toggle.disabled=true;
+    $('sheet-error').textContent='';
+    try {await (toggle.checked?turnOn(marketAPI,options,user.username):turnOff(marketAPI));}
+    catch(error) {warn(error);}
+    toggle.checked=await alertsOn(user.username);
+    toggle.disabled=false;
+  };
+  section.hidden=false;
+}
+
+function openAlert(target) {
+  const start=target==='teammates'?'teammates':'sessions';
+  if (state && !$('home').hidden) {
+    if (sheet.open) sheet.close();
+    go('coaches',{start});
+  } else sessionStorage.setItem('aegis.open',start);
+}
+onAlertTap(openAlert);
 function importWork() {
   edit('Add coach homework','import-form',async fields=>{
     const item=decodeAssignment(fields.code.value);
@@ -483,7 +514,12 @@ setInterval(refresh,30000);
 document.addEventListener('visibilitychange',refresh);
 document.addEventListener('aegis-back',event=>{
   if ($('home').hidden) return;
-  if (sheet.open) sheet.close();
+  const dialog=[...document.querySelectorAll('dialog[open]')].at(-1);
+  const back=[...document.querySelectorAll('#home button')].find(b=>b.getClientRects().length &&
+    (b.classList.contains('back') || b.querySelector('use[href="#i-arrow-left"]')));
+  if (dialog) {
+    if (dialog.dispatchEvent(new Event('cancel',{cancelable:true}))) dialog.close();
+  } else if (back) back.click();
   else if (view!=='home') go('home');
   else return;
   event.preventDefault();
@@ -494,6 +530,11 @@ document.addEventListener('aegis-back',event=>{
 const googleReturn=new URLSearchParams(location.search).get('google');
 if (googleReturn) {
   sessionStorage.setItem('aegis.google.ticket',googleReturn);
+  history.replaceState(null,'',location.pathname+location.hash);
+}
+const alertTarget=new URLSearchParams(location.search).get('open');
+if (alertTarget) {
+  openAlert(alertTarget);
   history.replaceState(null,'',location.pathname+location.hash);
 }
 document.addEventListener('aegis-google',()=>{
@@ -520,9 +561,11 @@ export async function openHome(saved, onProfile, reloadProfile) {
     showGoals($('goals'),goals,profile.goal,chooseGoal);
     if (reloadProfile && view==='coaches') draw();
     else if (sessionStorage.getItem('aegis.google.ticket')) go('coaches',{start:'google'});
+    else if (sessionStorage.getItem('aegis.open')) go('coaches',{start:sessionStorage.getItem('aegis.open')});
     else go('home');
-    try {await setReminder(state.reminder);}
-    catch (error) {warn(error);}
+    sessionStorage.removeItem('aegis.open');
+    // This browser may not allow reminders another device turned on. Changing the switch reports it.
+    try {await setReminder(state.reminder);} catch {}
   } catch (error) {
     state=null;
     $('home').removeAttribute('aria-busy');

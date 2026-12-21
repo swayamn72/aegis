@@ -218,6 +218,36 @@ assert.ok((await queue()).some(x=>x.paymentId===capture.paymentId && x.captureRe
 await decide(capture,'handled',{note:'Verified in fixture'});
 await webhook('transfer.unknown','transfer',{});
 
+// A coach who closes their account while a capture is in flight is never paid for it.
+const leaver=await account('RfLeaver');
+await leaver.api('apply',{game:'Arena',language:run,specialty:'Aim',bio:'Practice',achievement:'Finalist',slots:[early]});
+const leaving=(await leaver.api('offer',offer)).id;
+await leaver.api('payout_request');
+await staff.api('staff_payout',{id:uid(leaver),kyc:'active',providerAccount:'acc_'+run+'DEF456'});
+const settled=await buy(b,early,leaving);
+const inflight=['instant','approve_first'].map((mode,i)=>{
+  const requestId=randomUUID(),paymentId=randomUUID(),slot=early+(i+1)*7200;
+  const copy=(table,id,changes)=>{
+    const columns=sql(`SELECT string_agg(quote_ident(column_name),',') FROM information_schema.columns
+      WHERE table_schema='public' AND table_name='${table}' AND is_generated='NEVER'`);
+    return `INSERT INTO ${table}(${columns}) SELECT ${columns} FROM (SELECT (jsonb_populate_record(NULL::${table},
+      to_jsonb(x)||'${JSON.stringify(changes)}'::jsonb)).* FROM ${table} x WHERE id='${id}') y;`;
+  };
+  sql(`BEGIN; ${copy('coach_requests',settled.requestId,{id:requestId,slot,paid_request:mode==='approve_first'})}
+    ${copy('payments',settled.paymentId,{id:paymentId,request_id:requestId,slot,mode,status:'authorised',settle_at:null,
+      lease_until:null,provider_order:'order_'+paymentId,provider_payment:'pay_'+paymentId,
+      retry_at:Math.floor(Date.now()/1000)+3600})} COMMIT`);
+  return {requestId,paymentId};
+});
+await leaver.api('delete_account',{username:leaver.username,password:leaver.password});
+for (const o of inflight) {
+  await webhook('payment.captured','payment',{id:'pay_'+o.paymentId,order_id:'order_'+o.paymentId,amount:31500,currency:'INR'});
+}
+const refundBy=Date.now()+90000;
+const returned='refunded|31500|reversed|25500';
+while(Date.now()<refundBy && inflight.some(o=>ledger(o)!==returned)) await wait(1200);
+for (const o of inflight) assert.equal(ledger(o),returned);
+
 // Model a pending normal-speed refund, followed by failure and late success.
 const asyncRefund=ended({delay:300});
 const rid=randomUUID();

@@ -33,7 +33,7 @@ export function openChat({body,get,commit,cloud,warn}) {
     item.className=role;
     if (role==='assistant') {
       const avatar=document.createElement('img');
-      avatar.src='./aegi.png';
+      avatar.src='./aegi.webp';
       avatar.alt='Aegi';
       const content=document.createElement('span');
       content.textContent=text;
@@ -127,7 +127,10 @@ export function openChat({body,get,commit,cloud,warn}) {
         try {
           reply.text=await askClaude({id:threadId, messages, offset:new Date().getTimezoneOffset(), context:summary(context)});
           reply.source='claude';
-        } catch { reply.source='fallback'; }
+        } catch(error) {
+          reply.source='fallback';
+          if (error.message.startsWith('Sign in')) warn(error);
+        }
       }
       // The chat is unmounted on account changes and at the local day boundary.
       if (!body.contains(log)) return;

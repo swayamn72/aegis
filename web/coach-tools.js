@@ -5,6 +5,7 @@ import { coachDrafts } from './storage.js';
 import { viewReceipt } from './receipt.js';
 import { enter, cheer } from './motion.js';
 import { success } from './haptics.js';
+import { alertNudge } from './alerts.js';
 
 const LIMITS = { game: 40, language: 40, specialty: 60, bio: 400, achievement: 160, evidence: 300 };
 const TEXT_FIELDS = Object.keys(LIMITS);
@@ -463,7 +464,7 @@ export function mountApplication(root, { api, user, openDirectory, openRequests,
     const panel=el('div',{class:'seller-overview'});
     if (!application) {
       panel.append(el('div',{class:'ds-aegi'},
-        el('img',{src:'./aegi.png',alt:''}),
+        el('img',{src:'./aegi.webp',alt:''}),
         el('p',{class:'ds-bubble',text:'Start with a profile so players can get to know you.'})),
         button('Create seller profile',()=>switchTab('Profile'),'primary'));
       return panel;
@@ -1242,6 +1243,7 @@ export function mountRequests(root, { api, user, openDirectory, openApplication,
         }).catch(()=>{}); // Retry when the player opens My bookings again.
       }
     }
+    if (sellerOnly && user?.username) body.push(alertNudge(api,user.username,'Get an alert when a player books you or sends a message.'));
     if (sellerOnly) body.push(group('Requests to coach you',incoming,'No incoming requests on this page.'));
     else if (!requests.length) {
       body.push(el('p', { text: 'No session requests yet.' }));

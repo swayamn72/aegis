@@ -131,6 +131,11 @@ BEGIN;
   GRANT SELECT, INSERT (state_hash, binding_hash, verifier, nonce, purpose, account_id, session_hash,
     native, created, expires), UPDATE (ticket_hash, sub_hash, expires), DELETE ON google_logins TO aegis_app;
   GRANT UPDATE (google_confirmed_at) ON account_sessions TO aegis_app;
+  -- 0025. Alerts. Triggers queue them; the app reads, schedules reminders, sends and clears.
+  GRANT SELECT, INSERT (account_id, platform, token, p256dh, auth, session_hash, family, created, updated),
+    UPDATE (account_id, platform, p256dh, auth, session_hash, family, updated), DELETE ON push_devices TO aegis_app;
+  GRANT SELECT, INSERT (account_id, kind, ref, slot, created, due),
+    UPDATE (slot, created, due, pending, attempts, sent_at), DELETE ON push_queue TO aegis_app;
   -- 0012. Profiles, recruitment posts and chat read markers.
   GRANT UPDATE (achievements, links) ON player_cards TO aegis_app;
   GRANT SELECT, INSERT, UPDATE (expires) ON team_posts TO aegis_app;
@@ -164,6 +169,8 @@ BEGIN;
   GRANT SELECT, UPDATE (processed_at), DELETE ON payment_events TO aegis_retention;
   GRANT SELECT, UPDATE (expires), DELETE ON waitlist TO aegis_retention;
   GRANT SELECT (id, created), UPDATE (created), DELETE ON notices TO aegis_retention;
+  GRANT SELECT (id, created), UPDATE (created), DELETE ON push_queue TO aegis_retention;
+  GRANT SELECT (id, updated), UPDATE (updated), DELETE ON push_devices TO aegis_retention;
   GRANT SELECT ON unsettled_bookings TO aegis_retention;
   GRANT SELECT (id, created), UPDATE (created), DELETE ON coach_strikes TO aegis_retention;
   GRANT SELECT (id, checked_at), UPDATE (checked_at), DELETE ON recon_runs TO aegis_retention;

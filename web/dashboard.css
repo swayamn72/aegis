@@ -117,6 +117,8 @@
 #sheet textarea { padding-block: var(--s3); resize: vertical; }
 #sheet label { font-size: var(--fs-sm); font-weight: 650; min-width: 0; }
 #sheet .pair { display: grid; grid-template-columns: 3fr 2fr; gap: var(--s3); }
+#alert-settings { padding-bottom: var(--s4); border-bottom: 1px solid var(--border); }
+#alert-settings p { color: var(--text-2); font-size: var(--fs-sm); }
 #sheet .tick, #cloud-label { display: flex; align-items: center; gap: var(--s3); font-weight: 500; min-height: var(--tap); }
 .tick input[type=checkbox] { accent-color: var(--accent); margin: 0; width: var(--s5); height: var(--s5); flex: none; }
 #sheet .notes { white-space: pre-wrap; color: var(--text); }

@@ -569,14 +569,18 @@ async fn payout(db: &PgPool, me: &str, v: &Value) -> Res {
     }
     let result=sqlx::query("WITH actor AS (
         SELECT u.id,u.username FROM staff s JOIN account_users u ON u.id=s.account_id WHERE s.account_id=$1
+    ), previous AS (SELECT provider_account FROM payout_accounts WHERE account_id=$2
     ), changed AS (
         UPDATE payout_accounts SET provider_account=coalesce($3,provider_account),kyc=$4,
             updated=floor(extract(epoch FROM statement_timestamp()))
         WHERE account_id=$2 AND provider='razorpay' AND EXISTS(SELECT 1 FROM actor)
         RETURNING account_id,updated
     ) INSERT INTO staff_actions(staff_id,staff_name,action,target_id,target_name,detail,at)
-        SELECT a.id,a.username,'payout',u.id,u.username,$4,c.updated
-        FROM actor a CROSS JOIN changed c JOIN account_users u ON u.id=c.account_id")
+        SELECT a.id,a.username,'payout',u.id,u.username,
+            $4 || CASE WHEN $3 IS DISTINCT FROM p.provider_account AND $3 IS NOT NULL THEN
+                ' · payout account …' || coalesce(right(p.provider_account,4),'none') || ' → …' || right($3,4) ELSE '' END,
+            c.updated
+        FROM actor a CROSS JOIN previous p CROSS JOIN changed c JOIN account_users u ON u.id=c.account_id")
         .bind(me).bind(id.to_string()).bind(account).bind(status).execute(db).await.map_err(|e|{
             if e.as_database_error().is_some_and(|e|e.is_unique_violation()){
                 (409,"This Razorpay account is already linked.")

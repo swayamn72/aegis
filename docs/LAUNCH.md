@@ -21,11 +21,14 @@ Monthly USD estimates only. Verify region, IPv4, tax, storage, traffic, snapshot
 
 ```caddyfile
 coach.example.com {
+    encode zstd gzip
+    header Strict-Transport-Security "max-age=31536000"
     reverse_proxy 127.0.0.1:4173
 }
 ```
 
-- This minimal proxy has no rate limits. Before exposure add a gateway or tested module with bounded per-IP and global limits on requests, concurrent sockets, upgrades and body sizes. Cover `POST /api/market` including registration and login (JSON actions share a route). Test 429s and allow legitimate training saves up to 512 KiB. Trust forwarding headers only from known proxies.
+- Set `AEGIS_TRUST_PROXY=1` behind this proxy, or every visitor shares one limit. Aegis itself limits each address (a whole IPv6 /64 counts once): `AEGIS_REQUESTS_PER_MIN` 1200 API calls, `AEGIS_WRITES_PER_MIN` 60, `AEGIS_LOGIN_PER_15_MIN` 10, `AEGIS_REGISTER_PER_HOUR` 5 and `AEGIS_GUESTS_PER_HOUR` 60 new guest profiles. Indian mobile networks put many people behind one IPv4 address, so publish an AAAA record and raise the sign-up and sign-in limits (start at 30) if real people get refused.
+- The proxy itself has no rate limits. For larger attacks add a gateway or tested module with bounded per-IP and global limits on requests, concurrent sockets, upgrades and body sizes. Cover `POST /api/market` including registration and login (JSON actions share a route). Test 429s and allow legitimate training saves up to 512 KiB. Trust forwarding headers only from known proxies.
 - Check the redirect, certificate chain, renewal and `wss://coach.example.com/api/live` with your hostname. Expect `Secure; HttpOnly; SameSite=Strict; Path=/api` on `aegis_session` (30 days) and `aegis_local` (365 days). Keep native bearer tokens on HTTPS only.
 
 ### Rust environment
@@ -36,6 +39,7 @@ coach.example.com {
 | `AEGIS_AUTO_MIGRATE` | Set `0` for both server and admin CLI to verify migration history read-only. Default `1` applies migrations at startup. Other values fail startup. Explicit `aegis migrate` ignores this switch. |
 | `AEGIS_PORT` | Loopback only, default 4173. Match Caddy. |
 | `AEGIS_GOOGLE` | Optional. `on` enables Google sign-in; see [setup](GOOGLE-SIGNIN.md). |
+| `AEGIS_PUSH` | Optional. `on` enables booking and message alerts; see [setup](NOTIFICATIONS.md). |
 | `AEGIS_LOCAL_HTTP` | Leave unset. `1` disables secure cookies and enables local file import. |
 | `AEGIS_DB_POOL` | Start at 4 on a shared VM. Default 6, clamped to 1–32 per process. Idle 120 s, statements 5 s. Leave connections and RAM for PostgreSQL, maintenance, CLI, dumps and two concurrent password hashes. |
 | `AEGIS_DB_ACQUIRE_TIMEOUT_SECS` | Pool acquisition timeout in seconds. Default 4, clamped to 1–60. |
@@ -108,6 +112,7 @@ Account deletion requires the current password. The UI also asks users to type D
 | Reports and blocks | Remove incoming and outgoing blocks at closure. Retain report reason, status, time, request link and pseudonymous participant references for review. Order problems are accepted until three days after the order ends. The other participant sees the reason and note and may respond once. Export includes responses. Clear notes when either party closes and responses when the responder closes. Purge 90 days after resolution, or 180 days for upheld no-shows counted publicly. Keep open reports and set a review deadline before launch. |
 | Device data (`player_devices`) | First sign-in links the browser’s profile, training, homework and companion history to the account and keeps a guest snapshot. Account deletion detaches the linked record. Purge after 365 days without writes or on verified reset. Native Preferences stay on device. |
 | Verification log | Operator-only badge changes and timestamps. Unlink the account at closure. Purge events older than 12 calendar months in UTC. |
+| Alert devices and queue | Remove at closure, sign-out or when the push service reports the app gone. [Notifications](NOTIFICATIONS.md) lists the purge periods. |
 | AI usage | Remove account and thread counters at closure. Purge stored day numbers more than 7 days behind the current UTC day, including the global row only when stale. Review provider retention of opted-in messages and context separately. |
 
 After migration 0017, apply the updated role grants before traffic. Staff choose upheld or dismissed. CLI `resolve ID [upheld|dismissed]` defaults to dismissed. Check `review_orders` in the purge preview and exercise `scripts/check-market.ps1 -Test trust` on a disposable database.

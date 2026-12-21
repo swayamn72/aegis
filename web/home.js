@@ -51,7 +51,7 @@ export function nextAction(profile, {tasks, homework}, requests=[], now=new Date
 }
 
 export function pose(mascot, hour = new Date().getHours()) {
-  if (mascot !== 'blue') return './aegi-' + mascot + '.png';
+  if (mascot !== 'blue') return './aegi-' + mascot + '.webp';
   return hour >= 23 || hour < 5 ? './aegi-sleep.webp' : './aegi-play.webp';
 }
 

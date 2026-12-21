@@ -131,11 +131,11 @@ try {
   // Headless Chromium can enforce an OS-level notification block.
   await p.evaluate(()=>Object.defineProperty(window,'Notification',{value:class {static permission='granted';}}));
   await click('#alerts');
-  await click('#sheet input[type=checkbox]');
+  await click('#sheet form input[type=checkbox]');
   await submit();
   await p.waitForSelector('#alerts.active');
   await click('#alerts');
-  await click('#sheet input[type=checkbox]');
+  await click('#sheet form input[type=checkbox]');
   await submit();
   assert.equal(await p.locator('#alerts.active').count(),0);
   // Exercise the marketplace handoff without creating an account or a real booking.

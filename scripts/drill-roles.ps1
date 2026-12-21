@@ -32,7 +32,7 @@ function Expect-Denied($user, $sql) {
 }
 function Start-Server {
     $env:DATABASE_URL = Url 'drill_app' ''
-    $env:AEGIS_AUTO_MIGRATE = '0'; $env:AEGIS_PORT = '4198'; $env:AEGIS_LOCAL_HTTP = '1'
+    $env:AEGIS_AUTO_MIGRATE = '0'; $env:AEGIS_PORT = '4198'; $env:AEGIS_LOCAL_HTTP = '1'; $env:AEGIS_REQUESTS_PER_MIN = '100000'
     $p = Start-Process -FilePath $exe -WorkingDirectory $root -WindowStyle Hidden -PassThru
     for ($i = 0; $i -lt 50; $i++) {
         if ($p.HasExited) { throw 'Server exited (schema check or grants?).' }
@@ -103,6 +103,9 @@ try {
     Expect-Denied drill_app 'UPDATE account_google SET sub_hash = sub_hash'
     Expect-Denied drill_app 'UPDATE google_logins SET binding_hash = binding_hash'
     Expect-Denied drill_app 'UPDATE google_logins SET purpose = purpose'
+    Expect-Denied drill_app 'UPDATE push_devices SET token = token'
+    Expect-Denied drill_app "SELECT push_add('x','message','x')"
+    Expect-Denied drill_purge 'SELECT token FROM push_devices'
     Expect-Denied drill_app 'UPDATE recon_items SET ours=1'
     Expect-Denied drill_app 'UPDATE refunds SET amount = 1'
     Expect-Denied drill_app "UPDATE fee_invoices SET number = 'x'"
@@ -122,18 +125,20 @@ try {
     Step 'marketplace flow as aegis_app, CLI as aegis_operator'
     $env:AEGIS_TEST_SQL_USER = 'drill_admin'
     $env:AEGIS_TEST_PURGE_URL = Url 'drill_purge' 'aegis_retention'
-    foreach ($t in 'market', 'account-delete', 'purge', 'teammates', 'training-sync', 'account-safety', 'offers', 'staff', 'trust', 'payments', 'checkout', 'booking-rules', 'refunds', 'records', 'google') {
+    foreach ($t in 'market', 'account-delete', 'purge', 'teammates', 'training-sync', 'account-safety', 'offers', 'staff', 'trust', 'payments', 'checkout', 'booking-rules', 'refunds', 'records', 'google', 'push') {
         if ($t -eq 'booking-rules') {
             # The CHECK needs an existing profile from the preceding checkout fixture.
             Expect-Denied drill_app "UPDATE coach_profiles SET booking_mode='x'"
         }
-        if ($t -in 'booking-rules','refunds','records','google') {
+        if ($t -in 'booking-rules','refunds','records','google','push') {
             $previousRegister = $env:AEGIS_REGISTER_PER_HOUR
             $previousWrites = $env:AEGIS_WRITES_PER_MIN
             $env:AEGIS_REGISTER_PER_HOUR = '10'
             $env:AEGIS_WRITES_PER_MIN = '150'
         }
         if ($t -eq 'google') { $env:AEGIS_GOOGLE = 'fake'; $env:AEGIS_LOGIN_PER_15_MIN = '60'; $env:AEGIS_TEST_CHECKOUT_DB = $db }
+        $pushKeys = $null
+        if ($t -eq 'push') { . "$root\scripts\push-test-env.ps1"; $pushKeys = Set-PushTestEnv; $env:AEGIS_TEST_CHECKOUT_DB = $db }
         if ($t -in 'checkout','booking-rules','refunds','records') {
             $env:AEGIS_PAYMENTS = 'fake'
             $env:AEGIS_TEST_CHECKOUT_DB = $db
@@ -143,7 +148,7 @@ try {
         try {
             $server = Start-Server
         } finally {
-            if ($t -in 'booking-rules','refunds','records','google') {
+            if ($t -in 'booking-rules','refunds','records','google','push') {
                 $env:AEGIS_REGISTER_PER_HOUR = $previousRegister
                 $env:AEGIS_WRITES_PER_MIN = $previousWrites
             }
@@ -155,6 +160,7 @@ try {
         Pop-Location
         Stop-Server $server; $server = $null
         Remove-Item Env:AEGIS_PAYMENTS,Env:AEGIS_TEST_CHECKOUT_DB,Env:AEGIS_GOOGLE,Env:AEGIS_LOGIN_PER_15_MIN -ErrorAction SilentlyContinue
+        if ($pushKeys) { Clear-PushTestEnv $pushKeys }
         if ($code -ne 0) { throw "$t failed under least-privilege roles" }
     }
 

@@ -81,8 +81,9 @@ export async function marketAPI(action,input={}) {
   const label=Capacitor.getPlatform()==='ios'?'iPhone':'Android phone';
   // google_finish may sign in (needs a device label) or confirm the current session (needs the bearer).
   const body=action==='google_finish'?{...input,label}:input;
-  const {status,data}=signIn?await marketRequest(action,{...input,label}):
-    await withSession(bearer=>marketRequest(action,body,bearer),action);
+  const {status,data}=await (signIn?marketRequest(action,{...input,label}):
+    withSession(bearer=>marketRequest(action,body,bearer),action))
+    .catch(()=>{throw new Error('Could not reach the marketplace.');});
   if (action==='logout' && status===401 && !token) return {};
   if(status!==200) throw new Error(data?.error || 'Could not reach the marketplace.');
   if (typeof data?.token==='string') {
@@ -113,9 +114,12 @@ export async function askClaude(body) {
     url: AEGIS_API_URL + '/api/chat', data: body, connectTimeout: 6000, readTimeout: 30000,
     headers: {...headers(bearer),'x-aegis-device':value},
   }));
+  if (res.status === 401) throw new Error('Sign in to use cloud replies.');
   if (res.status !== 200 || !res.data?.text) throw new Error('Cloud reply unavailable.');
   return res.data.text;
 }
+
+export const canDownload = false;
 
 export function draftStorage() {
   return window.localStorage;
@@ -147,10 +151,34 @@ if (Capacitor.getPlatform() === 'android') {
   App.addListener('backButton', () => {
     if (!document.dispatchEvent(new Event('aegis-back', { cancelable: true }))) return;
     const back = document.querySelector('#back');
-    if (back.hidden) App.minimizeApp();
+    if (back.hidden || !back.getClientRects().length) App.minimizeApp();
     else back.click();
   });
 }
+
+// The bundled legal pages have no address a browser could open, so show them in the app.
+document.addEventListener('click', async event => {
+  const link = event.target.closest?.('a[href]');
+  const page = link?.getAttribute('href').match(/^(?:\.\/)?((?:terms|privacy|rules|refunds|grievance)\.html)$/)?.[1];
+  if (!page) return;
+  event.preventDefault();
+  const html = await (await fetch('./' + page)).text();
+  const main = new DOMParser().parseFromString(html, 'text/html').querySelector('main');
+  main.querySelector('header').remove();
+  let dialog = document.querySelector('#legal-page');
+  if (!dialog) {
+    dialog = Object.assign(document.createElement('dialog'), { id: 'legal-page', className: 'ds-sheet' });
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+  dialog.setAttribute('aria-label', main.querySelector('h1').textContent);
+  const close = Object.assign(document.createElement('button'), { className: 'ds-btn', textContent: 'Close', type: 'button' });
+  close.onclick = () => dialog.close();
+  const style = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: './legal.css' });
+  dialog.replaceChildren(style, close, main);
+  dialog.scrollTop = 0;
+});
 
 // Google sign-in runs in the system browser (Google blocks it inside app web views)
 // and returns through the app.aegis.play://google link with a one-time ticket.

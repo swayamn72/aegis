@@ -9,7 +9,7 @@ test('blue Aegi sleeps from 23:00 until 05:00 local time',()=>{
 
 test('other mascot choices keep their colour day and night',()=>{
   for (const mascot of ['red','orange','yellow']) {
-    for (const hour of [1,13]) assert.equal(pose(mascot,hour),'./aegi-'+mascot+'.png');
+    for (const hour of [1,13]) assert.equal(pose(mascot,hour),'./aegi-'+mascot+'.webp');
   }
 });
 

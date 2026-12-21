@@ -1,9 +1,10 @@
-import {marketAPI as api, socketURL, coachDrafts, openExternalSignIn} from './storage.js';
+import {marketAPI as api, socketURL, coachDrafts, openExternalSignIn, canDownload} from './storage.js';
 import {mountDirectory} from './coaches.js';
 import {mountApplication,mountRequests} from './coach-tools.js';
 import {mountSessionChat,chatBubble} from './session-chat.js';
 import {icon,noticeDot,checkNotices} from './offers.js';
 import {enter} from './motion.js';
+import {renewAlerts} from './push.js';
 
 for (const name of ['coaches','coach-tools','session-chat']) {
   const link=document.createElement('link');
@@ -140,6 +141,7 @@ export function mountMarket(root,profile,{start}={}) {
     if (closed) return;
     leave?.();
     checkNotices(api,user);
+    renewAlerts(api,user?.adult===false?null:user?.username).catch(()=>{}); // Home tries again.
     const fresh=document.createElement('div');
     panel.replaceWith(fresh);
     panel=fresh;
@@ -299,6 +301,7 @@ export function mountMarket(root,profile,{start}={}) {
       const status=target.querySelector('[role=status]');
       const saved=target.querySelector('input');
       const text=recoveryText(user.username,codes);
+      download.hidden=!canDownload;
       copy.onclick=async ()=>{
         try {
           await navigator.clipboard.writeText(text);
@@ -345,7 +348,9 @@ export function mountMarket(root,profile,{start}={}) {
           event.preventDefault();
           submit.disabled=cancel.disabled=true;
           try { await googleStart('confirm',{},'codes'); }
-          catch (error) { errorMessage(error.message); submit.disabled=cancel.disabled=false; }
+          catch (error) { errorMessage(error.message); }
+          // On phones the app stays open behind the browser.
+          finally { submit.disabled=cancel.disabled=false; }
         };
         return;
       }
@@ -518,7 +523,10 @@ export function mountMarket(root,profile,{start}={}) {
       const password=form.elements.password.value;
       try {
         if (linked) { await api('google_unlink',{username,password}); show(settings,'google-removed'); }
-        else await googleStart('link',{username,password},'link');
+        else {
+          await googleStart('link',{username,password},'link');
+          submit.disabled=cancel.disabled=false;
+        }
       } catch (error) {
         errorMessage(error.message);
         submit.disabled=cancel.disabled=false;
@@ -560,6 +568,7 @@ export function mountMarket(root,profile,{start}={}) {
     let part=downloadPart();
     download.onclick=async ()=>{
       downloadError.textContent='';
+      if (!canDownload) {status.textContent='Sign in to Aegis in a web browser to download your data.';return;}
       download.disabled=remove.disabled=true;
       try {
         part=await downloadData(username,status,part);
@@ -607,7 +616,8 @@ export function mountMarket(root,profile,{start}={}) {
       if (form.dataset.google==='start') {
         submit.disabled=cancel.disabled=true;
         try { await googleStart('confirm',{},'delete'); }
-        catch (error) { errorMessage(error.message); submit.disabled=cancel.disabled=false; }
+        catch (error) { errorMessage(error.message); }
+        finally { submit.disabled=cancel.disabled=false; }
         return;
       }
       submit.disabled=cancel.disabled=remove.disabled=true;
@@ -647,7 +657,7 @@ export function mountMarket(root,profile,{start}={}) {
     show(target=>{
       let mode='login';
       target.className='ds-card account-form';
-      target.innerHTML=`<div class="ds-aegi"><img src="./aegi.png" alt=""></div><form>
+      target.innerHTML=`<div class="ds-aegi"><img src="./aegi.webp" alt=""></div><form>
         <h2>Sign in</h2>
         <p>One account for playing and coaching. Your training progress follows you on the web.</p>
         <p class="account-hint" hidden>Use 3–20 letters, numbers or underscores and a password of at least 10 characters.</p>
@@ -678,7 +688,8 @@ export function mountMarket(root,profile,{start}={}) {
         googleButton.disabled=true;
         googleError.textContent='';
         try { await googleStart('signin'); }
-        catch (error) { googleError.textContent=error.message; googleButton.disabled=false; }
+        catch (error) { googleError.textContent=error.message; }
+        finally { googleButton.disabled=false; }
       };
       function change(action) {
         mode=action;

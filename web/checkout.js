@@ -65,6 +65,7 @@ export async function checkout({api,mode,tag,offer,slot,form,message,openRequest
   policy.rel='noopener';
   const fake=element('div',null,'ds-card ds-stack');
   const pay=button((order.request?'Reserve ':'Pay ')+money(order.amount/100),launch,'primary');
+  const opened=Date.now();
   let finished=false, confirming=false, polling=false, gateway;
   header.append(element('h2','Checkout','ds-title'),button('Close',()=>close()));
   body.append(header,element('strong',offer.title));
@@ -83,8 +84,19 @@ export async function checkout({api,mode,tag,offer,slot,form,message,openRequest
   dialog.showModal();
   const timer=setInterval(poll,3000);
 
-  function close(text='') {
+  // The phone's Back button closes the payment window, not the whole screen.
+  function back(event) {
+    if (!gateway) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    gateway.close();
+    resume();
+  }
+  document.addEventListener('aegis-back',back,true);
+
+  function close(text=confirming?'Your payment is still being confirmed. Check My bookings before paying again.':'') {
     if (finished) return;
+    document.removeEventListener('aegis-back',back,true);
     finished=true;
     clearInterval(timer);
     gateway?.close();
@@ -96,15 +108,15 @@ export async function checkout({api,mode,tag,offer,slot,form,message,openRequest
   function update(result) {
     if (finished) return;
     if (result.state==='booked') {
-      close();
+      close('');
       openRequests({id:result.requestId,invoice:result.invoice});
     } else if (result.state==='pending') {
-      close();
+      close('');
       openRequests({id:result.requestId,confirmation:requestText(order.amount,tag)});
     } else if (result.state==='slot_taken') close(result.message?
       result.message+' '+releaseText(order.amount,result.returnBy):returnText(result.returnBy));
     else if (result.review) close('Your payment needs review. Please contact Aegis before paying again.');
-    else if (result.state==='failed') close('Payment failed. Please try again.');
+    else if (result.state==='failed') close('Payment failed. Any money taken is returned automatically. Please try again.');
     else if (result.state==='voided') close(result.returnBy?releaseText(order.amount,result.returnBy):'Payment voided. The booking was cancelled.');
     else if (result.processing || confirming) {
       pay.disabled=true;
@@ -153,6 +165,8 @@ export async function checkout({api,mode,tag,offer,slot,form,message,openRequest
     }
   }
   async function launch() {
+    // The server closes unpaid orders after 30 minutes. Don't take money for one about to close.
+    if (Date.now()-opened>20*60000) return close('This checkout expired. Please start again.');
     pay.disabled=true;
     error.textContent='';
     if (mode==='fake') {

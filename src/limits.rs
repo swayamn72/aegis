@@ -16,6 +16,8 @@ static LIMITS: LazyLock<Limits> = LazyLock::new(|| {
         setting("AEGIS_REGISTER_PER_HOUR", 5),
         setting("AEGIS_LOGIN_PER_15_MIN", 10),
         setting("AEGIS_WRITES_PER_MIN", 60),
+        setting("AEGIS_REQUESTS_PER_MIN", 1200),
+        setting("AEGIS_GUESTS_PER_HOUR", 60),
     )
 });
 
@@ -40,6 +42,17 @@ fn client_ip(peer: IpAddr, headers: &HeaderMap, trust_proxy: bool) -> IpAddr {
         .and_then(|v| v.rsplit(',').next()?.trim().parse().ok())
         .unwrap_or(peer)
         .to_canonical()
+}
+
+// One home or phone gets a whole /64 of IPv6 addresses, so count it as one visitor.
+fn bucket(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => {
+            let [a, b, c, d, ..] = v6.segments();
+            std::net::Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0).into()
+        }
+        v4 => v4,
+    }
 }
 
 #[derive(Default)]
@@ -105,20 +118,25 @@ struct Limits {
     login_name: Limiter,
     write_ip: Limiter,
     write_session: Limiter,
+    api_ip: Limiter,
+    guest_ip: Limiter,
 }
 
 impl Limits {
-    fn new(register: u32, login: u32, writes: u32) -> Self {
+    fn new(register: u32, login: u32, writes: u32, requests: u32, guests: u32) -> Self {
         Self {
             register: Limiter::new(register, 3600),
             login_ip: Limiter::new(login, 900),
             login_name: Limiter::new(login, 900),
             write_ip: Limiter::new(writes, 60),
             write_session: Limiter::new(writes, 60),
+            api_ip: Limiter::new(requests, 60),
+            guest_ip: Limiter::new(guests, 3600),
         }
     }
 
     fn check(&self, op: &str, ip: IpAddr, name: &str, token: &str) -> Result<(), u64> {
+        let ip = bucket(ip);
         match op {
             "register" => self.register.charge(&ip.to_string())?,
             "login" => {
@@ -150,11 +168,36 @@ pub fn check(
     LIMITS.check(op, client_ip(peer, headers, *TRUST_PROXY), name, token)
 }
 
+/// Every API call, including reads and chat connections.
+pub fn api(peer: IpAddr, headers: &HeaderMap) -> Result<(), u64> {
+    LIMITS
+        .api_ip
+        .charge(&bucket(client_ip(peer, headers, *TRUST_PROXY)).to_string())
+}
+
+/// New guest profiles, each of which can later hold training data.
+pub fn guest(peer: IpAddr, headers: &HeaderMap) -> Result<(), u64> {
+    LIMITS
+        .guest_ip
+        .charge(&bucket(client_ip(peer, headers, *TRUST_PROXY)).to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const MINUTE: Duration = Duration::from_secs(60);
+
+    #[test]
+    fn one_ipv6_network_is_one_visitor() {
+        let limits = Limits::new(1, 1, 1, 1, 1);
+        let hit = |ip: &str| limits.check("register", ip.parse().unwrap(), "", "");
+        assert!(hit("2001:db8:1:2::1").is_ok());
+        assert!(hit("2001:db8:1:2:ffff::9").is_err());
+        assert!(hit("2001:db8:1:3::1").is_ok());
+        assert!(hit("192.0.2.1").is_ok());
+        assert!(hit("192.0.2.2").is_ok());
+    }
 
     #[test]
     fn independent_windows_round_up_and_do_not_slide() {
@@ -191,7 +234,7 @@ mod tests {
 
     #[test]
     fn registration_and_login_have_independent_ip_and_name_limits() {
-        let limits = Limits::new(1, 1, 1);
+        let limits = Limits::new(1, 1, 1, 9, 9);
         let a = [192, 0, 2, 1].into();
         let b = [192, 0, 2, 2].into();
         assert!(limits.check("register", a, "One", "").is_ok());
@@ -204,7 +247,7 @@ mod tests {
 
     #[test]
     fn writes_share_limits_across_actions_and_reads_are_free() {
-        let limits = Limits::new(1, 1, 2);
+        let limits = Limits::new(1, 1, 2, 9, 9);
         let a = [192, 0, 2, 1].into();
         let b = [192, 0, 2, 2].into();
         assert!(limits.check("apply", a, "", "first").is_ok());

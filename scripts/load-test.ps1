@@ -24,7 +24,7 @@ try {
     $testUrl = [UriBuilder]::new($url)
     $testUrl.Path = $dbName
     $env:DATABASE_URL = $testUrl.Uri.AbsoluteUri
-    $env:AEGIS_PORT = '4197'
+    $env:AEGIS_PORT = '4197'; $env:AEGIS_REQUESTS_PER_MIN = '10000000'
     $env:AEGIS_LOAD_BASE = 'http://127.0.0.1:4197'
     Write-Host "Load test using $binPath"
     $server = Start-Process -FilePath $binPath -WorkingDirectory $root -WindowStyle Hidden -PassThru

@@ -8,6 +8,7 @@
   },
   "plugins": {
     "LocalNotifications": { "presentationOptions": ["alert", "sound"] },
+    "PushNotifications": { "presentationOptions": [] },
     "SystemBars": {
       "style": "DARK",
       "insetsHandling": "css"

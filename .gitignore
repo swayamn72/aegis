@@ -1,5 +1,10 @@
 /target/
 /.aegis/
+# Alert keys and the Firebase app file stay out of the public repo.
+*.p8
+*.pem
+google-services.json
+GoogleService-Info.plist
 /dist/
 /node_modules/
 .env
