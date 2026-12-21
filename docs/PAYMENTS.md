@@ -16,13 +16,14 @@ below is built and tested first in **test mode, switched off by default**.
    coach's agreement to coach it.
 2. The player picks an offer (and a slot) and goes straight to payment. No
    request, no acceptance step.
-3. Opening checkout **locks the slot for 10 minutes** for that player. Others
+3. Opening checkout **locks the slot for 6 minutes** for that player, with a
+   visible countdown. Closing checkout or a failed payment frees it at once. Others
    see it as "being booked". The lock is a row in `reserved_slots` with
    `hold_until`; the existing overlap constraint still prevents double booking.
 4. **First to pay wins.** On payment the lock becomes the booking. If checkout
    is abandoned or fails, the lock expires and the slot reopens.
 5. Late payments are prevented rather than refunded:
-   - Razorpay Checkout closes itself after 8 minutes, inside the 10-minute lock.
+   - Razorpay Checkout closes itself after 5 minutes, inside the 6-minute lock.
    - Every payment is authorised first and **captured only after the server
      confirms the slot is still this player's**. If it is not, the
      authorisation is released instead of captured and refunded, so no
@@ -66,7 +67,7 @@ For coaches who want to vet players (for example team scrims):
 | Provider | Razorpay Route first; Cashfree Easy Split as a second adapter |
 | Fees | 5% player + 15% seller, unchanged |
 | GST on Aegis fees | Included in the fee (player sees one price) |
-| Checkout slot lock | 10 minutes |
+| Checkout | Closes after 5 minutes; slot lock 6 minutes |
 | Player cancels 24h+ before | Refund everything except the 5% player fee |
 | Player cancels under 24h | 50% refund; coach gets the other 50% minus 15% |
 | Coach cancels / upheld no-show | Full refund, coach strike |
@@ -125,7 +126,7 @@ For coaches who want to vet players (for example team scrims):
 ## Phase 3: instant checkout
 
 - Server-side "start checkout": checks capacity, one-booking rule and the slot,
-  creates the 10-minute lock and the Razorpay order in one step.
+  creates the 6-minute lock and the Razorpay order in one step.
 - Razorpay Checkout opens on the page (web script; in the apps the same page
   inside the WebView, or the Capacitor plugin).
 - Success callback: verify the signature server-side, but the
