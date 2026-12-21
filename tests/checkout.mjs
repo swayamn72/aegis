@@ -1,0 +1,132 @@
+// Run only through check-market -Test checkout or the disposable role drill.
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {setTimeout as wait} from 'node:timers/promises';
+
+assert.equal(process.env.AEGIS_PAYMENTS,'fake');
+const db=process.env.AEGIS_TEST_CHECKOUT_DB;
+assert.match(db,/^aegis_check_[0-9a-f]{32}$/);
+const drill=process.env.AEGIS_TEST_SQL_USER==='drill_admin';
+const sql=query=>execFileSync(process.env.ProgramFiles+'\\PostgreSQL\\18\\bin\\psql.exe',
+  ['-X','-h','127.0.0.1','-p',drill?'55490':'55483','-U',drill?'drill_admin':'aegis_dev',
+   '-d',db,'-v','ON_ERROR_STOP=1','-qtAc',query],{encoding:'utf8',windowsHide:true}).trim();
+
+const run=randomUUID().slice(0,8);
+const origin='http://127.0.0.1:4198';
+async function account(prefix) {
+  let cookie='';
+  const username=prefix+run;
+  const api=async(action,input={},expected=200)=>{
+    const response=await fetch(origin+'/api/market',{method:'POST',
+      headers:{'content-type':'application/json',origin,...(cookie && {cookie})},
+      body:JSON.stringify({action,...input})});
+    const set=response.headers.get('set-cookie');
+    if (set) cookie=set.split(';')[0];
+    const data=await response.json();
+    assert.equal(response.status,expected,action+' '+(data?.error||''));
+    return data;
+  };
+  await api('register',{username,password:randomUUID(),birthDate:'1995-05-05',acceptTerms:true});
+  return {username,api};
+}
+const seller=await account('Seller'),staff=await account('Staff'),a=await account('Alpha'),b=await account('Beta');
+sql(`INSERT INTO staff(account_id,added_at) SELECT id,0 FROM account_users WHERE username='${staff.username}'`);
+const hour=Math.ceil(Date.now()/3600000)*3600;
+const slots=Array.from({length:7},(_,i)=>hour+(i+1)*3600);
+await seller.api('apply',{game:'Arena',language:run,specialty:'Aim',bio:'Practice',achievement:'Finalist',slots});
+const coachId=(await seller.api('mine')).application.id;
+const offer={game:'moba',kind:'session',format:'solo',title:'Checkout practice',units:1,price:300};
+const offerId=(await seller.api('offer',offer)).id;
+const input={offerId,slot:slots[0]};
+const start=(who,i)=>who.api('checkout_start',{offerId,slot:slots[i]});
+const status=(who,{paymentId},code)=>who.api('checkout_status',{paymentId},code);
+const signed=(who,{paymentId})=>who.api('checkout_fake',{paymentId});
+const confirm=(who,sig,code)=>who.api('checkout_confirm',sig,code);
+const ledger=id=>sql(`SELECT status,request_id FROM payments WHERE id='${id}'`);
+const expire=id=>sql(`UPDATE coach_requests SET status='expired',expires=1 WHERE id='${id}'`);
+assert.equal((await a.api('detail',{coachId})).payable,false);
+for (const action of ['request','checkout_start']) {
+  assert.equal((await a.api(action,{coachId,...input},409)).error,'Not taking paid bookings yet');
+}
+assert.equal((await seller.api('payout_request')).kyc,'created');
+assert.equal(sql(`SELECT provider_account IS NULL FROM payout_accounts WHERE account_id='${coachId}'`),'t');
+await a.api('staff_payouts',{},403);
+const payout={id:coachId,kyc:'active',providerAccount:'acc_'+run+'ABC123'};
+await a.api('staff_payout',payout,403);
+await staff.api('staff_payout',{...payout,providerAccount:'acc_bad'},400);
+assert.ok((await staff.api('staff_payouts')).payouts.some(p=>p.id===coachId && p.kyc==='created'));
+await staff.api('staff_payout',payout);
+assert.equal((await seller.api('mine')).kyc,'active');
+assert.equal(sql(`SELECT count(*) FROM staff_actions WHERE action='payout' AND target_id='${coachId}'
+  AND staff_name='${staff.username}' AND detail='active'`),'1');
+assert.equal((await a.api('detail',{coachId})).payable,true);
+await a.api('request',{coachId,...input},409);
+const first=await start(a,0),late=await start(b,0);
+assert.equal(first.amount,31500);
+assert.equal(first.keyId,undefined);
+assert.equal(late.others,1);
+assert.equal((await status(a,first)).others,1);
+assert.equal(sql(`SELECT count(*) FROM reserved_slots WHERE account_id='${coachId}'`),'0');
+const sig=await signed(a,first);
+await confirm(a,{...sig,signature:'0'.repeat(64)},401);
+await confirm(b,sig,404);
+await status(b,first,404);
+assert.equal(ledger(first.paymentId),'created|');
+const paid=await confirm(a,sig);
+assert.equal(paid.state,'booked');
+assert.match(paid.invoice,/^AEG\//);
+assert.equal(ledger(first.paymentId),'captured|'+paid.requestId);
+assert.equal(sql(`SELECT status,price,player_fee,seller_fee FROM coach_requests WHERE id='${paid.requestId}'`),'accepted|300|15|45');
+assert.equal(sql(`SELECT count(*) FROM reserved_slots WHERE request_id='${paid.requestId}'`),'2');
+assert.equal((await status(b,late)).taken,true);
+const loss=await confirm(b,await signed(b,late));
+assert.equal(loss.state,'slot_taken');
+assert.ok(loss.returnBy>Date.now()/1000+10*86400);
+assert.equal(ledger(late.paymentId),'voided|');
+assert.equal((await status(b,late)).returnBy,loss.returnBy);
+assert.equal((await confirm(a,sig)).requestId,paid.requestId);
+assert.equal(sql(`SELECT status,amount,release_after FROM transfers WHERE payment_id='${first.paymentId}'`),
+  'held|25500|'+(slots[0]+3600+3*86400));
+assert.equal(sql(`SELECT number FROM fee_invoices WHERE payment_id='${first.paymentId}'`),paid.invoice);
+assert.equal((await a.api('mine')).requests.find(r=>r.id===paid.requestId).invoice,paid.invoice);
+assert.ok((await a.api('export')).payments.some(p=>p.id===first.paymentId && p.request_id===paid.requestId));
+await a.api('checkout_start',{offerId,slot:slots[1]},409);
+expire(paid.requestId);
+
+async function race(players,indices) {
+  const orders=await Promise.all(players.map((who,i)=>start(who,indices[i])));
+  const signatures=await Promise.all(players.map((who,i)=>signed(who,orders[i])));
+  const outcomes=await Promise.all(players.map((who,i)=>confirm(who,signatures[i])));
+  assert.deepEqual(outcomes.map(r=>r.state).sort(),['booked','slot_taken']);
+  assert.equal(sql(`SELECT count(*) FROM coach_requests WHERE coach_id='${coachId}' AND status='accepted'`),'1');
+  expire(outcomes.find(r=>r.state==='booked').requestId);
+}
+await race([a,b],[1,1]);
+await race([b,b],[2,3]);
+
+sql(`UPDATE coach_profiles SET pro_status='approved' WHERE account_id='${coachId}'`);
+const pack=(await seller.api('offer',{...offer,kind:'match_pack',units:4})).id;
+const purchase=await a.api('checkout_start',{offerId:pack});
+const receipt=await confirm(a,await signed(a,purchase));
+assert.equal(receipt.state,'booked');
+assert.equal(sql(`SELECT r.slot IS NULL,r.units_total,release_after-expires FROM coach_requests r
+  JOIN payments p ON p.request_id=r.id JOIN transfers t ON t.payment_id=p.id
+  WHERE r.id='${receipt.requestId}'`),'t|4|259200');
+
+const failed=await start(b,4);
+assert.equal((await b.api('checkout_fake',{paymentId:failed.paymentId,fail:true})).state,'failed');
+const abandoned=await start(b,5);
+// Backdate a copy at insertion. The immutable creation timestamp and all
+// production triggers stay enabled throughout the fixture.
+const stale=randomUUID();
+sql(`INSERT INTO payments SELECT (jsonb_populate_record(NULL::payments,to_jsonb(p) ||
+  jsonb_build_object('id','${stale}','provider_order','order_fake_${stale}','created',p.created-1900))).*
+  FROM payments p WHERE p.id='${abandoned.paymentId}'`);
+await staff.api('staff_suspend',{username:seller.username,reason:'Checkout fixture'});
+await b.api('checkout_start',{offerId,slot:slots[6]},409);
+const deadline=Date.now()+75000;
+while (Date.now()<deadline && ledger(stale)==='created|') await wait(1500);
+assert.equal(ledger(stale),'failed|');
+assert.equal(ledger(abandoned.paymentId),'created|');
+console.log('Passed payout onboarding, checkout races, signatures, held transfers, receipts, export and abandonment.');

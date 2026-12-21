@@ -83,9 +83,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let server = Server::try_bind(&address)?.serve(service);
     live::start();
+    payments::start_worker();
     println!("Aegis is running at http://{address}");
     server.await?;
     Ok(())
+}
+
+fn content_policy(mode: payments::Mode) -> &'static str {
+    match mode {
+        payments::Mode::Off | payments::Mode::Fake => {
+            "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+        }
+        payments::Mode::Test => concat!(
+            "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; ",
+            "script-src 'self' https://checkout.razorpay.com; ",
+            "connect-src 'self' https://api.razorpay.com; ",
+            "frame-src 'self' https://checkout.razorpay.com https://api.razorpay.com"
+        ),
+    }
 }
 
 fn response(status: StatusCode, mime: &str, body: impl Into<Body>) -> Response<Body> {
@@ -96,14 +111,18 @@ fn response(status: StatusCode, mime: &str, body: impl Into<Body>) -> Response<B
         .header("X-Content-Type-Options", "nosniff")
         .header(
             "Content-Security-Policy",
-            "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+            content_policy(payments::payments_mode()),
         )
         .body(body.into())
         .unwrap()
 }
 
 async fn serve(req: Request<Body>, peer: IpAddr) -> Result<Response<Body>, Infallible> {
-    let result = if req.uri().path() == "/api/profile" {
+    let result = if req.uri().path() == "/webhooks/razorpay"
+        && payments::payments_mode() == payments::Mode::Test
+    {
+        Ok(payments::webhook(req).await)
+    } else if req.uri().path() == "/api/profile" {
         handle_profile(req).await
     } else if req.uri().path() == "/api/market" {
         market::route(req, peer).await
@@ -141,12 +160,11 @@ async fn serve_asset(path: &str) -> io::Result<Response<Body>> {
         | "grievance.html" => "text/html; charset=utf-8",
         "app.js" | "storage.js" | "dashboard.js" | "home.js" | "planner.js" | "assistant.js"
         | "training.js" | "homework.js" | "reminders.js" | "chat.js" | "coaches.js"
-        | "offers.js" | "coach-tools.js" | "session-chat.js" | "market.js" | "staff.js"
-        | "teammates.js" => "text/javascript; charset=utf-8",
+        | "checkout.js" | "offers.js" | "coach-tools.js" | "session-chat.js" | "market.js"
+        | "staff.js" | "teammates.js" => "text/javascript; charset=utf-8",
         "tokens.css" | "style.css" | "dashboard.css" | "home.css" | "coaches.css"
-        | "coach-tools.css" | "session-chat.css" | "teammates.css" | "staff.css" | "legal.css" => {
-            "text/css; charset=utf-8"
-        }
+        | "checkout.css" | "coach-tools.css" | "session-chat.css" | "teammates.css"
+        | "staff.css" | "legal.css" => "text/css; charset=utf-8",
         "logo.png" | "aegi.png" | "aegi-orange.png" | "aegi-yellow.png" | "aegi-red.png" => {
             "image/png"
         }
@@ -463,9 +481,27 @@ mod tests {
         assert_eq!(profile_id(&req), None);
     }
 
+    #[test]
+    fn only_test_mode_allows_the_checkout_frame() {
+        use payments::Mode;
+        let off = content_policy(Mode::Off);
+        assert_eq!(off, content_policy(Mode::Fake));
+        assert!(!off.contains("razorpay"));
+        let test = content_policy(Mode::Test);
+        assert!(test.contains("script-src 'self' https://checkout.razorpay.com;"));
+        assert!(test.contains("connect-src 'self' https://api.razorpay.com;"));
+        assert!(
+            test.ends_with(
+                "frame-src 'self' https://checkout.razorpay.com https://api.razorpay.com"
+            )
+        );
+    }
+
     #[tokio::test]
     async fn home_assets_have_their_expected_types_and_cache_policy() {
         for (path, mime) in [
+            ("/checkout.js", "text/javascript; charset=utf-8"),
+            ("/checkout.css", "text/css; charset=utf-8"),
             ("/staff.js", "text/javascript; charset=utf-8"),
             ("/staff.css", "text/css; charset=utf-8"),
             ("/legal.css", "text/css; charset=utf-8"),

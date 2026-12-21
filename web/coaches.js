@@ -363,6 +363,9 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
         offers.replaceChildren();
         reliabilityLine.replaceWith(reliability(detail));
         const choices=[];
+        const paid=detail.payments;
+        const unavailable=paid && !detail.payable;
+        const bookLabel=f=>'Book · '+money(f.price+fee(f.price,detail.fees.player));
         const focusAreas=[...new Set(detail.offers.flatMap(f=>f.focus))];
         line.textContent=focusAreas.map(label).join(' · ') || gameName(coach.game,games);
         line.hidden=!focusAreas.length && gameName(coach.game,games)===gameName(coach.offer_game||coach.game,games);
@@ -371,28 +374,30 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
           if (!list.length) continue;
           offers.append(node('h3',packs?'Play with a pro':'Coaching offers'));
           for (const f of list) {
-            const open=()=>book(coach,f,detail.fees,()=>{display();row.focus();});
-            const row=own?node('div'):action('',open);
+            const open=()=>book(coach,f,detail.fees,()=>{display();row.focus();},paid);
+            const row=own || unavailable?node('div'):action('',open);
             row.className='offer-card ds-card';
             const description=node('span',null,'offer-copy');
             description.append(node('strong',f.title),node('small',kinds[f.kind]+' · '+summary(f,games)));
             if (f.focus.length) description.append(node('small',f.focus.map(label).join(' · ')));
             if (f.description) description.append(node('span',f.description));
-            row.append(icon(kindIcons[f.kind]),description,node('strong',money(f.price)));
-            if (!own) row.append(icon('chevron-right'));
+            row.append(icon(kindIcons[f.kind]),description);
+            if (unavailable) description.append(node('small','Not taking paid bookings yet'));
+            row.append(node('strong',paid && !own && !unavailable?bookLabel(f):money(f.price)));
+            if (!own && !unavailable) row.append(icon('chevron-right'));
             offers.append(row);
             choices.push({f,open});
           }
         }
         if (!choices.length) offers.textContent='No active offers.';
-        else if (!own) {
+        else if (!own && !unavailable) {
           offers.append(node('small','A '+detail.fees.player+'% service fee applies to each offer.'));
           // Prefer the same offer the directory quoted, even on mixed profiles.
           const chosen=choices.find(({f})=>(f.kind==='match_pack')===pro && f.price===coach.price && f.game===coach.offer_game &&
             (!filters.kind || f.kind===filters.kind) && (!filters.format || f.format===filters.format) &&
             (!filters.focus || f.focus.includes(filters.focus))) || choices[0];
           footer.append(node('small',chosen.f.title+' · '+money(chosen.f.price)),
-            action('Book a session',chosen.open,'ds-btn primary'));
+            action(paid?bookLabel(chosen.f):'Book a session',chosen.open,'ds-btn primary'));
         }
         reviews.append(node('h3','Player reviews'),ratingSummary(detail));
         const more=action('More reviews',async()=>{
@@ -426,13 +431,14 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
     loadDetail();
   }
 
-  function book(coach,f,fees,back) {
+  function book(coach,f,fees,back,paid) {
     const form=node('form',null,'dir-request');
     const amount=fee(f.price,fees.player);
     const review=f.kind==='gameplay_review';
-    const submit=node('button','Request booking','ds-btn primary');
+    const noSlot=paid?f.kind!=='session':review;
+    const submit=node('button',paid?'Continue to checkout':'Request booking','ds-btn primary');
     submit.type='submit';
-    submit.disabled=!review;
+    submit.disabled=!noSlot;
     const title=node('h2','Book a session');
     title.tabIndex=-1;
     const mini=node('div',null,'dir-head ds-card');
@@ -442,7 +448,10 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
     const choose=node('div',null,'dir-times ds-stack');
     const bill=node('section',null,'dir-bill ds-stack');
     form.append(action('Back to profile',back,'dir-back','arrow-left'),title,mini,choose,bill);
-    if (review) {
+    if (paid && noSlot) {
+      choose.append(node('h3',review?'Share your gameplay':'Schedule after purchase'),
+        node('p',review?'Send your recording link from My bookings after payment.':'Arrange times with the coach in My bookings.'));
+    } else if (review) {
       choose.append(node('h3','Share your gameplay'),node('p','No time slot needed. Once the coach accepts, open My bookings and send your YouTube, Twitch or Google Drive recording link.'));
     } else {
       choose.append(node('h3','Select a time'));
@@ -496,7 +505,7 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
     info.setAttribute('aria-controls',hint.id);
     service.firstElementChild.append(info);
     const note=node('div',null,'ds-aegi');
-    note.append(art('aegi.png'),node('div','No payment is taken yet. Your request will be sent to the coach for approval.','ds-bubble'));
+    note.append(art('aegi.png'),node('div',paid?'Opening checkout doesn’t reserve a slot.':'No payment is taken yet. Your request will be sent to the coach for approval.','ds-bubble'));
     const message=node('div',null,'dir-message ds-error');
     message.setAttribute('role','alert');
     bill.append(node('h3','Price breakdown'),line('Offer price',f.price),service,hint,
@@ -507,11 +516,16 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
       event.preventDefault();
       if (submit.disabled) return;
       if (!user) return message.replaceChildren(action('Sign in to book',()=>openAccount()));
-      const slot=review?null:Number(form.elements['dir-slot'].value);
+      const slot=noSlot?null:Number(form.elements['dir-slot'].value);
       const controls=form.querySelectorAll('input,select,.dir-back,button[type=submit]');
       controls.forEach(control=>control.disabled=true);
       message.textContent='';
       try {
+        if (paid) {
+          const {checkout}=await import('./checkout.js');
+          return await checkout({api,mode:paid,offer:f,slot,form,message,openRequests,
+            restore:()=>controls.forEach(control=>control.disabled=false)});
+        }
         const {id}=await api('request',{coachId:coach.id,offerId:f.id,revision:f.revision,slot});
         if (slot) requested.add(coach.id+':'+slot);
         if (form.isConnected) sent(id,coach.tag);

@@ -8,6 +8,13 @@ $pgBin = Join-Path $env:ProgramFiles 'PostgreSQL\18\bin'
 $binPath = (Resolve-Path -LiteralPath "$PSScriptRoot\..\target\debug\aegis.exe").Path
 $env:PGPASSWORD = ([uri]$env:DATABASE_URL).UserInfo.Split(':')[1]
 $env:AEGIS_PORT = '4198'
+if ($Test -eq 'checkout') {
+    $env:AEGIS_PAYMENTS = 'fake'
+    $env:AEGIS_LOCAL_HTTP = '1'
+    $env:AEGIS_TEST_CHECKOUT_DB = $dbName
+} else {
+    Remove-Item Env:AEGIS_PAYMENTS -ErrorAction SilentlyContinue
+}
 if (Get-NetTCPConnection -LocalPort 4198 -State Listen -ErrorAction SilentlyContinue) {throw 'Test port already occupied.'}
 & "$pgBin\createdb.exe" -h 127.0.0.1 -p 55483 -U aegis_dev $dbName
 if ($LASTEXITCODE -ne 0) {throw 'Could not create the isolated test database.'}
@@ -42,6 +49,7 @@ try {
             $p.WaitForExit()
         }
     }
+    Remove-Item Env:AEGIS_TEST_CHECKOUT_DB,Env:AEGIS_PAYMENTS -ErrorAction SilentlyContinue
     Remove-Item Env:AEGIS_TICKET_SECRET -ErrorAction SilentlyContinue
     if ($dbName -match '^aegis_check_[a-f0-9]{32}$') {
         & "$pgBin\dropdb.exe" -h 127.0.0.1 -p 55483 -U aegis_dev $dbName

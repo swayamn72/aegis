@@ -1,9 +1,19 @@
 use super::provider::*;
+use reqwest::{
+    Client, Method, StatusCode,
+    header::{AUTHORIZATION, HeaderValue},
+};
 use ring::hmac;
-use std::fmt;
+use serde_json::{Value, json};
+use std::{fmt, time::Duration};
 
 pub struct RazorpayProvider {
-    key_id: String,
+    pub(super) key_id: String,
+    client: Client,
+    auth: HeaderValue,
+    pub(super) expiry: i64,
+    #[cfg(test)]
+    base: String,
     checkout: hmac::Key,
     webhook: hmac::Key,
 }
@@ -16,16 +26,110 @@ impl fmt::Debug for RazorpayProvider {
 
 impl RazorpayProvider {
     pub(super) fn new(key_id: String, key: &[u8], webhook: &[u8]) -> Self {
+        let client = Client::builder()
+            .timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .build()
+            .expect("HTTP client");
+        let auth = client
+            .get("https://api.razorpay.com")
+            .basic_auth(
+                &key_id,
+                Some(std::str::from_utf8(key).expect("UTF-8 configuration")),
+            )
+            .build()
+            .expect("Basic authentication")
+            .headers()[AUTHORIZATION]
+            .clone();
         Self {
+            client,
+            auth,
+            expiry: 4320,
+            #[cfg(test)]
+            base: String::new(),
             key_id,
             checkout: hmac::Key::new(hmac::HMAC_SHA256, key),
             webhook: hmac::Key::new(hmac::HMAC_SHA256, webhook),
         }
     }
+
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Value,
+        refund: Option<&str>,
+    ) -> ProviderResult<Value> {
+        #[cfg(not(test))]
+        let base = "https://api.razorpay.com/v1";
+        #[cfg(test)]
+        let base = &self.base;
+        let mut req = self
+            .client
+            .request(method, format!("{base}/{path}"))
+            .header(AUTHORIZATION, self.auth.clone())
+            .json(&body);
+        if let Some(key) = refund {
+            req = req.header("X-Refund-Idempotency", key);
+        }
+        let mut res = req.send().await.map_err(|_| ProviderError::Unavailable)?;
+        let status = res.status();
+        if status == StatusCode::NOT_FOUND {
+            return Err(ProviderError::NotFound);
+        }
+        if status.is_server_error() || matches!(status.as_u16(), 408 | 429) {
+            return Err(ProviderError::Unavailable);
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = res.chunk().await.map_err(|_| ProviderError::Unavailable)? {
+            if bytes.len() + chunk.len() > 65536 {
+                return Err(ProviderError::InvalidResponse);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let data = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
+        if !status.is_success() {
+            let error = &data["error"];
+            let reason = error["reason"].as_str().unwrap_or_default();
+            let description = error["description"]
+                .as_str()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            return Err(
+                if reason == "payment_expired" || description.contains("payment has expired") {
+                    ProviderError::Expired
+                } else if reason == "payment_not_found" || description.contains("payment not found")
+                {
+                    ProviderError::NotFound
+                } else {
+                    ProviderError::Rejected
+                },
+            );
+        }
+        Ok(data)
+    }
+}
+
+pub(super) fn valid_id(id: &str) -> bool {
+    (1..=100).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+fn segment(id: &str) -> ProviderResult<&str> {
+    valid_id(id).then_some(id).ok_or(ProviderError::Rejected)
+}
+fn entity(v: &Value) -> ProviderResult<String> {
+    v["id"]
+        .as_str()
+        .filter(|s| valid_id(s))
+        .map(str::to_owned)
+        .ok_or(ProviderError::InvalidResponse)
 }
 
 // Only canonical lowercase hex is accepted. Compare the decoded tag in ring.
-fn verify(key: &hmac::Key, message: &[u8], signature: &str) -> ProviderResult<()> {
+pub(super) fn verify(key: &hmac::Key, message: &[u8], signature: &str) -> ProviderResult<()> {
     if message.is_empty()
         || signature.len() != 64
         || signature.bytes().any(|c| c.is_ascii_uppercase())
@@ -62,29 +166,88 @@ impl PaymentProvider for RazorpayProvider {
         verify(&self.webhook, body, signature)
     }
 
-    async fn create_order(&self, _: CreateOrder) -> ProviderResult<Order> {
-        Err(ProviderError::NotImplemented)
+    async fn create_order(&self, r: CreateOrder) -> ProviderResult<Order> {
+        let mut body = json!({"amount":r.amount,"currency":"INR","receipt":r.receipt,"notes":{"payment_id":r.receipt}});
+        if r.manual_capture {
+            body["payment"] = json!({"capture":"manual","capture_options":{"manual_expiry_period":self.expiry,"refund_speed":"normal"}});
+        }
+        Ok(Order {
+            order_id: entity(&self.send(Method::POST, "orders", body, None).await?)?,
+        })
     }
-    async fn capture(&self, _: Capture) -> ProviderResult<Payment> {
-        Err(ProviderError::NotImplemented)
+    async fn capture(&self, r: Capture) -> ProviderResult<Payment> {
+        let data = self
+            .send(
+                Method::POST,
+                &format!("payments/{}/capture", segment(&r.payment_id)?),
+                json!({"amount":r.amount,"currency":"INR"}),
+                None,
+            )
+            .await?;
+        if entity(&data)? != r.payment_id
+            || data["status"] != "captured"
+            || data["amount"] != r.amount
+            || data["currency"] != "INR"
+        {
+            return Err(ProviderError::InvalidResponse);
+        }
+        Ok(Payment {
+            payment_id: r.payment_id,
+        })
     }
-    async fn void(&self, _: Void) -> ProviderResult<Payment> {
-        Err(ProviderError::NotImplemented)
+    async fn void(&self, _: Void) -> ProviderResult<Voided> {
+        // Uncaptured authorisations expire automatically at the provider.
+        Ok(Voided { early: false })
     }
-    async fn refund(&self, _: Refund) -> ProviderResult<Refunded> {
-        Err(ProviderError::NotImplemented)
+    async fn refund(&self, r: Refund) -> ProviderResult<Refunded> {
+        let data = self
+            .send(
+                Method::POST,
+                &format!("payments/{}/refund", segment(&r.payment_id)?),
+                json!({"amount":r.amount,"speed":"normal"}),
+                Some(&r.idempotency_key),
+            )
+            .await?;
+        Ok(Refunded {
+            refund_id: entity(&data)?,
+        })
     }
     async fn create_linked_account(&self, _: CreateLinkedAccount) -> ProviderResult<LinkedAccount> {
         Err(ProviderError::NotImplemented)
     }
-    async fn create_held_transfer(&self, _: CreateHeldTransfer) -> ProviderResult<Transfer> {
-        Err(ProviderError::NotImplemented)
+    async fn create_held_transfer(&self, r: CreateHeldTransfer) -> ProviderResult<Transfer> {
+        let data=self.send(Method::POST,&format!("payments/{}/transfers",segment(&r.payment_id)?),
+            json!({"transfers":[{"account":r.account,"amount":r.amount,"currency":"INR","on_hold":true,
+            "on_hold_until":r.release_after,"notes":{"payment_id":r.payment_id}}]}),None).await?;
+        Ok(Transfer {
+            transfer_id: entity(&data["items"][0])?,
+        })
     }
-    async fn release_transfer(&self, _: ReleaseTransfer) -> ProviderResult<Transfer> {
-        Err(ProviderError::NotImplemented)
+    async fn release_transfer(&self, r: ReleaseTransfer) -> ProviderResult<Transfer> {
+        let data = self
+            .send(
+                Method::PATCH,
+                &format!("transfers/{}", segment(&r.transfer_id)?),
+                json!({"on_hold":false}),
+                None,
+            )
+            .await?;
+        Ok(Transfer {
+            transfer_id: entity(&data)?,
+        })
     }
-    async fn reverse_transfer(&self, _: ReverseTransfer) -> ProviderResult<Reversal> {
-        Err(ProviderError::NotImplemented)
+    async fn reverse_transfer(&self, r: ReverseTransfer) -> ProviderResult<Reversal> {
+        let data = self
+            .send(
+                Method::POST,
+                &format!("transfers/{}/reversals", segment(&r.transfer_id)?),
+                json!({"amount":r.amount}),
+                None,
+            )
+            .await?;
+        Ok(Reversal {
+            reversal_id: entity(&data)?,
+        })
     }
 }
 
@@ -153,17 +316,222 @@ mod tests {
         assert!(p.verify_webhook_signature(b"", &tag).is_err());
     }
 
+    fn stub_response(path: &str) -> (u16, Value) {
+        match path {
+            "/v1/orders" => (200, json!({"id":"order_1"})),
+            "/v1/payments/pay/capture" => (
+                200,
+                json!({"id":"pay","amount":10500,"currency":"INR","status":"captured"}),
+            ),
+            "/v1/payments/pay/transfers" => (200, json!({"items":[{"id":"trf"}]})),
+            "/v1/payments/missing/capture" => (404, Value::Null),
+            "/v1/payments/slow/capture" => (429, Value::Null),
+            "/v1/payments/down/capture" => (503, Value::Null),
+            "/v1/payments/expired/capture" => (400, json!({"error":{"reason":"payment_expired"}})),
+            "/v1/payments/bad/capture" => (400, json!({"error":{"description":"private"}})),
+            "/v1/payments/malformed/capture" => (200, Value::Null),
+            p if p.starts_with("/v1/outage/") => (502, json!({"error":{"description":"private"}})),
+            _ => (200, json!({"id":"result"})),
+        }
+    }
+
     #[tokio::test]
-    async fn cannot_move_money() {
+    async fn http_contract() {
+        use hyper::{
+            Body, Response, Server,
+            service::{make_service_fn, service_fn},
+        };
+        use std::convert::Infallible;
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        let server = Server::bind(&([127, 0, 0, 1], 0).into()).serve(make_service_fn(move |_| {
+            let tx = tx.clone();
+            async move {
+                Ok::<_, Infallible>(service_fn(move |req: hyper::Request<Body>| {
+                    let tx = tx.clone();
+                    async move {
+                        let (parts, body) = req.into_parts();
+                        let bytes = hyper::body::to_bytes(body).await.unwrap();
+                        let body: Value = serde_json::from_slice(&bytes).unwrap();
+                        let path = parts.uri.path().to_owned();
+                        let auth = parts
+                            .headers
+                            .get("authorization")
+                            .is_some_and(|a| a == "Basic Zml4dHVyZTpjaGVja291dC1maXh0dXJl");
+                        let key = parts.headers.get("x-refund-idempotency").cloned();
+                        tx.send((parts.method.to_string(), path.clone(), auth, key, body))
+                            .await
+                            .unwrap();
+                        let (status, data) = stub_response(&path);
+                        let res = Response::builder()
+                            .status(status)
+                            .body(Body::from(data.to_string()))
+                            .unwrap();
+                        Ok::<_, Infallible>(res)
+                    }
+                }))
+            }
+        }));
+        let mut p = fixture();
+        p.base = format!("http://{}/v1", server.local_addr());
+        p.expiry = 720;
+        let task = tokio::spawn(server);
+        let capture = |id: &str| Capture {
+            payment_id: id.into(),
+            amount: 10500,
+        };
         assert_eq!(
-            fixture()
-                .create_order(CreateOrder {
-                    amount: 10500,
-                    receipt: "r".into(),
-                    manual_capture: true
-                })
-                .await,
+            p.create_order(CreateOrder {
+                amount: 10500,
+                receipt: "ours".into(),
+                manual_capture: true
+            })
+            .await
+            .unwrap()
+            .order_id,
+            "order_1"
+        );
+        p.capture(capture("pay")).await.unwrap();
+        assert!(
+            !p.void(Void {
+                payment_id: "pay".into()
+            })
+            .await
+            .unwrap()
+            .early
+        );
+        assert_eq!(
+            p.refund(Refund {
+                payment_id: "pay".into(),
+                amount: 100,
+                idempotency_key: "ours".into()
+            })
+            .await
+            .unwrap()
+            .refund_id,
+            "result"
+        );
+        assert_eq!(
+            p.create_held_transfer(CreateHeldTransfer {
+                payment_id: "pay".into(),
+                account: "acc".into(),
+                amount: 8500,
+                release_after: 99
+            })
+            .await
+            .unwrap()
+            .transfer_id,
+            "trf"
+        );
+        p.release_transfer(ReleaseTransfer {
+            transfer_id: "trf".into(),
+        })
+        .await
+        .unwrap();
+        p.reverse_transfer(ReverseTransfer {
+            transfer_id: "trf".into(),
+            amount: 200,
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            p.create_linked_account(CreateLinkedAccount {
+                coach_id: "a".into()
+            })
+            .await,
             Err(ProviderError::NotImplemented)
         );
+        for (verb, path, expected) in [
+            (
+                "POST",
+                "orders",
+                json!({"amount":10500,"currency":"INR","receipt":"ours","notes":{"payment_id":"ours"},
+                "payment":{"capture":"manual","capture_options":{"manual_expiry_period":720,"refund_speed":"normal"}}}),
+            ),
+            (
+                "POST",
+                "payments/pay/capture",
+                json!({"amount":10500,"currency":"INR"}),
+            ),
+            (
+                "POST",
+                "payments/pay/refund",
+                json!({"amount":100,"speed":"normal"}),
+            ),
+            (
+                "POST",
+                "payments/pay/transfers",
+                json!({"transfers":[{"account":"acc","amount":8500,"currency":"INR",
+                "on_hold":true,"on_hold_until":99,"notes":{"payment_id":"pay"}}]}),
+            ),
+            ("PATCH", "transfers/trf", json!({"on_hold":false})),
+            ("POST", "transfers/trf/reversals", json!({"amount":200})),
+        ] {
+            let (method, url, auth, key, body) = rx.recv().await.unwrap();
+            assert!(auth);
+            assert_eq!(method, verb);
+            assert_eq!(url, format!("/v1/{path}"));
+            assert_eq!(
+                key.as_ref().map(|h| h.as_bytes()),
+                path.ends_with("refund").then_some(&b"ours"[..])
+            );
+            assert_eq!(body, expected);
+        }
+        use ProviderError::*;
+        for (id, error) in [
+            ("missing", NotFound),
+            ("slow", Unavailable),
+            ("down", Unavailable),
+            ("expired", Expired),
+            ("bad", Rejected),
+            ("malformed", InvalidResponse),
+            ("../escape", Rejected),
+        ] {
+            assert_eq!(p.capture(capture(id)).await, Err(error));
+        }
+        p.base.push_str("/outage");
+        assert_eq!(
+            p.create_order(CreateOrder {
+                amount: 100,
+                receipt: "ours".into(),
+                manual_capture: true
+            })
+            .await,
+            Err(Unavailable)
+        );
+        assert_eq!(
+            p.refund(Refund {
+                payment_id: "pay".into(),
+                amount: 100,
+                idempotency_key: "ours".into()
+            })
+            .await,
+            Err(Unavailable)
+        );
+        assert_eq!(
+            p.create_held_transfer(CreateHeldTransfer {
+                payment_id: "pay".into(),
+                account: "acc".into(),
+                amount: 85,
+                release_after: 99
+            })
+            .await,
+            Err(Unavailable)
+        );
+        assert_eq!(
+            p.release_transfer(ReleaseTransfer {
+                transfer_id: "trf".into()
+            })
+            .await,
+            Err(Unavailable)
+        );
+        assert_eq!(
+            p.reverse_transfer(ReverseTransfer {
+                transfer_id: "trf".into(),
+                amount: 85
+            })
+            .await,
+            Err(Unavailable)
+        );
+        task.abort();
     }
 }

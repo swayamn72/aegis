@@ -86,3 +86,5 @@
   .coach-tools .coach-form:not([novalidate]) { grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--s4); }
   .coach-form :is(.earnings,.focus-picks,label:has(textarea),.active-pick,button[type=submit]) { grid-column:1/-1; }
 }
+
+.coach-tools .order-receipt { color: var(--success); overflow-wrap: anywhere; }

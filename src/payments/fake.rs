@@ -1,5 +1,17 @@
 use super::provider::*;
+use ring::hmac;
 use std::sync::Mutex;
+
+fn local_key() -> hmac::Key {
+    hmac::Key::new(hmac::HMAC_SHA256, b"aegis-local-simulator")
+}
+
+pub(super) fn sign(order: &str, payment: &str) -> String {
+    hex::encode(hmac::sign(
+        &local_key(),
+        format!("{order}|{payment}").as_bytes(),
+    ))
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Call {
@@ -17,6 +29,7 @@ pub enum Call {
 
 #[derive(Default)]
 struct State {
+    attempts: usize,
     calls: Vec<Call>,
     fail_next: Option<Call>,
 }
@@ -36,20 +49,23 @@ impl FakeProvider {
     fn record(&self, call: Call) -> ProviderResult<usize> {
         let mut state = self.0.lock().unwrap();
         let fail = state.fail_next.as_ref() == Some(&call);
+        state.attempts += 1;
+        #[cfg(test)]
         state.calls.push(call);
         if fail {
             state.fail_next = None;
             return Err(ProviderError::SimulatedFailure);
         }
-        Ok(state.calls.len())
+        Ok(state.attempts)
     }
 }
 
 impl PaymentProvider for FakeProvider {
     async fn create_order(&self, request: CreateOrder) -> ProviderResult<Order> {
-        let id = self.record(Call::CreateOrder(request))?;
+        let receipt = request.receipt.clone();
+        self.record(Call::CreateOrder(request))?;
         Ok(Order {
-            order_id: format!("order_{id}"),
+            order_id: format!("order_fake_{receipt}"),
         })
     }
     async fn capture(&self, request: Capture) -> ProviderResult<Payment> {
@@ -57,10 +73,9 @@ impl PaymentProvider for FakeProvider {
         self.record(Call::Capture(request))?;
         Ok(Payment { payment_id })
     }
-    async fn void(&self, request: Void) -> ProviderResult<Payment> {
-        let payment_id = request.payment_id.clone();
+    async fn void(&self, request: Void) -> ProviderResult<Voided> {
         self.record(Call::Void(request))?;
-        Ok(Payment { payment_id })
+        Ok(Voided { early: false })
     }
     async fn refund(&self, request: Refund) -> ProviderResult<Refunded> {
         let id = self.record(Call::Refund(request))?;
@@ -78,7 +93,8 @@ impl PaymentProvider for FakeProvider {
         })
     }
     async fn create_held_transfer(&self, request: CreateHeldTransfer) -> ProviderResult<Transfer> {
-        let id = self.record(Call::CreateHeldTransfer(request))?;
+        let id = request.payment_id.clone();
+        self.record(Call::CreateHeldTransfer(request))?;
         Ok(Transfer {
             transfer_id: format!("trf_{id}"),
         })
@@ -95,18 +111,36 @@ impl PaymentProvider for FakeProvider {
         })
     }
 
-    // The fake simulates success or failure without retaining signatures or bodies.
-    fn verify_checkout_signature(&self, _: &str, _: &str, _: &str) -> ProviderResult<()> {
-        self.record(Call::VerifyCheckout).map(|_| ())
+    fn verify_checkout_signature(
+        &self,
+        order: &str,
+        payment: &str,
+        signature: &str,
+    ) -> ProviderResult<()> {
+        self.record(Call::VerifyCheckout)?;
+        super::razorpay::verify(
+            &local_key(),
+            format!("{order}|{payment}").as_bytes(),
+            signature,
+        )
     }
     fn verify_webhook_signature(&self, _: &[u8], _: &str) -> ProviderResult<()> {
-        self.record(Call::VerifyWebhook).map(|_| ())
+        Err(ProviderError::NotImplemented)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_signature_is_bound_to_one_payment() {
+        let fake = FakeProvider::default();
+        let tag = sign("a", "b");
+        assert_eq!(fake.verify_checkout_signature("a", "b", &tag), Ok(()));
+        assert!(fake.verify_checkout_signature("a", "c", &tag).is_err());
+        assert!(fake.verify_checkout_signature("c", "b", &tag).is_err());
+    }
 
     #[tokio::test]
     async fn records_attempts_and_fails_only_the_next_matching_call() {
@@ -124,7 +158,7 @@ mod tests {
         fake.fail_next(Call::Refund(refund.clone()));
         assert_eq!(
             fake.create_order(order.clone()).await.unwrap().order_id,
-            "order_1"
+            "order_fake_booking"
         );
         assert_eq!(
             fake.refund(refund.clone()).await,

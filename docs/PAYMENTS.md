@@ -104,7 +104,7 @@ For coaches who want to vet players (for example team scrims):
 
 ## Phase 1: foundations
 
-- `AEGIS_PAYMENTS=off|test|live` (default `off`). Keys come from the environment
+- `AEGIS_PAYMENTS=off|fake|test|live` (default `off`). Keys come from the environment
   or the protected credential store, never from the repo or the client.
 - A `PaymentProvider` trait in `src/payments/`: create order (capture now or
   authorise only), capture, void, verify signature, verify webhook, create held
@@ -133,25 +133,29 @@ For coaches who want to vet players (for example team scrims):
 
 ## Phase 2: coach payout setup
 
-- "Get paid" in coach tools: creates a Razorpay linked account and sends the
-  coach to Razorpay's hosted KYC (PAN, bank). Aegis stores no PAN or bank details.
-- Webhook `account.*` updates KYC status.
-- Paid offers can be published only with active KYC. Free offers keep working.
-- Settings: booking mode (instant / approve first) and capacity.
+- In the beta, coaches request payouts in **Get paid**. Staff create the linked
+  account in Razorpay's dashboard and send the hosted verification link. Never
+  collect PAN or bank details through Aegis.
+- Staff use **Payouts** to enter the linked account ID and update verification
+  status. Each change is audited. Only active accounts can take paid bookings.
+- Automated onboarding, account webhooks and booking preferences are deferred.
 
 ## Phase 3: instant checkout
 
-- Server-side "start checkout": checks capacity, the one-booking rule and that
-  the slot is still open, then creates a manual-capture Razorpay order. No lock.
+- Starting checkout checks eligibility, the one-booking rule and slot availability,
+  then creates a manual-capture Razorpay order. No slot is reserved.
 - Razorpay Checkout opens on the page (web script; in the apps the same page
   inside the WebView, or the Capacitor plugin).
-- Success callback: verify the signature server-side, but the
-  `payment.captured` webhook is the source of truth. Both are idempotent.
+- The signed checkout callback and signed payment webhooks share an idempotent
+  claim. A successful capture response or captured webhook confirms the order.
 - On authorisation: claim the slot in one transaction; claimed → capture, else void.
 - On capture: booking confirmed, transfer to the coach created
-  with `on_hold=true` and `release_after` = slot end + 3 days (packs: per unit).
-- Open checkouts poll the slot and close when it is taken; the background loop
-  voids stale authorisations and retries failed captures and voids.
+  with `on_hold=true`. Release is due three days after slot end for sessions
+  or three days after order expiry for packs, plans and reviews.
+- Open checkouts poll every three seconds. Every minute the server retries
+  outstanding captures and fails checkouts abandoned for over 30 minutes.
+  A transfer with an uncertain response stays pending for staff reconciliation
+  against Route. Replaying a transfer blindly could pay twice.
 - Checkout shows: price, 5% fee, total, "GST included", cancellation terms,
   link to the refund policy.
 
@@ -238,7 +242,23 @@ Separate from booking payments; built only if the owner chooses it.
 **Round 1 built.** Migration 0019 adds the ledger. Fee and refund maths,
 the fake provider and Razorpay signature checks are in place. Run
 `aegis payments-status` to check the mode. Payments default to off.
-This version refuses live mode. Provider HTTP calls, checkout and payout screens are still to come.
+This version refuses live mode.
+
+**Round 2 built.** Migration 0020 supports staff-assisted payouts, instant
+checkout, signature-verified Razorpay events, capture retries, held transfers
+and fee receipts. Use `AEGIS_PAYMENTS=fake` with `AEGIS_LOCAL_HTTP=1` only on
+a local development server. It needs no credentials. Run
+`scripts/check-market.ps1 -Test checkout` on a disposable database. The test
+mode uses the round 1 configuration. Only the public test key ID goes to Checkout.
+
+Razorpay early void remains a no-op until the provider confirms the API.
+For a lost race Aegis never requests capture. The return estimate adds ten
+calendar days to the manual capture timeout after authorisation. Configure
+`AEGIS_CAPTURE_EXPIRY_MINUTES` (default 4320). Verify the per-order capture
+options, expiry bounds, error codes and Route hold behaviour in the provider
+sandbox before release. An unexpected capture without a booking sets
+`payments.capture_review` for manual reconciliation. Automated refunds and
+hold release belong to round 4.
 
 1. Phase 1: foundations and refund maths (no UI).
 2. Phases 2 + 3: coach KYC and instant checkout, with the fake provider.

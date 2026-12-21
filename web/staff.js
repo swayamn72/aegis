@@ -178,17 +178,42 @@ export function mountStaff(root,api) {
     return card;
   }
 
+  function payout(item) {
+    const account=el('input','ds-input');
+    account.value=item.providerAccount || '';
+    account.placeholder='acc_…';
+    account.maxLength=18;
+    account.autocomplete='off';
+    account.setAttribute('aria-label','Razorpay linked account ID');
+    const state=el('select','ds-input');
+    state.setAttribute('aria-label','Payout status');
+    for (const kyc of ['pending','active','rejected','suspended']) {
+      const option=el('option','',label(kyc));
+      option.value=kyc;
+      option.selected=item.kyc===kyc;
+      state.append(option);
+    }
+    const save=button('Save payouts',()=>run(async()=>{
+      await api('staff_payout',{id:item.id,providerAccount:account.value.trim(),kyc:state.value});
+      await queue(5);
+      return 'Payouts updated for @'+item.username+'.';
+    }),'ds-btn primary');
+    return box('ds-card ds-stack staff-payout',row(el('strong','','@'+item.username),badge(label(item.kyc))),
+      muted(when(item.updated)),el('span','','Razorpay account ID'),account,el('span','','Status'),state,save);
+  }
+
   async function queue(tab) {
     const [op,field,render,empty]={
       1:['staff_pros','pros',application,'No pending applications.'],
       2:['staff_reports','reports',reportCard,'No open reports.'],
+      5:['staff_payouts','payouts',payout,'No payout requests.'],
       4:['staff_log','actions',audit,'No actions recorded.'],
     }[tab];
     const list=box(tab===4?'ds-card staff-log':'staff-grid');
     const more=button('Load more',()=>run(()=>load(next)));
     let next;
     async function load(cursor) {
-      const data=await api(op,{[tab===1?'after':'before']:cursor});
+      const data=await api(op,{[tab===1 || tab===5?'after':'before']:cursor});
       list.append(...data[field].map(render));
       if (!list.childElementCount) list.append(muted(empty));
       next=data.next;
@@ -264,6 +289,9 @@ export function mountStaff(root,api) {
       if (tab===3) return accounts(username);
       if (tab!==0) return queue(tab);
       const totals=await api('staff_overview');
+      if (totals.payments && bar.children.length===tabs.length) {
+        bar.append(button('Payouts',()=>open(5),'ds-chip'));
+      }
       const grid=box('staff-grid staff-metrics');
       for (const [key,title,symbol,to] of metrics) {
         const card=button('',()=>open(to),'ds-card staff-metric');
