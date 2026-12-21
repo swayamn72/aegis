@@ -100,6 +100,11 @@ BEGIN;
   GRANT INSERT, SELECT (provider, event_id) ON payment_events TO aegis_app;
   GRANT SELECT (payment_id, number) ON fee_invoices TO aegis_app;
   GRANT EXECUTE ON FUNCTION issue_fee_invoice(TEXT, BIGINT) TO aegis_app;
+  -- 0021. Approve-first requests, capacity limits, waitlists and notices.
+  GRANT UPDATE (booking_mode, max_per_day, max_per_week, max_active_orders) ON coach_profiles TO aegis_app;
+  GRANT UPDATE (capacity_loss) ON payments TO aegis_app;
+  GRANT SELECT, INSERT (coach, player, joined, expires), DELETE ON waitlist TO aegis_app;
+  GRANT SELECT, UPDATE (seen) ON notices TO aegis_app;
   -- 0012. Profiles, recruitment posts and chat read markers.
   GRANT UPDATE (achievements, links) ON player_cards TO aegis_app;
   GRANT SELECT, INSERT, UPDATE (expires) ON team_posts TO aegis_app;
@@ -131,6 +136,8 @@ BEGIN;
   GRANT SELECT (rating, revealed_at), UPDATE (revealed_at) ON reviews TO aegis_retention;
   GRANT SELECT (request_id, seller, player, rating, revealed_at), UPDATE (revealed_at) ON player_reviews TO aegis_retention;
   GRANT SELECT, UPDATE (processed_at), DELETE ON payment_events TO aegis_retention;
+  GRANT SELECT, UPDATE (expires), DELETE ON waitlist TO aegis_retention;
+  GRANT SELECT (id, created), UPDATE (created), DELETE ON notices TO aegis_retention;
   GRANT SELECT (review_count, rating_sum), UPDATE (review_count, rating_sum) ON coach_profiles TO aegis_retention;
   GRANT SELECT (id, username, username_key), UPDATE (created_at), DELETE ON account_users TO aegis_retention;
   GRANT SELECT (account_id, status, updated), UPDATE (updated), DELETE ON coach_profiles TO aegis_retention;

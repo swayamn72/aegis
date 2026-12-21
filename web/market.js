@@ -13,7 +13,7 @@ for (const name of ['coaches','coach-tools','session-chat']) {
 
 // Keep the cursor on a failed page so a write limit doesn't restart a long export.
 function downloadPart(after=null,number=1) {
-  return {after,number,size:0,pages:0,parts:{requests:[],messages:[],reports:[],reviews:[],blocks:[],team_invites:[],team_messages:[],team_posts:[],offers:[]}};
+  return {after,number,size:0,pages:0,parts:{requests:[],messages:[],reports:[],reviews:[],blocks:[],team_invites:[],team_messages:[],team_posts:[],offers:[],payments:[],refunds:[],waitlist:[],notices:[]}};
 }
 
 async function downloadData(username,status,part) {
