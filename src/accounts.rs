@@ -586,9 +586,16 @@ fn export_cursor<'a>(
     let valid = if numeric {
         s.parse::<i64>().is_ok_and(|n| n > 0 && n.to_string() == s)
     } else {
-        // Each order can contribute two rows. Seek by UUID plus review direction.
+        // A refund cursor identifies the payment and optionally its last refund.
+        // Each order can contribute two reviews. Seek by UUID plus direction.
         let key = if field == "reviews" && s.len() == 37 {
             s.strip_suffix(['0', '1']).ok_or(BAD_CURSOR)?
+        } else if field == "refunds" && s.len() == 72 {
+            let (payment, refund) = s.split_at_checked(36).ok_or(BAD_CURSOR)?;
+            if !Uuid::parse_str(payment).is_ok_and(|u| u.to_string() == payment) {
+                return Err(BAD_CURSOR);
+            }
+            refund
         } else {
             s
         };
@@ -602,7 +609,12 @@ fn export_page(mut rows: Vec<(String, Value)>, field: &str, next: &mut Value) ->
         rows.truncate(PAGE);
         next[field] = Value::String(rows[PAGE - 1].0.clone());
     }
-    Value::Array(rows.into_iter().map(|(_, data)| data).collect())
+    // Empty refund probes count towards the work limit but contain no export data.
+    Value::Array(
+        rows.into_iter()
+            .filter_map(|(_, data)| (field != "refunds" || !data.is_null()).then_some(data))
+            .collect(),
+    )
 }
 
 pub async fn export(db: &PgPool, id: &str, body: &Value) -> Outcome {
@@ -636,6 +648,36 @@ pub async fn export(db: &PgPool, id: &str, body: &Value) -> Outcome {
     for (field, query) in [
         ("offers","SELECT id,to_jsonb(f)-'seller'-'legacy_price' FROM offers f
            WHERE seller=$1 AND id>$2 ORDER BY id LIMIT $3"),
+        ("payments",
+         "WITH records AS NOT MATERIALIZED (
+            SELECT id,request_id,player,coach,title,total,price,player_fee,seller_fee,coach_share,
+                   aegis_fee,gst_in_fee,refunded,status,created,updated FROM payments
+          )
+          SELECT p.id,jsonb_build_object('id',p.id,'request_id',p.request_id,'title',p.title,
+            'role',CASE WHEN p.player=$1 THEN 'player' ELSE 'coach' END,
+            'total',p.total,'price',p.price,'player_fee',p.player_fee,'seller_fee',p.seller_fee,
+            'coach_share',p.coach_share,'aegis_fee',p.aegis_fee,'gst_in_fee',p.gst_in_fee,
+            'refunded',p.refunded,'status',p.status,'created',p.created,'updated',p.updated)
+          FROM (
+            (SELECT * FROM records WHERE player=$1 AND id>$2 ORDER BY id LIMIT $3)
+            UNION ALL
+            (SELECT * FROM records WHERE coach=$1 AND id>$2 ORDER BY id LIMIT $3)
+            ORDER BY id LIMIT $3
+          ) p ORDER BY p.id"),
+        // Bound both payment seeks and refund probes even for sparse refund histories.
+        ("refunds",
+         "SELECT p.id||coalesce(r.id,''), CASE WHEN r.id IS NULL THEN 'null'::jsonb ELSE
+            jsonb_build_object('id',r.id,'payment_id',p.id,'title',p.title,'amount',r.amount,
+                'reason',r.reason,'status',r.status,'created',r.created,'updated',r.updated) END
+          FROM (
+            (SELECT id,title FROM payments WHERE player=$1 AND id>=left($2,36) AND id<>$2 ORDER BY id LIMIT $3)
+            UNION ALL
+            (SELECT id,title FROM payments WHERE coach=$1 AND id>=left($2,36) AND id<>$2 ORDER BY id LIMIT $3)
+            ORDER BY id LIMIT $3
+          ) p LEFT JOIN LATERAL (
+            SELECT id,amount,reason,status,created,updated FROM refunds WHERE payment_id=p.id
+              AND id>CASE WHEN p.id=left($2,36) THEN substr($2,37) ELSE '' END ORDER BY id LIMIT $3
+          ) r ON true ORDER BY p.id,r.id LIMIT $3"),
         ("requests",
          "SELECT r.id, (to_jsonb(r)-'coach_id'-'player_id'-'review_pending') || jsonb_build_object('coach',c.username,'player',p.username)
           FROM (
@@ -1089,6 +1131,13 @@ mod tests {
             Ok(Some("9223372036854775807"))
         );
         assert_eq!(export_cursor(&after, "me", "blocks"), Ok(None));
+        let pair = format!("{uid}{uid}");
+        let refund_page = json!({"account":"me","refunds":pair});
+        assert_eq!(
+            export_cursor(&refund_page, "me", "refunds"),
+            Ok(Some(pair.as_str()))
+        );
+        assert_eq!(export_cursor(&refund_page, "me", "payments"), Ok(None));
         assert_eq!(export_cursor(&after, "other", "requests"), Err(BAD_CURSOR));
         assert_eq!(export_cursor(&Value::Null, "me", "reports"), Ok(Some("0")));
         for bad in [

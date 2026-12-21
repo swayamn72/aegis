@@ -41,7 +41,7 @@ impl Cutoffs {
 }
 
 // Identifiers and predicates are fixed here. Bind only the cutoff and batch size.
-// verification_log has no primary key. Its ctid is used within one statement.
+// Use ctid within one statement for tables without a single-column primary key.
 const SESSIONS: &str = "expires_at <= $1";
 const FAILURES: &str = "locked_until <= $1 AND updated_at < $1::bigint - 15 * 60";
 const HOLDS: &str = "release_at <= $1";
@@ -345,6 +345,13 @@ pub async fn purge(db: &PgPool, preview: bool) -> Result<Value, sqlx::Error> {
             c.now,
         ),
         ("verification_log", "ctid", "changed_at", LOG, c.now),
+        (
+            "payment_events",
+            "ctid",
+            "received_at",
+            "received_at < $1",
+            c.now - 180 * DAY,
+        ),
         ("ai_usage", "actor", "day", USAGE, c.usage),
         ("player_devices", "id", "updated_at", DEVICES, c.devices),
         ("team_invites", "id", TEAM_END, &ended, c.team_invites),
