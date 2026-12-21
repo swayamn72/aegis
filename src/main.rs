@@ -7,6 +7,7 @@ mod market;
 mod profile;
 mod reports;
 mod retention;
+mod staff;
 mod teammates;
 mod training;
 
@@ -127,11 +128,12 @@ async fn serve_asset(path: &str) -> io::Result<Response<Body>> {
         "index.html" => "text/html; charset=utf-8",
         "app.js" | "storage.js" | "dashboard.js" | "home.js" | "planner.js" | "assistant.js"
         | "training.js" | "homework.js" | "reminders.js" | "chat.js" | "coaches.js"
-        | "offers.js" | "coach-tools.js" | "session-chat.js" | "market.js" | "teammates.js" => {
-            "text/javascript; charset=utf-8"
+        | "offers.js" | "coach-tools.js" | "session-chat.js" | "market.js" | "staff.js"
+        | "teammates.js" => "text/javascript; charset=utf-8",
+        "tokens.css" | "style.css" | "dashboard.css" | "home.css" | "coaches.css"
+        | "coach-tools.css" | "session-chat.css" | "teammates.css" | "staff.css" => {
+            "text/css; charset=utf-8"
         }
-        "tokens.css" | "style.css" | "dashboard.css" | "home.css" | "coaches.css" | "coach-tools.css"
-        | "session-chat.css" | "teammates.css" => "text/css; charset=utf-8",
         "logo.png" | "aegi.png" | "aegi-orange.png" | "aegi-yellow.png" | "aegi-red.png" => {
             "image/png"
         }
@@ -451,6 +453,8 @@ mod tests {
     #[tokio::test]
     async fn home_assets_have_their_expected_types_and_cache_policy() {
         for (path, mime) in [
+            ("/staff.js", "text/javascript; charset=utf-8"),
+            ("/staff.css", "text/css; charset=utf-8"),
             ("/home.js", "text/javascript; charset=utf-8"),
             ("/home.css", "text/css; charset=utf-8"),
         ] {

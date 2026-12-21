@@ -54,6 +54,8 @@ const TEAM_END: &str = "coalesce(decided, created + 1209600)";
 const TEAM_IDLE: &str = "sent_at < $1 AND NOT EXISTS (
     SELECT 1 FROM team_messages recent WHERE recent.invite = team_messages.invite
     AND recent.sent_at >= $1)";
+const AUDIT: &str = "at < extract(epoch FROM ((to_timestamp($1::bigint) AT TIME ZONE 'UTC'
+                    - interval '2 years') AT TIME ZONE 'UTC'))::bigint";
 const LOG: &str = "changed_at < ((to_timestamp($1::bigint) AT TIME ZONE 'UTC'
                    - interval '12 months') AT TIME ZONE 'UTC')";
 
@@ -304,6 +306,14 @@ pub async fn purge(db: &PgPool, preview: bool) -> Result<Value, sqlx::Error> {
             "coalesce(resolved_at, created)",
             REPORTS,
             c.history,
+        ),
+        ("staff_actions", "id", "at,id", AUDIT, c.now),
+        (
+            "suspended_refresh",
+            "fingerprint",
+            "expires",
+            "expires <= $1",
+            c.now,
         ),
         ("verification_log", "ctid", "changed_at", LOG, c.now),
         ("ai_usage", "actor", "day", USAGE, c.usage),

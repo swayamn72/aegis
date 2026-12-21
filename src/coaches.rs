@@ -41,40 +41,6 @@ pub async fn handle(
     }
 }
 
-pub async fn review(db: &PgPool, tag: &str, cmd: &str) -> Res {
-    let status = if cmd.ends_with("approve") {
-        "approved"
-    } else {
-        "rejected"
-    };
-    let sql = match cmd {
-        "pro-approve" => {
-            "UPDATE coach_profiles SET pro_status=$1 WHERE username=$2 AND pro_status='pending' AND status='approved'"
-        }
-        "pro-reject" => {
-            "UPDATE coach_profiles SET pro_status=$1 WHERE username=$2 AND pro_status IN ('pending','approved')"
-        }
-        _ => "UPDATE coach_profiles SET status=$1 WHERE username=$2",
-    };
-    let mut tx = db.begin().await.map_err(fail)?;
-    let changed = sqlx::query(sql)
-        .bind(status)
-        .bind(tag)
-        .execute(&mut *tx)
-        .await
-        .map_err(fail)?
-        .rows_affected();
-    match changed {
-        0 => Err((404, "No eligible profile for that tag.")),
-        1 => {
-            tx.commit().await.map_err(fail)?;
-            Ok(json!({ "status": status }))
-        }
-        // Dropping the transaction rolls back.
-        _ => Err((409, "More than one application uses that tag.")),
-    }
-}
-
 fn fail(_: sqlx::Error) -> Fail {
     (500, "Something went wrong. Please try again.")
 }
@@ -156,7 +122,7 @@ fn directory_query<'a>(
          ARRAY(SELECT s FROM unnest(p.slots) s WHERE s > "));
     q.push_bind(now).push(" AND NOT EXISTS (SELECT 1 FROM reserved_slots r
         WHERE r.account_id=p.account_id AND r.during && int8range(s,s+3600)) ORDER BY s LIMIT 12) AS slots
-        FROM coach_profiles p JOIN account_users u ON u.id=p.account_id");
+        FROM coach_profiles p JOIN account_users u ON u.id=p.account_id AND u.suspended_at IS NULL");
     // For price order, seek directly in offer_by_price. Compare against the
     // cheapest matching offer before the cursor so a seller cannot repeat.
     let by_price = sort == "-o.price";
@@ -276,6 +242,7 @@ async fn detail(db: &PgPool, input: &Value, viewer: Option<&str>) -> Res {
          ), ARRAY(SELECT to_jsonb(f)-'legacy_price' FROM offers f JOIN games g ON g.slug=f.game AND g.active
              WHERE f.seller=p.account_id AND f.active AND (f.kind<>'match_pack' OR p.pro_status='approved')
              ORDER BY f.price,f.id LIMIT 12) FROM coach_profiles p WHERE p.account_id = $1 AND p.status = 'approved'
+         AND EXISTS (SELECT 1 FROM account_users WHERE id=p.account_id AND suspended_at IS NULL)
          AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker = $2 AND blocked = p.account_id)
          AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocked = $2 AND blocker = p.account_id)",
     )
@@ -472,14 +439,15 @@ async fn apply(db: &PgPool, (me, name): (&str, &str), input: &Value, now: i64) -
     let mut tx = db.begin().await.map_err(fail)?;
     let saved=sqlx::query("INSERT INTO coach_profiles
         (account_id,username,game,language,specialty,bio,achievement,evidence,solo,team,slots,status,updated)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,0,0,$9,'approved',$10)
+        SELECT $1,$2,$3,$4,$5,$6,$7,$8,0,0,$9,'approved',$10
+        WHERE EXISTS (SELECT 1 FROM account_users WHERE id=$1 AND suspended_at IS NULL FOR SHARE)
         ON CONFLICT (account_id) DO UPDATE SET game=excluded.game,language=excluded.language,
         specialty=excluded.specialty,bio=excluded.bio,achievement=excluded.achievement,
         slots=excluded.slots,updated=excluded.updated WHERE coach_profiles.status='approved'")
         .bind(me).bind(name).bind(game).bind(language).bind(specialty).bind(bio).bind(achievement).bind(evidence)
         .bind(slots).bind(now).execute(&mut *tx).await.map_err(fail)?;
     if saved.rows_affected() == 0 {
-        return Err((403, "Staff have hidden this profile."));
+        return Err((403, "This profile is unavailable."));
     }
     // Older clients create a first pair of single sessions with their profile.
     if input.get("solo").is_some() || input.get("team").is_some() {

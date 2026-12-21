@@ -1,0 +1,422 @@
+use crate::accounts::valid_username;
+use hyper::HeaderMap;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+type Fail = (u16, &'static str);
+type Res = Result<Value, Fail>;
+const DB_ERROR: Fail = (503, "Service temporarily unavailable.");
+pub const DENIED: Fail = (403, "Access denied.");
+const BAD_ID: Fail = (400, "Invalid ID.");
+const PROTECTED: Fail = (403, "Staff accounts cannot be suspended.");
+
+pub fn web(headers: &HeaderMap) -> bool {
+    if headers
+        .get_all("x-aegis-client")
+        .iter()
+        .any(|v| v.as_bytes().eq_ignore_ascii_case(b"native"))
+    {
+        return false;
+    }
+    let mut origins = headers.get_all("origin").iter();
+    let Some(origin) = origins.next() else {
+        return true;
+    };
+    let Some(host) = headers.get("host").and_then(|h| h.to_str().ok()) else {
+        return false;
+    };
+    origins.next().is_none()
+        && !host.is_empty()
+        && origin
+            .to_str()
+            .ok()
+            .and_then(|s| {
+                s.strip_prefix("https://")
+                    .or_else(|| s.strip_prefix("http://"))
+            })
+            .is_some_and(|authority| authority.eq_ignore_ascii_case(host))
+}
+
+fn username(v: &Value) -> Result<&str, Fail> {
+    v.as_str()
+        .filter(|s| valid_username(s))
+        .ok_or((400, "Enter a valid player tag."))
+}
+
+fn note(v: &Value) -> Result<Option<&str>, Fail> {
+    match v {
+        Value::Null => Ok(None),
+        Value::String(s) if !s.contains('\0') && s.chars().count() <= 500 => {
+            Ok(Some(s.trim()).filter(|s| !s.is_empty()))
+        }
+        _ => Err((400, "Enter a note of up to 500 characters.")),
+    }
+}
+
+fn flag(v: &Value) -> Result<bool, Fail> {
+    v.as_bool().ok_or((400, "Choose true or false."))
+}
+
+pub async fn handle(db: &PgPool, me: &str, op: &str, v: &Value) -> Res {
+    let mut detail = None;
+    let cmd = match op {
+        "staff_pro_review" => {
+            detail = note(&v["note"])?;
+            match v["decision"].as_str() {
+                Some("approve") => "pro-approve",
+                Some("reject") => "pro-reject",
+                _ => return Err((400, "Choose approve or reject.")),
+            }
+        }
+        "staff_verify" => {
+            if flag(&v["verified"])? {
+                "verify"
+            } else {
+                "unverify"
+            }
+        }
+        "staff_listing" => {
+            if flag(&v["hidden"])? {
+                "reject"
+            } else {
+                "approve"
+            }
+        }
+        "staff_resolve" => {
+            let id = v["id"].as_i64().filter(|n| *n > 0).ok_or(BAD_ID)?;
+            return change(db, Some(me), "resolve", &id.to_string(), note(&v["note"])?).await;
+        }
+        "staff_suspend" => {
+            let reason = v["reason"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty() && !s.contains('\0') && s.chars().count() <= 200)
+                .ok_or((400, "Enter a suspension reason of 1 to 200 characters."))?;
+            detail = Some(reason.trim());
+            "suspend"
+        }
+        "staff_unsuspend" => "unsuspend",
+        _ => return read(db, me, op, v).await,
+    };
+    change(db, Some(me), cmd, username(&v["username"])?, detail).await
+}
+
+pub async fn admin(db: &PgPool, cmd: &str, tag: &str) -> Res {
+    if cmd == "staff" {
+        let rows: Vec<Value> = sqlx::query_scalar(
+            "SELECT jsonb_build_object('username',u.username,'added_at',s.added_at)
+            FROM staff s JOIN account_users u ON u.id=s.account_id
+            WHERE s.account_id>coalesce((SELECT id FROM account_users WHERE username_key=$1),'')
+            ORDER BY s.account_id LIMIT 100",
+        )
+        .bind(tag.to_ascii_lowercase())
+        .fetch_all(db)
+        .await
+        .map_err(|_| DB_ERROR)?;
+        return Ok(Value::Array(rows));
+    }
+    change(db, None, cmd, tag, None).await
+}
+
+// HTTP can only supply a resolved actor. The operator branch is reachable
+// from CLI dispatch alone. Every changed row feeds the audit insert.
+async fn change(db: &PgPool, me: Option<&str>, cmd: &str, tag: &str, detail: Option<&str>) -> Res {
+    let actor = if me.is_some() {
+        "SELECT u.id,u.username FROM staff s JOIN account_users u ON u.id=s.account_id
+         WHERE s.account_id=$1 AND u.suspended_at IS NULL"
+    } else {
+        "SELECT $1::text AS id,'cli'::text AS username"
+    };
+    let mut extra = "";
+    let mut missing = (404, "Account not found or already in that state.");
+    let mutation = match cmd {
+        "staff-add" if me.is_none() => {
+            "INSERT INTO staff(account_id,added_at)
+             SELECT id, floor(extract(epoch FROM statement_timestamp())) FROM account_users
+             WHERE username_key=$2 AND suspended_at IS NULL FOR UPDATE
+             ON CONFLICT DO NOTHING RETURNING account_id AS target"
+        }
+        "staff-remove" if me.is_none() => {
+            "DELETE FROM staff WHERE account_id=(SELECT id FROM account_users WHERE username_key=$2)
+             RETURNING account_id AS target"
+        }
+        "pro-approve" | "pro-reject" | "approve" | "reject" => {
+            missing = (404, "No eligible profile for that tag.");
+            match cmd {
+                "pro-approve" => "UPDATE coach_profiles SET pro_status='approved'
+                    WHERE pro_status='pending' AND status='approved'
+                    AND account_id=(SELECT id FROM account_users WHERE username_key=$2)
+                    AND EXISTS(SELECT 1 FROM allowed) RETURNING account_id AS target",
+                "pro-reject" => "UPDATE coach_profiles SET pro_status='rejected'
+                    WHERE pro_status IN ('pending','approved')
+                    AND account_id=(SELECT id FROM account_users WHERE username_key=$2)
+                    AND EXISTS(SELECT 1 FROM allowed) RETURNING account_id AS target",
+                _ => "UPDATE coach_profiles SET status=CASE WHEN $4='approve' THEN 'approved' ELSE 'rejected' END
+                    WHERE account_id=(SELECT id FROM account_users WHERE username_key=$2)
+                    AND EXISTS(SELECT 1 FROM allowed) RETURNING account_id AS target",
+            }
+        }
+        "verify" | "unverify" => {
+            extra = ", verified AS (INSERT INTO verification_log(account_id,verified)
+                SELECT target,$4='verify' FROM changed)";
+            "UPDATE account_users SET verified=($4='verify') WHERE username_key=$2
+             AND EXISTS(SELECT 1 FROM allowed) RETURNING id AS target"
+        }
+        "resolve" => {
+            missing = (404, "Open report not found.");
+            "UPDATE reports SET status='resolved' WHERE id=$2::text::bigint AND status='open'
+             AND EXISTS(SELECT 1 FROM allowed) RETURNING target"
+        }
+        "suspend" | "unsuspend" if me.is_some() => {
+            missing = (403, "This account cannot be suspended or reinstated.");
+            "UPDATE account_users u SET suspended_at=CASE WHEN $4='suspend'
+                THEN floor(extract(epoch FROM statement_timestamp()))::bigint END,
+                suspended_reason=$3
+             WHERE username_key=$2 AND (suspended_at IS NULL)=($4='suspend')
+             AND EXISTS(SELECT 1 FROM allowed WHERE id<>u.id)
+             AND NOT EXISTS(SELECT 1 FROM staff WHERE account_id=u.id) RETURNING u.id AS target"
+        }
+        _ => return Err((400, "Unknown moderation action.")),
+    };
+    let sql = format!(
+        "WITH allowed AS ({actor}), changed AS ({mutation}) {extra},
+        logged AS (
+            INSERT INTO staff_actions(staff_id,staff_name,action,target_id,target_name,detail,at)
+            SELECT a.id,a.username,$4,u.id,u.username,
+                coalesce($3::text,CASE WHEN $4='resolve' THEN 'Report #' || $2 END),
+                floor(extract(epoch FROM statement_timestamp()))
+            FROM changed c JOIN account_users u ON u.id=c.target CROSS JOIN allowed a
+        ) SELECT EXISTS(SELECT 1 FROM allowed), EXISTS(SELECT 1 FROM changed)"
+    );
+    let (allowed, changed): (bool, bool) = sqlx::query_as(&sql)
+        .bind(me)
+        .bind(tag.to_ascii_lowercase())
+        .bind(detail)
+        .bind(cmd)
+        .fetch_one(db)
+        .await
+        .map_err(|e| {
+            if e.as_database_error().and_then(|e| e.code()).as_deref() == Some("P0403") {
+                PROTECTED
+            } else {
+                DB_ERROR
+            }
+        })?;
+    if !allowed {
+        return Err(DENIED);
+    }
+    if !changed {
+        return Err(missing);
+    }
+    Ok(match cmd {
+        "verify" | "unverify" => json!({"username":tag,"verified":cmd=="verify"}),
+        "resolve" => json!({"id":tag.parse::<i64>().ok(),"status":"resolved"}),
+        "approve" | "pro-approve" => json!({"status":"approved"}),
+        "reject" | "pro-reject" => json!({"status":"rejected"}),
+        "staff-add" | "staff-remove" => json!({"username":tag,"staff":cmd=="staff-add"}),
+        _ => json!({"username":tag,"suspended":cmd=="suspend"}),
+    })
+}
+
+const OVERVIEW: &str = "jsonb_build_object(
+    'pendingPros',(SELECT count(*) FROM coach_profiles WHERE pro_status='pending'),
+    'openReports',(SELECT count(*) FROM reports WHERE status='open'),
+    'suspended',(SELECT count(*) FROM account_users WHERE suspended_at IS NOT NULL),
+    'sellers',(SELECT count(*) FROM coach_profiles),
+    'newPlayers',(SELECT count(*) FROM account_users WHERE created_at >=
+        floor(extract(epoch FROM statement_timestamp()))::bigint-604800))";
+
+const ACCOUNT: &str = "jsonb_build_object('username',u.username,'created',u.created_at,
+    'verified',u.verified,'seller',p.status,'pro',p.pro_status,
+    'suspended',u.suspended_at IS NOT NULL,
+    'openReports',(SELECT count(*) FROM reports WHERE target=u.id AND status='open'))";
+
+const ACCOUNT_DETAIL: &str = "jsonb_build_object('reason',u.suspended_reason,'suspendedAt',u.suspended_at,
+    'staff',EXISTS(SELECT 1 FROM staff WHERE account_id=u.id),
+    'history',ARRAY(SELECT to_jsonb(h) FROM staff_actions h WHERE target_id=u.id
+        ORDER BY at DESC,id DESC LIMIT 20),
+    'reports',ARRAY(SELECT to_jsonb(r) || jsonb_build_object('reporterName',a.username,'targetName',b.username)
+        FROM ((SELECT * FROM reports WHERE target=u.id ORDER BY created DESC,id DESC LIMIT 20)
+            UNION ALL (SELECT * FROM reports WHERE reporter=u.id ORDER BY created DESC,id DESC LIMIT 20)) r
+        JOIN account_users a ON a.id=r.reporter JOIN account_users b ON b.id=r.target
+        ORDER BY r.created DESC,r.id DESC LIMIT 20))";
+
+const PROS: &str = "SELECT jsonb_build_object('username',username,'game',game,
+    'specialty',specialty,'achievement',achievement,'proof',proof,'applied',pro_applied_at,
+    'id',account_id) FROM coach_profiles WHERE pro_status='pending'
+    AND (pro_applied_at,account_id)>($2,$3) ORDER BY pro_applied_at,account_id LIMIT 26";
+
+const REPORTS: &str = "SELECT to_jsonb(r) || jsonb_build_object(
+    'reporterName',a.username,'targetName',b.username,
+    'order',CASE WHEN o.id IS NOT NULL THEN jsonb_build_object('title',o.title,
+        'kind',coalesce(o.offer_kind,o.kind),'format',o.kind,'slot',o.slot,'status',o.status,'price',o.price) END)
+    FROM reports r JOIN account_users a ON a.id=r.reporter JOIN account_users b ON b.id=r.target
+    LEFT JOIN coach_requests o ON o.id=r.request_id
+    WHERE r.status='open' AND (r.created,r.id)<($2,$3::text::bigint)
+    ORDER BY r.created DESC,r.id DESC LIMIT 26";
+
+const LOG: &str = "SELECT to_jsonb(h) FROM staff_actions h
+    WHERE (at,id)<($2,$3::text::bigint) ORDER BY at DESC,id DESC LIMIT 51";
+
+fn cursor(v: &Value, pros: bool) -> Result<(i64, String), Fail> {
+    if v.is_null() {
+        return Ok(if pros {
+            (0, String::new())
+        } else {
+            (i64::MAX, i64::MAX.to_string())
+        });
+    }
+    let at = v["at"].as_i64().filter(|n| *n >= 0).ok_or(BAD_ID)?;
+    let id = if pros {
+        let id = v["id"].as_str().ok_or(BAD_ID)?;
+        if uuid::Uuid::parse_str(id).is_err() {
+            return Err(BAD_ID);
+        }
+        id.to_owned()
+    } else {
+        v["id"]
+            .as_i64()
+            .filter(|n| *n > 0)
+            .ok_or(BAD_ID)?
+            .to_string()
+    };
+    Ok((at, id))
+}
+
+async fn read(db: &PgPool, me: &str, op: &str, v: &Value) -> Res {
+    let mut page = None;
+    let mut tag = None;
+    let expr = match op {
+        "staff_overview" => OVERVIEW.to_owned(),
+        "staff_accounts" => {
+            let prefix = v["query"]
+                .as_str()
+                .filter(|s| {
+                    (2..=20).contains(&s.len())
+                        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                })
+                .ok_or((400, "Enter 2 to 20 letters, numbers or underscores."))?;
+            tag = Some(prefix.to_ascii_lowercase());
+            // A literal range keeps underscores literal and works with a generic plan.
+            format!(
+                r#"to_jsonb(ARRAY(SELECT {ACCOUNT} FROM account_users u
+                LEFT JOIN coach_profiles p ON p.account_id=u.id
+                WHERE u.username_key COLLATE "C">=$2 AND u.username_key COLLATE "C"<($2||'{{')
+                ORDER BY u.username_key COLLATE "C" LIMIT 20))"#
+            )
+        }
+        "staff_account" => {
+            tag = Some(username(&v["username"])?.to_ascii_lowercase());
+            format!(
+                "(SELECT {ACCOUNT} || {ACCOUNT_DETAIL} FROM account_users u
+                LEFT JOIN coach_profiles p ON p.account_id=u.id WHERE u.username_key=$2 LIMIT 1)"
+            )
+        }
+        _ => {
+            let (sql, field, time, size) = match op {
+                "staff_pros" => (PROS, "pros", "applied", 25),
+                "staff_reports" => (REPORTS, "reports", "created", 25),
+                "staff_log" => (LOG, "actions", "at", 50),
+                _ => return Err((404, "Unknown action.")),
+            };
+            page = Some((field, time, size));
+            format!("to_jsonb(ARRAY({sql}))")
+        }
+    };
+    let sql = format!("SELECT {expr} WHERE EXISTS(SELECT 1 FROM staff WHERE account_id=$1)");
+    let mut query = sqlx::query_scalar::<_, Option<Value>>(&sql).bind(me);
+    if let Some(key) = tag {
+        query = query.bind(key);
+    }
+    if page.is_some() {
+        let pros = op == "staff_pros";
+        let (at, id) = cursor(&v[if pros { "after" } else { "before" }], pros)?;
+        query = query.bind(at).bind(id);
+    }
+    let mut data = query
+        .fetch_optional(db)
+        .await
+        .map_err(|_| DB_ERROR)?
+        .ok_or(DENIED)?
+        .ok_or((404, "Account not found."))?;
+    if let Some((field, time, size)) = page {
+        let rows = data.as_array_mut().ok_or(DB_ERROR)?;
+        let next =
+            (rows.len() > size).then(|| json!({"at":rows[size-1][time],"id":rows[size-1]["id"]}));
+        rows.truncate(size);
+        return Ok(json!({(field):rows,"next":next}));
+    }
+    if op == "staff_accounts" {
+        return Ok(json!({"accounts":data}));
+    }
+    Ok(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn origin_must_match_host_including_port() {
+        let mut headers = HeaderMap::new();
+        headers.insert("host", "local.test:4173".parse().unwrap());
+        assert!(web(&headers));
+        for origin in [
+            "null",
+            "http://local.test",
+            "https://local.test:4173.evil",
+            "http://evil",
+        ] {
+            headers.insert("origin", origin.parse().unwrap());
+            assert!(!web(&headers));
+        }
+        headers.insert("origin", "http://local.test:4173".parse().unwrap());
+        assert!(web(&headers));
+        headers.insert("x-aegis-client", "native".parse().unwrap());
+        assert!(!web(&headers));
+    }
+
+    #[tokio::test]
+    async fn invalid_input_fails_before_queries() {
+        let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+        for (op, input) in [
+            ("staff_account", json!({"username":"ab"})),
+            ("staff_account", json!({"username":"a".repeat(21)})),
+            ("staff_accounts", json!({"query":"a"})),
+            ("staff_accounts", json!({"query":"a%"})),
+            (
+                "staff_pro_review",
+                json!({"username":"player","decision":"allow"}),
+            ),
+            (
+                "staff_pro_review",
+                json!({"username":"player","decision":"reject","note":"a".repeat(501)}),
+            ),
+            ("staff_suspend", json!({"username":"player","reason":"   "})),
+            (
+                "staff_suspend",
+                json!({"username":"player","reason":"a".repeat(201)}),
+            ),
+            (
+                "staff_suspend",
+                json!({"username":"player","reason":"bad\0input"}),
+            ),
+            ("staff_unsuspend", json!({"username":"bad tag"})),
+            ("staff_listing", json!({"username":"player","hidden":1})),
+            (
+                "staff_verify",
+                json!({"username":"player","verified":"true"}),
+            ),
+            ("staff_resolve", json!({"id":-1})),
+            ("staff_resolve", json!({"id":0})),
+            ("staff_resolve", json!({"id":"invalid"})),
+            ("staff_log", json!({"before":{"at":1,"id":0}})),
+            ("staff_reports", json!({"before":12})),
+        ] {
+            assert_eq!(
+                handle(&db, "me", op, &input).await.unwrap_err().0,
+                400,
+                "{op}"
+            );
+        }
+    }
+}

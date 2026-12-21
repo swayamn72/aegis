@@ -344,9 +344,19 @@ function go(to,options) {
   leaveMarket=undefined;
   leaveHome?.();
   leaveHome=undefined;
-  $('market').hidden=to!=='coaches';
+  $('market').hidden=to!=='coaches' && to!=='staff';
+  $('market').setAttribute('aria-label',to==='staff'?'Staff':'Coaches');
   view=to;
   if (to==='home') leaveHome=enterHome();
+  if (to==='staff') {
+    document.title='Aegis - Staff';
+    const root=node('div');
+    $('market').replaceChildren(root);
+    leaveMarket=()=>root.remove();
+    import('./staff.js').then(({mountStaff})=>{
+      if (root.isConnected && view==='staff' && !$('home').hidden) mountStaff(root,marketAPI);
+    }).catch(warn);
+  }
   if (to==='coaches') {
     const root=node('div');
     root.append(node('p','Opening coaches…','ds-skeleton'));
@@ -375,6 +385,11 @@ function profileMenu() {
     if (!account.isConnected) return;
     account.querySelector('span').textContent=user?'Manage account':'Sign in';
     signOut.hidden=!user;
+    if (user?.staff && !window.Capacitor?.isNativePlatform?.()) {
+      const staff=$('staff-tools');
+      staff.hidden=false;
+      staff.onclick=()=>{sheet.close();go('staff');};
+    }
   }).catch(()=>{}); // The account link can still open the marketplace error or retry flow.
 }
 

@@ -46,14 +46,19 @@ pub async fn admin(db: &PgPool, cmd: &str, args: &[String]) -> Res {
                 && !name.contains(char::is_control)
                 && name.chars().count() <= 60 =>
         {
-            sqlx::query("INSERT INTO games (slug,name) VALUES ($1,$2) ON CONFLICT DO NOTHING")
+            sqlx::query("WITH saved AS (INSERT INTO games (slug,name) VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING slug)
+                INSERT INTO staff_actions(staff_name,action,detail,at)
+                SELECT 'cli','game-add',slug,floor(extract(epoch FROM statement_timestamp())) FROM saved")
                 .bind(key)
                 .bind(name.trim())
                 .execute(db)
                 .await
         }
         ("game-show" | "game-hide", [key]) if slug(key) => {
-            sqlx::query("UPDATE games SET active=$1 WHERE slug=$2")
+            sqlx::query("WITH saved AS (UPDATE games SET active=$1 WHERE slug=$2 RETURNING slug)
+                INSERT INTO staff_actions(staff_name,action,detail,at)
+                SELECT 'cli',CASE WHEN $1 THEN 'game-show' ELSE 'game-hide' END,
+                    slug,floor(extract(epoch FROM statement_timestamp())) FROM saved")
                 .bind(cmd == "game-show")
                 .bind(key)
                 .execute(db)
@@ -242,7 +247,7 @@ async fn profile(db: &PgPool, me: &str, input: &Value, now: i64) -> Res {
             'role',c.role,'rankBand',c.rank_band,'times',c.times,'vibe',c.vibe,
             'voice',c.voice,'achievements',c.achievements,'links',c.links)
          FROM account_users u JOIN player_cards c ON c.account_id=u.id JOIN games g ON g.slug=c.game
-         WHERE u.username_key=$1 AND u.id<>$2
+         WHERE u.username_key=$1 AND u.id<>$2 AND u.suspended_at IS NULL
          AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=$2 AND blocked=u.id)
          AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=u.id AND blocked=$2)
          AND (c.visible OR EXISTS (SELECT 1 FROM team_invites
@@ -319,6 +324,7 @@ async fn create_post(db: &PgPool, me: &str, input: &Value, now: i64) -> Res {
     let result = sqlx::query(
         "INSERT INTO team_posts(id,author,kind,game,roles,rank_band,times,note,created,expires)
          SELECT $1,$2,$3,slug,$5,$6,$7,$8,$9,$10 FROM games WHERE slug=$4 AND active
+         AND EXISTS (SELECT 1 FROM account_users WHERE id=$2 AND suspended_at IS NULL FOR SHARE)
          AND EXISTS (SELECT 1 FROM player_cards WHERE account_id=$2 AND visible)",
     )
     .bind(&id)
@@ -398,7 +404,7 @@ async fn posts(db: &PgPool, me: &str, input: &Value, now: i64) -> Res {
             'kind',p.kind,'roles',p.roles,'rankBand',p.rank_band,'times',p.times,'note',p.note,'created',p.created)
          FROM team_posts p JOIN games g ON g.slug=p.game AND g.active
          JOIN player_cards c ON c.account_id=p.author AND c.visible
-         JOIN account_users u ON u.id=p.author
+         JOIN account_users u ON u.id=p.author AND u.suspended_at IS NULL
          WHERE p.kind=$1 AND p.game=$2 AND (p.created,p.id)<($3,$4)
          AND p.created>$5 AND p.expires>$6 AND p.author<>$7
          AND ($8::text IS NULL OR $8=ANY(p.roles))
@@ -462,6 +468,7 @@ const MATCHES: &str = "WITH me AS (
         SELECT account_id,role,rank_band,times,vibe,voice,mascot,updated
         FROM player_cards WHERE visible AND game=me.game AND rank_band=r.band
         AND account_id<>$1
+        AND EXISTS (SELECT 1 FROM account_users WHERE id=player_cards.account_id AND suspended_at IS NULL)
         ORDER BY updated DESC, account_id DESC LIMIT 100
     ) p
     WHERE NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=$1 AND blocked=p.account_id)
@@ -534,8 +541,10 @@ async fn invite(db: &PgPool, me: &str, input: &Value, now: i64) -> Result<Value,
          JOIN player_cards mine ON mine.account_id=$2 AND mine.visible
          LEFT JOIN team_posts t ON t.id=$6 AND t.author=u.id AND t.expires>$5
          JOIN games g ON g.slug=coalesce(t.game,p.game) AND g.active
-         WHERE u.username_key=$3 AND u.id<>$2
+         WHERE u.username_key=$3 AND u.id<>$2 AND u.suspended_at IS NULL
+         AND EXISTS (SELECT 1 FROM account_users WHERE id=$2 AND suspended_at IS NULL FOR SHARE)
          AND (($6 IS NULL AND mine.game=p.game) OR t.id IS NOT NULL)
+         AND EXISTS (SELECT 1 FROM account_users WHERE id=u.id AND suspended_at IS NULL FOR SHARE)
          AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=$2 AND blocked=u.id)
          AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=u.id AND blocked=$2)",
     )
@@ -582,7 +591,7 @@ const INBOX: &str = "WITH unblocked AS NOT MATERIALIZED (
         'times',p.times,'vibe',p.vibe,'voice',p.voice) ||
         CASE WHEN t.id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('post',
             jsonb_build_object('roles',t.roles,'rankBand',t.rank_band)) END AS item
-    FROM latest i JOIN account_users u ON u.id=i.other JOIN player_cards p ON p.account_id=i.other
+    FROM latest i JOIN account_users u ON u.id=i.other AND u.suspended_at IS NULL JOIN player_cards p ON p.account_id=i.other
     LEFT JOIN team_posts t ON t.id=i.post
 )
 SELECT jsonb_build_object(
@@ -599,6 +608,7 @@ async fn respond(db: &PgPool, me: &str, input: &Value, now: i64) -> Res {
     let result = sqlx::query(
         "UPDATE team_invites i SET status=$3,decided=$4
          WHERE id=$1 AND recipient=$2 AND status='pending' AND created >= $5
+         AND NOT EXISTS (SELECT 1 FROM account_users WHERE id=i.sender AND suspended_at IS NOT NULL)
          AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=$2 AND blocked=i.sender)
          AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=i.sender AND blocked=$2)",
     )
@@ -631,12 +641,14 @@ const CHATS: &str = "WITH connected AS NOT MATERIALIZED (
 )
 SELECT jsonb_build_object('id',r.id,'tag',u.username,'mascot',c.mascot,'at',r.activity,
     'text',left(m.body,120),'unread',coalesce(m.sender<>$1 AND m.seq>r.seen,false))
-FROM recent r JOIN account_users u ON u.id=r.other JOIN player_cards c ON c.account_id=r.other
+FROM recent r JOIN account_users u ON u.id=r.other AND u.suspended_at IS NULL JOIN player_cards c ON c.account_id=r.other
 LEFT JOIN LATERAL (SELECT seq,sender,body FROM team_messages WHERE invite=r.id ORDER BY seq DESC LIMIT 1) m ON true
 ORDER BY activity DESC,last_seq DESC,r.id DESC LIMIT 50";
 
 const ALLOWED: &str = "WITH allowed AS (
     SELECT id FROM team_invites i WHERE id=$1 AND status='accepted' AND $2 IN (sender,recipient)
+    AND EXISTS (SELECT 1 FROM account_users WHERE id=i.sender AND suspended_at IS NULL FOR SHARE)
+    AND EXISTS (SELECT 1 FROM account_users WHERE id=i.recipient AND suspended_at IS NULL FOR SHARE)
     AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=i.sender AND blocked=i.recipient)
     AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=i.recipient AND blocked=i.sender)
 ) ";

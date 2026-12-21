@@ -106,7 +106,8 @@ pub(super) async fn manage(db: &PgPool, me: &str, action: &str, v: &Value, now: 
     let mut tx = db.begin().await.map_err(fail)?;
     let pro: bool = sqlx::query_scalar(
         "SELECT pro_status='approved' FROM coach_profiles
-        WHERE account_id=$1 AND status='approved' FOR UPDATE",
+        WHERE account_id=$1 AND status='approved'
+        AND EXISTS (SELECT 1 FROM account_users WHERE id=$1 AND suspended_at IS NULL FOR SHARE) FOR UPDATE",
     )
     .bind(me)
     .fetch_optional(&mut *tx)
@@ -298,6 +299,22 @@ pub(super) async fn request(db: &PgPool, me: &str, v: &Value, now: i64) -> Res {
     .map_err(fail)?
     {
         return Err((409, "You already have 5 pending bookings."));
+    }
+    // Lock in a stable order before the offer. Suspension must either see
+    // and cancel this booking or finish before we check eligibility.
+    if sqlx::query(
+        "SELECT id FROM account_users WHERE id IN ($1,$2)
+        AND suspended_at IS NULL ORDER BY id LIMIT 2 FOR SHARE",
+    )
+    .bind(coach)
+    .bind(me)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(booked)?
+    .len()
+        != 2
+    {
+        return Err((404, "This offer isn't available."));
     }
     let f: Quote = sqlx::query_as(
         "SELECT f.*,p.slots FROM coach_profiles p JOIN offers f ON f.seller=p.account_id

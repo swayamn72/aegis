@@ -149,33 +149,25 @@ pub async fn admin(cmd: &str, args: &[String]) -> Outcome {
     }
     let tag = args.first().map(String::as_str).unwrap_or_default();
     if cmd == "pending" {
-        let pending:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c) FROM coach_profiles c WHERE pro_status='pending' ORDER BY updated LIMIT 100")
+        let pending:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c) FROM coach_profiles c WHERE pro_status='pending' ORDER BY pro_applied_at,account_id LIMIT 100")
             .fetch_all(db).await.map_err(|_|DB_ERROR)?;
         return Ok(json!(pending));
     }
-    if matches!(cmd, "approve" | "reject" | "pro-approve" | "pro-reject") {
-        return coaches::review(db, tag, cmd).await;
-    }
-    if !matches!(cmd, "verify" | "unverify") {
-        return Err((
+    match cmd {
+        "staff" if args.is_empty() || (args.len() == 1 && accounts::valid_username(tag)) => {
+            crate::staff::admin(db, cmd, tag).await
+        }
+        "staff-add" | "staff-remove" if args.len() == 1 && accounts::valid_username(tag) => {
+            crate::staff::admin(db, cmd, tag).await
+        }
+        "approve" | "reject" | "pro-approve" | "pro-reject" | "verify" | "unverify" => {
+            crate::staff::admin(db, cmd, tag).await
+        }
+        _ => Err((
             400,
-            "Use pending, pro-approve, pro-reject, approve, reject, verify, unverify, reports, resolve, games, game-add, game-hide or game-show.",
-        ));
+            "Use staff, staff-add TAG, staff-remove TAG, pending, pro-approve, pro-reject, approve, reject, verify, unverify, reports, resolve, games, game-add, game-hide or game-show.",
+        )),
     }
-    let verified = cmd == "verify";
-    let res = sqlx::query(
-        "WITH changed AS (UPDATE account_users SET verified=$1 WHERE username_key=$2 RETURNING id)
-        INSERT INTO verification_log(account_id,verified) SELECT id,$1 FROM changed",
-    )
-    .bind(verified)
-    .bind(tag.to_ascii_lowercase())
-    .execute(db)
-    .await
-    .map_err(|_| DB_ERROR)?;
-    if res.rows_affected() == 0 {
-        return Err((404, "Account not found."));
-    }
-    Ok(json!({"username":tag,"verified":verified}))
 }
 
 async fn action(
@@ -192,6 +184,10 @@ async fn action(
     let birth = body["birthDate"].as_str().unwrap_or_default();
     // Share the existing per-IP and per-session write budget.
     let bucket = match op {
+        "staff_pro_review" | "staff_verify" | "staff_listing" | "staff_resolve"
+        | "staff_suspend" | "staff_unsuspend" => "post",
+        "staff_overview" | "staff_accounts" | "staff_account" | "staff_reports" | "staff_pros"
+        | "staff_log" => "read",
         "recover" | "refresh" => "login",
         "offer" | "offer_pause" | "offer_delete" | "pro_apply" | "unit" => "post",
         "recovery_regenerate" | "device_revoke" | "logout_all" => "post",
@@ -234,6 +230,12 @@ async fn action(
     if op == "games" {
         return Ok(crate::teammates::games(db).await?);
     }
+    if op.starts_with("staff_") {
+        let (id, _) = actor
+            .filter(|(_, user)| user.staff && user.adult && crate::staff::web(headers))
+            .ok_or(crate::staff::DENIED)?;
+        return Ok(crate::staff::handle(db, &id, op, &body).await?);
+    }
     let (id, user) = actor.ok_or((401, "Sign in to continue."))?;
     if !user.adult && !matches!(op, "export" | "delete_account" | "confirm_age") {
         return Err((403, "Confirm your age to continue.").into());
@@ -273,7 +275,8 @@ async fn action(
                     SELECT id FROM coach_requests r WHERE id=$1 AND status='accepted' AND (expires IS NULL OR expires>$4)
                     AND (coach_id=$2 OR player_id=$2)
                     AND EXISTS (SELECT 1 FROM account_users WHERE username_key IS NOT NULL
-                        AND id=CASE WHEN r.coach_id=$2 THEN r.player_id ELSE r.coach_id END)
+                        AND suspended_at IS NULL AND id=CASE WHEN r.coach_id=$2 THEN r.player_id ELSE r.coach_id END FOR SHARE)
+                    AND EXISTS (SELECT 1 FROM account_users WHERE id=$2 AND suspended_at IS NULL FOR SHARE)
                     AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=r.coach_id AND blocked=r.player_id)
                     AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=r.player_id AND blocked=r.coach_id)
                  ), sent AS (
@@ -299,7 +302,7 @@ async fn action(
         }
         let (blocked, read_only): (bool, bool) = sqlx::query_as(
             "SELECT EXISTS(SELECT 1 FROM blocks WHERE blocker=$2 AND blocked=u.id),
-                    r.status<>'accepted' OR coalesce(r.expires <= extract(epoch from now()),false) OR u.username_key IS NULL
+                    r.status<>'accepted' OR coalesce(r.expires <= extract(epoch from now()),false) OR u.username_key IS NULL OR u.suspended_at IS NOT NULL
              FROM coach_requests r JOIN account_users u
                ON u.id=CASE WHEN r.coach_id=$2 THEN r.player_id ELSE r.coach_id END
              WHERE r.id=$1 AND r.status IN ('accepted','cancelled','expired','completed') AND (coach_id=$2 OR player_id=$2)",
