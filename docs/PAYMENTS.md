@@ -199,6 +199,8 @@ For coaches who want to vet players (for example team scrims):
 
 ## Phase 8: screens
 
+- Player: "Returning ₹X · not charged · expected by <date>" for a payment
+  that lost the race, plus a short FAQ entry.
 - Player: slot picker with "being booked" and "fully booked" states, payment
   step, receipt, waitlist, refund status in "My bookings".
 - Coach: "Get paid" status, booking mode and capacity, earnings (held,
