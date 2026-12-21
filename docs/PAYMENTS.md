@@ -16,22 +16,25 @@ below is built and tested first in **test mode, switched off by default**.
    coach's agreement to coach it.
 2. The player picks an offer (and a slot) and goes straight to payment. No
    request, no acceptance step.
-3. Opening checkout **locks the slot for 6 minutes** for that player, with a
-   visible countdown. The checks and the lock happen in one transaction, so
-   only one player can be paying for a slot; everyone else sees "Being booked"
-   and cannot open checkout. Closing checkout or a failed payment frees it at once. Others
-   see it as "being booked". The lock is a row in `reserved_slots` with
-   `hold_until`; the existing overlap constraint still prevents double booking.
-4. **First to pay wins.** On payment the lock becomes the booking. If checkout
-   is abandoned or fails, the lock expires and the slot reopens.
-5. Late payments are prevented rather than refunded:
-   - Razorpay Checkout closes itself after 5 minutes, inside the 6-minute lock.
-   - Every payment is authorised first and **captured only after the server
-     confirms the slot is still this player's**. If it is not, the
-     authorisation is released instead of captured and refunded, so no
-     gateway fee is lost (to confirm with Razorpay).
-   - Only if a payment was somehow captured anyway: full automatic refund;
-     Aegis absorbs the fee and the player is told why.
+3. **Opening checkout holds nothing.** Several players can be on the payment
+   screen for the same slot; it shows how many ("3 others are booking this
+   slot right now"). Someone who opens checkout and never pays blocks nobody.
+4. **First to actually pay wins.** Every payment is authorised first. When an
+   authorisation arrives, the server tries to claim the slot in one
+   transaction (a row in `reserved_slots`; the existing overlap constraint
+   allows only one). Claimed → captured and booked. Not claimed → the
+   authorisation is released (voided), never captured, so the player is not
+   charged and no gateway fee is lost (to confirm with Razorpay).
+5. Two payments at the same instant: the database still lets exactly one claim
+   succeed; the other is voided, not refunded.
+6. The moment a slot is booked, other open checkouts for it close with "This
+   slot was just booked" (the page polls the slot every few seconds), so most
+   people stop before paying. Razorpay Checkout also closes itself after 5 minutes.
+7. Only if a payment was somehow captured without the slot: full automatic
+   refund; Aegis absorbs the fee and the player is told why.
+
+UPI caveat: a voided UPI payment may leave the player's account and come back
+within a few days. They are still not charged.
 
 Offers without a slot (match packs, weekly and monthly plans, gameplay reviews)
 are paid at purchase; units are scheduled afterwards as today. They count
@@ -69,7 +72,7 @@ For coaches who want to vet players (for example team scrims):
 | Provider | Razorpay Route first; Cashfree Easy Split as a second adapter |
 | Fees | 5% player + 15% seller, unchanged |
 | GST on Aegis fees | Included in the fee (player sees one price) |
-| Checkout | Closes after 5 minutes; slot lock 6 minutes |
+| Checkout | No slot lock; first authorised payment wins; checkout closes after 5 minutes |
 | Player cancels 24h+ before | Refund everything except the 5% player fee |
 | Player cancels under 24h | 50% refund; coach gets the other 50% minus 15% |
 | Coach cancels / upheld no-show | Full refund, coach strike |
@@ -111,7 +114,7 @@ For coaches who want to vet players (for example team scrims):
   - `payment_events`: provider event id (unique, for idempotency), type,
     received_at, processed_at.
   - `fee_invoices`: sequential number per financial year, booking, fee, GST.
-  - `reserved_slots.hold_until` (checkout locks), `coach_profiles` capacity
+  - `coach_profiles` capacity
     and `booking_mode`, `waitlist` (coach, player, joined, notified, expires).
 - Refund maths as one pure, tested function (see Phase 5).
 - Grants in `scripts/db-roles.sql` only; the drill denies the app UPDATE of
@@ -127,16 +130,17 @@ For coaches who want to vet players (for example team scrims):
 
 ## Phase 3: instant checkout
 
-- Server-side "start checkout": checks capacity, one-booking rule and the slot,
-  creates the 6-minute lock and the Razorpay order in one step.
+- Server-side "start checkout": checks capacity, the one-booking rule and that
+  the slot is still open, then creates a manual-capture Razorpay order. No lock.
 - Razorpay Checkout opens on the page (web script; in the apps the same page
   inside the WebView, or the Capacitor plugin).
 - Success callback: verify the signature server-side, but the
   `payment.captured` webhook is the source of truth. Both are idempotent.
-- On authorisation: capture only if the lock is still this player's, else void.
-- On capture: booking confirmed, lock converted, transfer to the coach created
+- On authorisation: claim the slot in one transaction; claimed → capture, else void.
+- On capture: booking confirmed, transfer to the coach created
   with `on_hold=true` and `release_after` = slot end + 3 days (packs: per unit).
-- Lock expiry and late-payment refund handled by the background loop.
+- Open checkouts poll the slot and close when it is taken; the background loop
+  voids stale authorisations and retries failed captures and voids.
 - Checkout shows: price, 5% fee, total, "GST included", cancellation terms,
   link to the refund policy.
 
@@ -168,8 +172,7 @@ For coaches who want to vet players (for example team scrims):
 - Strikes for coach cancellations and upheld no-shows; 3 in 90 days → staff
   review queue (suspension already exists).
 - Players with more than 3 refunds in 30 days: next refund waits for staff.
-- Repeated abandoned checkouts (5 locks in an hour without paying): short
-  cooldown, so nobody can keep a popular slot locked.
+- Order creation is rate-limited per account, so nobody can flood checkout.
 - Chargebacks: `payment.dispute.*` webhooks freeze the related hold, open a
   staff case and attach the booking chat and session record as evidence.
 - Staff Overview alert when the balance needed for disputes runs low.
@@ -197,7 +200,7 @@ For coaches who want to vet players (for example team scrims):
 - Unit: fee and refund maths (rounding to paise), signatures, webhooks,
   idempotent event handling.
 - Real-DB check `check-market -Test payments` with the fake provider: two
-  players racing for one slot, abandoned checkout, late payment, approve-first
+  players racing for one slot, abandoned checkout, two authorisations at the same instant, late payment, approve-first
   accept / decline / timeout, capacity and waitlist, every refund case,
   dispute, replayed webhooks, account deletion with a paid booking.
 - Browser test of checkout with the fake provider.
