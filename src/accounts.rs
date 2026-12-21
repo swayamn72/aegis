@@ -2,22 +2,25 @@ use crate::market::ActionError;
 use std::sync::OnceLock;
 
 use argon2::Argon2;
-use argon2::password_hash::rand_core::OsRng;
+use argon2::password_hash::rand_core::{OsRng, RngCore};
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
 type Outcome = Result<Value, (u16, &'static str)>;
 
 const SESSION_SECS: i64 = 30 * 86_400;
+const IDLE_SECS: i64 = 60 * 86_400;
+const FAMILY_SECS: i64 = 180 * 86_400;
 const MAX_FAILURES: i32 = 5;
 const COOLDOWN_SECS: i64 = 15 * 60;
 
 const FAILED: (u16, &str) = (500, "Something went wrong. Please try again.");
 const WRONG_LOGIN: (u16, &str) = (401, "Wrong username or password.");
+const WRONG_CODE: (u16, &str) = (401, "That code didn't work.");
 const SIGN_IN: (u16, &str) = (401, "Sign in to continue.");
 const BAD_BIRTH_DATE: (u16, &str) = (400, "Enter a valid date of birth.");
 const UNDERAGE: (u16, &str) = (403, "Aegis accounts are for players 18 and older.");
@@ -83,11 +86,64 @@ fn name_hash(key: &str) -> Vec<u8> {
     Sha256::digest(key.to_ascii_lowercase()).to_vec()
 }
 
-pub async fn register(
+pub fn attempt_key<'a>(op: &str, name: &'a str, body: &Value) -> std::borrow::Cow<'a, str> {
+    if op == "refresh" {
+        // Use the login IP and name buckets without retaining a token or trusting a supplied name.
+        let digest = token_hash(body["refreshToken"].as_str().unwrap_or_default());
+        return hex::encode(&digest[..10]).into();
+    }
+    name.into()
+}
+
+struct Device {
+    family: String,
+    created: i64,
+    label: String,
+}
+
+fn refresh_expiry(created: i64, now: i64) -> i64 {
+    (now + IDLE_SECS).min(created + FAMILY_SECS)
+}
+
+pub async fn sign_in(
+    db: &PgPool,
+    op: &str,
+    body: &Value,
+    native: bool,
+    now: i64,
+) -> Result<Value, ActionError> {
+    let name = body["username"].as_str().unwrap_or_default().trim();
+    let password = body["password"].as_str().unwrap_or_default();
+    let device = native.then(|| Device {
+        family: Uuid::new_v4().to_string(),
+        created: now,
+        label: match body["label"].as_str() {
+            Some("Android phone") => "Android phone",
+            Some("iPhone") => "iPhone",
+            _ => "Mobile device",
+        }
+        .to_owned(),
+    });
+    match op {
+        "register" => {
+            let birth = body["birthDate"].as_str().unwrap_or_default();
+            Ok(register(db, name, password, birth, device, now).await?)
+        }
+        "recover" => {
+            let code = body["code"].as_str().unwrap_or_default();
+            let new_password = body["newPassword"].as_str().unwrap_or(password);
+            recover(db, name, code, new_password, device, now).await
+        }
+        _ => login(db, name, password, device, now).await,
+    }
+}
+
+async fn register(
     db: &PgPool,
     username: &str,
     password: &str,
     birth: &str,
+    device: Option<Device>,
     now: i64,
 ) -> Outcome {
     require_adult(birth, now)?;
@@ -126,9 +182,11 @@ pub async fn register(
     if added == 0 || held {
         return Err((409, "That username is taken."));
     }
-    tx.commit().await.map_err(|_| FAILED)?;
     let user = user_info(username.to_owned(), false, true);
-    session(db, id, user, now).await
+    let mut data = session(&mut tx, &id, user, device, now).await?;
+    data["recoveryCodes"] = issue_codes(&mut tx, &id, now).await?;
+    tx.commit().await.map_err(|_| FAILED)?;
+    Ok(data)
 }
 
 pub async fn confirm_age(db: &PgPool, id: &str, birth: &str, now: i64) -> Outcome {
@@ -144,10 +202,11 @@ pub async fn confirm_age(db: &PgPool, id: &str, birth: &str, now: i64) -> Outcom
     Ok(json!({"adult":true}))
 }
 
-pub async fn login(
+async fn login(
     db: &PgPool,
     username: &str,
     password: &str,
+    device: Option<Device>,
     now: i64,
 ) -> Result<Value, ActionError> {
     let username = username.trim();
@@ -158,37 +217,133 @@ pub async fn login(
     // Charge the attempt before hashing so parallel guesses cannot slip past the lock.
     check_attempt(db, &key, now).await?;
 
-    let account: Option<(String, String, String, bool, bool)> = sqlx::query_as(
-        "SELECT id, username, password_hash, verified, adult_confirmed_at IS NOT NULL
-         FROM account_users WHERE username_key = $1",
+    let stored: Option<String> =
+        sqlx::query_scalar("SELECT password_hash FROM account_users WHERE username_key=$1")
+            .bind(&key)
+            .fetch_optional(db)
+            .await
+            .map_err(|_| FAILED)?;
+    // Unknown usernames still pay for a verify so timing does not reveal which accounts exist.
+    if !verify_password(password, stored.clone()).await? {
+        prune_failures(db, now).await?;
+        return Err(WRONG_LOGIN.into());
+    }
+    // An old password verified concurrently with a reset cannot open a session afterwards.
+    let mut tx = db.begin().await.map_err(|_| FAILED)?;
+    let (id, name, verified, adult): (String, String, bool, bool) = sqlx::query_as(
+        "SELECT id, username, verified, adult_confirmed_at IS NOT NULL FROM account_users
+         WHERE username_key=$1 AND password_hash=$2 FOR UPDATE",
     )
     .bind(&key)
-    .fetch_optional(db)
+    .bind(stored)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| FAILED)?
+    .ok_or(WRONG_LOGIN)?;
+    clear_failures(&mut tx, &key).await?;
+    let data = session(&mut tx, &id, user_info(name, verified, adult), device, now).await?;
+    tx.commit().await.map_err(|_| FAILED)?;
+    Ok(data)
+}
+
+fn code_hash(code: &str) -> Vec<u8> {
+    let normalized: String = code
+        .chars()
+        .filter(|c| *c != '-' && !c.is_whitespace())
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    token_hash(&normalized)
+}
+
+fn new_code() -> String {
+    const SYMBOLS: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut bytes = [0; 10];
+    OsRng.fill_bytes(&mut bytes);
+    let mut code = String::with_capacity(11);
+    for (i, byte) in bytes.into_iter().enumerate() {
+        if i == 5 {
+            code.push('-');
+        }
+        code.push(SYMBOLS[(byte & 31) as usize] as char);
+    }
+    code
+}
+
+async fn issue_codes(db: &mut PgConnection, id: &str, now: i64) -> Outcome {
+    let codes: Vec<_> = (0..8).map(|_| new_code()).collect();
+    let hashes: Vec<_> = codes.iter().map(|code| code_hash(code)).collect();
+    sqlx::query(
+        "INSERT INTO account_recovery_codes(account_id, code_hash, created)
+                 SELECT $1, digest, $2 FROM unnest($3::bytea[]) AS digest",
+    )
+    .bind(id)
+    .bind(now)
+    .bind(hashes)
+    .execute(db)
     .await
     .map_err(|_| FAILED)?;
-    let (account, stored) = match account {
-        Some((id, name, hash, verified, adult)) => {
-            (Some((id, user_info(name, verified, adult))), Some(hash))
-        }
-        None => (None, None),
-    };
-    // Unknown usernames still pay for a verify so timing does not reveal which accounts exist.
-    let verified = verify_password(password, stored).await?;
+    Ok(json!(codes))
+}
 
-    match account {
-        Some((id, user)) if verified => {
-            sqlx::query("DELETE FROM account_login_failures WHERE username_key = $1")
-                .bind(&key)
-                .execute(db)
-                .await
-                .map_err(|_| FAILED)?;
-            Ok(session(db, id, user, now).await?)
-        }
-        _ => {
-            prune_failures(db, now).await?;
-            Err(WRONG_LOGIN.into())
-        }
+async fn recover(
+    db: &PgPool,
+    username: &str,
+    code: &str,
+    password: &str,
+    device: Option<Device>,
+    now: i64,
+) -> Result<Value, ActionError> {
+    if !valid_username(username) {
+        return Err(WRONG_CODE.into());
     }
+    if !(10..=128).contains(&password.chars().count()) {
+        return Err((400, "Passwords need 10-128 characters.").into());
+    }
+    let key = username.to_ascii_lowercase();
+    check_attempt(db, &key, now).await?;
+    // Identical Argon2 work and lookup for wrong codes, unknown names and held names.
+    let hash = hash_password(password).await?;
+    let digest = code_hash(code);
+    let mut tx = db.begin().await.map_err(|_| FAILED)?;
+    let account: Option<(String, String, bool, bool)> = sqlx::query_as(
+        "SELECT u.id, u.username, u.verified, u.adult_confirmed_at IS NOT NULL
+         FROM account_users u JOIN account_recovery_codes c ON c.account_id=u.id
+         WHERE u.username_key=$1 AND c.code_hash=$2 AND c.used_at IS NULL FOR UPDATE OF u",
+    )
+    .bind(&key)
+    .bind(&digest)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| FAILED)?;
+    let Some((id, name, verified, adult)) = account else {
+        tx.rollback().await.map_err(|_| FAILED)?;
+        prune_failures(db, now).await?;
+        return Err(WRONG_CODE.into());
+    };
+    let used = sqlx::query(
+        "UPDATE account_recovery_codes SET used_at=$3
+         WHERE account_id=$1 AND code_hash=$2 AND used_at IS NULL",
+    )
+    .bind(&id)
+    .bind(digest)
+    .bind(now)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| FAILED)?;
+    if used.rows_affected() != 1 {
+        return Err(WRONG_CODE.into());
+    }
+    // password_reset removes all sessions and refresh tokens before issuing the replacement.
+    sqlx::query("UPDATE account_users SET password_hash=$2 WHERE id=$1")
+        .bind(&id)
+        .bind(hash)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| FAILED)?;
+    clear_failures(&mut tx, &key).await?;
+    let data = session(&mut tx, &id, user_info(name, verified, adult), device, now).await?;
+    tx.commit().await.map_err(|_| FAILED)?;
+    Ok(data)
 }
 
 pub async fn resolve(
@@ -208,12 +363,158 @@ pub async fn resolve(
     Ok(row.map(|(id, name, verified, adult)| (id, user_info(name, verified, adult))))
 }
 
-pub async fn logout(db: &PgPool, token: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM account_sessions WHERE token_hash = $1")
-        .bind(token_hash(token))
-        .execute(db)
-        .await?;
+// All family changes lock the account first. A waiter then sees the latest rotation
+// in a fresh READ COMMITTED snapshot, even if the original token is now retired.
+async fn revoke(
+    db: &mut PgConnection,
+    id: &str,
+    family: Option<&str>,
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE account_refresh_tokens SET revoked=$3 WHERE account_id=$1
+                 AND ($2::text IS NULL OR family=$2) AND revoked IS NULL",
+    )
+    .bind(id)
+    .bind(family)
+    .bind(now)
+    .execute(&mut *db)
+    .await?;
+    sqlx::query(
+        "DELETE FROM account_sessions WHERE account_id=$1
+                 AND ($2::text IS NULL OR family=$2)",
+    )
+    .bind(id)
+    .bind(family)
+    .execute(db)
+    .await?;
     Ok(())
+}
+
+pub async fn logout(db: &PgPool, token: &str, native: bool, now: i64) -> Outcome {
+    let mut tx = db.begin().await.map_err(|_| FAILED)?;
+    let digest = token_hash(token);
+    let device: Option<(String, String)> = sqlx::query_as(
+        "SELECT s.account_id, s.family FROM account_sessions s JOIN account_users u ON u.id=s.account_id
+         WHERE s.token_hash=$1 AND s.family IS NOT NULL FOR UPDATE OF u",
+    ).bind(&digest).fetch_optional(&mut *tx).await.map_err(|_| FAILED)?;
+    if let Some((id, family)) = device {
+        revoke(&mut tx, &id, Some(&family), now)
+            .await
+            .map_err(|_| FAILED)?;
+    } else {
+        let removed = sqlx::query("DELETE FROM account_sessions WHERE token_hash=$1")
+            .bind(digest)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| FAILED)?;
+        // A purged bearer no longer identifies the phone. Let it refresh and retry once.
+        if native && removed.rows_affected() == 0 {
+            return Err(SIGN_IN);
+        }
+    }
+    tx.commit().await.map_err(|_| FAILED)?;
+    Ok(json!({"token":""}))
+}
+
+pub async fn refresh(db: &PgPool, body: &Value, native: bool, now: i64) -> Outcome {
+    if !native {
+        return Err(SIGN_IN);
+    }
+    let digest = token_hash(body["refreshToken"].as_str().ok_or(SIGN_IN)?);
+    let mut tx = db.begin().await.map_err(|_| FAILED)?;
+    let (id, name, verified, adult, family): (String, String, bool, bool, String) = sqlx::query_as(
+        "SELECT u.id, u.username, u.verified, u.adult_confirmed_at IS NOT NULL, t.family
+         FROM account_refresh_tokens t JOIN account_users u ON u.id=t.account_id
+         WHERE t.token_hash=$1 FOR UPDATE OF u",
+    )
+    .bind(&digest)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| FAILED)?
+    .ok_or(SIGN_IN)?;
+    let active: Option<(i64, String)> = sqlx::query_as(
+        "SELECT created, label FROM account_refresh_tokens
+         WHERE token_hash=$1 AND revoked IS NULL AND expires>$2",
+    )
+    .bind(digest)
+    .bind(now)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| FAILED)?;
+    // Retire the current bearer and refresh token, even on a replay of an older one.
+    revoke(&mut tx, &id, Some(&family), now)
+        .await
+        .map_err(|_| FAILED)?;
+    let Some((created, label)) = active else {
+        tx.commit().await.map_err(|_| FAILED)?;
+        return Err(SIGN_IN);
+    };
+    let device = Device {
+        family,
+        created,
+        label,
+    };
+    let data = session(
+        &mut tx,
+        &id,
+        user_info(name, verified, adult),
+        Some(device),
+        now,
+    )
+    .await?;
+    tx.commit().await.map_err(|_| FAILED)?;
+    Ok(data)
+}
+
+pub async fn safety(db: &PgPool, id: &str, token: &str, body: &Value, now: i64) -> Outcome {
+    let digest = token_hash(token);
+    match body["action"].as_str() {
+        Some("recovery_status") => {
+            let remaining: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM account_recovery_codes WHERE account_id=$1 AND used_at IS NULL",
+            ).bind(id).fetch_one(db).await.map_err(|_| FAILED)?;
+            Ok(json!({"remaining":remaining}))
+        }
+        Some("devices") => {
+            let devices: Vec<Value> = sqlx::query_scalar(
+                "SELECT jsonb_build_object('family',family,'label',label,'created',created,
+                    'lastUsed',last_used,'current',EXISTS(SELECT 1 FROM account_sessions s
+                        WHERE s.token_hash=$3 AND s.family=t.family))
+                 FROM account_refresh_tokens t WHERE account_id=$1 AND revoked IS NULL AND expires>$2
+                 ORDER BY last_used DESC LIMIT 100",
+            ).bind(id).bind(now).bind(digest).fetch_all(db).await.map_err(|_| FAILED)?;
+            Ok(json!({"devices":devices}))
+        }
+        _ => {
+            let family = if body["action"] == "logout_all" {
+                None
+            } else {
+                Some(
+                    body["family"]
+                        .as_str()
+                        .filter(|s| Uuid::parse_str(s).is_ok())
+                        .ok_or((400, "Choose a device."))?,
+                )
+            };
+            let mut tx = db.begin().await.map_err(|_| FAILED)?;
+            sqlx::query("SELECT id FROM account_users WHERE id=$1 FOR UPDATE")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|_| FAILED)?;
+            let current: Option<String> = sqlx::query_scalar(
+                "SELECT family FROM account_sessions WHERE account_id=$1 AND token_hash=$2 AND expires_at>$3",
+            ).bind(id).bind(digest).bind(now).fetch_optional(&mut *tx).await.map_err(|_| FAILED)?.ok_or(SIGN_IN)?;
+            revoke(&mut tx, id, family, now).await.map_err(|_| FAILED)?;
+            tx.commit().await.map_err(|_| FAILED)?;
+            if family.is_none() || family == current.as_deref() {
+                Ok(json!({"token":""}))
+            } else {
+                Ok(json!({"revoked":true}))
+            }
+        }
+    }
 }
 
 const PAGE: usize = 128;
@@ -257,6 +558,8 @@ pub async fn export(db: &PgPool, id: &str, body: &Value) -> Outcome {
     let mut data = sqlx::query_scalar::<_, Value>(
         "SELECT jsonb_build_object(
             'account', jsonb_build_object('id',u.id,'username',u.username,'verified',u.verified,'created_at',u.created_at),
+            'recovery', (SELECT jsonb_build_object('remaining',count(*) FILTER (WHERE used_at IS NULL),
+                         'created',max(created)) FROM account_recovery_codes WHERE account_id=u.id),
             'coach', (SELECT to_jsonb(p) FROM coach_profiles p WHERE p.account_id=u.id),
             'player_card', (SELECT to_jsonb(c) - 'account_id' FROM player_cards c WHERE c.account_id=u.id),
             'usage', (SELECT jsonb_build_object('day',day,'calls',calls,'threads',threads) FROM ai_usage WHERE actor=u.id))
@@ -355,7 +658,7 @@ fn deletion_password<'a>(body: &'a Value, username: &str) -> Result<&'a str, (u1
         .ok_or((400, "Enter your current password."))
 }
 
-pub async fn delete_account(
+pub async fn password_action(
     db: &PgPool,
     id: &str,
     username: &str,
@@ -376,6 +679,27 @@ pub async fn delete_account(
     if !verify_password(pass, Some(hash.clone())).await? {
         return Err((403, "Incorrect current password.").into());
     }
+    if body["action"] == "recovery_regenerate" {
+        let mut tx = db.begin().await.map_err(|_| FAILED)?;
+        sqlx::query("SELECT id FROM account_users WHERE id=$1 AND password_hash=$2 FOR UPDATE")
+            .bind(id)
+            .bind(hash)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|_| FAILED)?
+            .ok_or(SIGN_IN)?;
+        sqlx::query("SELECT 1 FROM account_sessions WHERE token_hash=$1 AND account_id=$2 AND expires_at>$3")
+            .bind(token_hash(token)).bind(id).bind(now).fetch_optional(&mut *tx).await.map_err(|_| FAILED)?.ok_or(SIGN_IN)?;
+        sqlx::query("DELETE FROM account_recovery_codes WHERE account_id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| FAILED)?;
+        let codes = issue_codes(&mut tx, id, now).await?;
+        clear_failures(&mut tx, &key).await?;
+        tx.commit().await.map_err(|_| FAILED)?;
+        return Ok(json!({"recoveryCodes":codes}));
+    }
 
     // One PostgreSQL transaction. Recheck the session and unchanged password
     // under lock before anonymising history, reserving the name and deleting.
@@ -392,25 +716,56 @@ pub async fn delete_account(
     Ok(json!({"deleted":true,"token":""}))
 }
 
-async fn session(db: &PgPool, account: String, user: User, now: i64) -> Outcome {
-    let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-    sqlx::query("DELETE FROM account_sessions WHERE expires_at <= $1")
-        .bind(now)
-        .execute(db)
-        .await
-        .map_err(|_| FAILED)?;
+fn new_token() -> String {
+    let mut bytes = [0; 32];
+    OsRng.fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+
+async fn session(
+    db: &mut PgConnection,
+    account: &str,
+    user: User,
+    device: Option<Device>,
+    now: i64,
+) -> Outcome {
+    let mut data = json!(user);
+    let mut expires = now + SESSION_SECS;
+    let mut family = None;
+    if let Some(device) = device {
+        let refresh = new_token();
+        let until = refresh_expiry(device.created, now);
+        expires = expires.min(until);
+        sqlx::query(
+            "INSERT INTO account_refresh_tokens(account_id, family, token_hash, created, last_used, expires, label)
+             VALUES ($1,$2,$3,$4,$5,$6,$7)",
+        ).bind(account).bind(&device.family).bind(token_hash(&refresh)).bind(device.created)
+            .bind(now).bind(until).bind(device.label).execute(&mut *db).await.map_err(|_| FAILED)?;
+        family = Some(device.family);
+        data["refreshToken"] = Value::String(refresh);
+    }
+    let token = new_token();
     sqlx::query(
-        "INSERT INTO account_sessions (token_hash, account_id, expires_at) VALUES ($1, $2, $3)",
+        "INSERT INTO account_sessions (token_hash, account_id, expires_at, family) VALUES ($1,$2,$3,$4)",
     )
     .bind(token_hash(&token))
-    .bind(&account)
-    .bind(now + SESSION_SECS)
+    .bind(account)
+    .bind(expires)
+    .bind(family)
     .execute(db)
     .await
     .map_err(|_| FAILED)?;
-    let mut data = json!(user);
     data["token"] = Value::String(token);
     Ok(data)
+}
+
+async fn clear_failures(db: &mut PgConnection, key: &str) -> Result<(), (u16, &'static str)> {
+    sqlx::query("DELETE FROM account_login_failures WHERE username_key=$1")
+        .bind(key)
+        .execute(db)
+        .await
+        .map_err(|_| FAILED)?;
+    Ok(())
 }
 
 async fn check_attempt(db: &PgPool, key: &str, now: i64) -> Result<(), ActionError> {
@@ -456,7 +811,9 @@ async fn charge_attempt(db: &PgPool, key: &str, now: i64) -> Result<i64, (u16, &
 /// guesses at unknown usernames only occupy rows for about one cooldown.
 async fn prune_failures(db: &PgPool, now: i64) -> Result<(), (u16, &'static str)> {
     sqlx::query(
-        "DELETE FROM account_login_failures WHERE locked_until <= $1 AND updated_at <= $1 - $2",
+        "DELETE FROM account_login_failures WHERE username_key IN
+         (SELECT username_key FROM account_login_failures WHERE locked_until <= $1 AND updated_at <= $1 - $2
+          ORDER BY updated_at LIMIT 32 FOR UPDATE SKIP LOCKED)",
     )
     .bind(now)
     .bind(COOLDOWN_SECS)
@@ -534,6 +891,27 @@ mod tests {
     use super::*;
 
     const PASSWORD: &str = "correct horse battery";
+
+    #[test]
+    fn recovery_codes_use_ten_crockford_digits_and_hash_without_separators() {
+        let code = new_code();
+        assert_eq!(code.len(), 11);
+        assert!(code.bytes().enumerate().all(|(i, b)| if i == 5 {
+            b == b'-'
+        } else {
+            b"0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(&b)
+        }));
+        assert_eq!(code_hash(" a1b2c- d3e4f "), token_hash("A1B2CD3E4F"));
+        assert_ne!(code_hash("A1B2C-D3E4!"), code_hash("A1B2C-D3E4F"));
+    }
+
+    #[test]
+    fn rotation_slides_idle_expiry_but_preserves_the_family_deadline() {
+        let day = 86_400;
+        assert_eq!(refresh_expiry(123, 123), 123 + 60 * day);
+        assert_eq!(refresh_expiry(123, 123 + 50 * day), 123 + 110 * day);
+        assert_eq!(refresh_expiry(123, 123 + 179 * day), 123 + 180 * day);
+    }
 
     #[test]
     fn birth_dates_are_strict_and_real() {

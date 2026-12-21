@@ -1,3 +1,18 @@
+.recovery-grid,.code-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.recovery-grid code,.code-actions button,.code-banner,.device-list > div { background:var(--page); border-radius:12px; padding:12px; }
+.recovery-grid code { text-align:center; font:bold clamp(13px,4vw,17px) monospace; user-select:all; padding-inline:2px; }
+.code-actions button { min-height:44px; color:var(--mint); font-weight:700; border:1px solid var(--edge); }
+.saved-codes,.code-banner { display:flex; align-items:center; justify-content:center; gap:10px; }
+#market .account-form .saved-codes input { width:22px; min-height:22px; margin:0; padding:0; accent-color:var(--mint); }
+.account-safety,.device-list { display:grid; gap:10px; }
+.account-safety { padding-bottom:12px; border-bottom:1px solid var(--edge); }
+.account-safety h3:not(:first-child) { border-top:1px solid var(--edge); padding-top:16px; }
+.account-safety button { min-height:44px; }
+.code-banner img { width:54px; }
+.device-list > div { display:grid; grid-template-columns:1fr auto; gap:4px 10px; align-items:center; }
+.device-list small { color:var(--faint); }
+.device-list button { grid-area:1/2/3; }
+
 #market :is(.status-card,.preview,.session-chat) { background:var(--surface); }
 #market :is(.open-times li,.bubble,.chip:not(.pending,.approved,.accepted,.rejected,.declined)) { background:var(--card2); }
 #market :is(input:not([type=radio]),select,textarea) { background:var(--page); border-color:var(--edge); }

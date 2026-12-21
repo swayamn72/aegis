@@ -4,18 +4,89 @@ import { Preferences } from '@capacitor/preferences';
 
 const key = 'aegis.profile';
 const trainingKey = 'aegis.training';
-// Keep the bearer token only in process memory on mobile.
-let token='';
 export const socketURL = AEGIS_API_URL.replace(/^https:/,'wss:')+'/api/live';
-export async function marketAPI(action,input={}) {
-  if (!AEGIS_API_URL) throw new Error('This is the offline build. Coach services require an Aegis server.');
-  const {status,data}=await CapacitorHttp.post({
+
+// Refresh token storage. Swap sandboxed Preferences for iOS Keychain / Android Keystore here.
+const refreshKey='aegis.refresh.'+AEGIS_API_URL;
+const tokenStore={
+  get:async ()=>(await Preferences.get({key:refreshKey})).value,
+  set:value=>Preferences.set({key:refreshKey,value}),
+  clear:()=>Preferences.remove({key:refreshKey}),
+};
+
+// Bearers stay in memory. Concurrent 401s must never present the same refresh token twice.
+let token='', rotation, generation=0;
+const headers=bearer=>({'Content-Type':'application/json','x-aegis-client':'native',
+  ...(bearer?{Authorization:'Bearer '+bearer}:{})});
+
+function marketRequest(action,input,bearer) {
+  return CapacitorHttp.post({
     url:AEGIS_API_URL+'/api/market', data:{...input,action},
-    headers:{'Content-Type':'application/json','x-aegis-client':'native', ...(token?{Authorization:'Bearer '+token}:{})},
+    headers:headers(bearer),
     connectTimeout:6000, readTimeout:15000,
   });
+}
+
+async function setSession(data) {
+  token=data.token;
+  const refresh=data.refreshToken;
+  delete data.token;
+  delete data.refreshToken;
+  if (token && refresh) await tokenStore.set(refresh);
+  else await tokenStore.clear();
+}
+
+async function rotate() {
+  const before=generation;
+  const refreshToken=await tokenStore.get();
+  if (!refreshToken || before!==generation) return false;
+  const {status,data}=await marketRequest('refresh',{refreshToken});
+  if (before!==generation) return false;
+  if (status!==200 || !data?.token || !data.refreshToken) {
+    if (status===401) await setSession({token:''});
+    return false;
+  }
+  await setSession(data);
+  return true;
+}
+
+function refresh() {
+  return rotation??=rotate().finally(()=>{rotation=null;});
+}
+
+// An offline launch should still open training and keep the stored token for a later launch.
+const ready=AEGIS_API_URL && refresh().catch(()=>false);
+
+async function withSession(send,action) {
+  await ready;
+  const before=generation, bearer=token;
+  let res=await send(bearer);
+  // The public me action reports an expired session as null.
+  const expired=()=>res.status===401 || (action==='me' && res.status===200 && !res.data);
+  if (!bearer || !expired() || before!==generation) return res;
+  if (token===bearer) await refresh().catch(()=>false);
+  if (before!==generation) return res;
+  if (token && token!==bearer) res=await send(token);
+  if (expired() && before===generation) {
+    generation++;
+    await setSession({token:''});
+  }
+  return res;
+}
+
+export async function marketAPI(action,input={}) {
+  if (!AEGIS_API_URL) throw new Error('This is the offline build. Coach services require an Aegis server.');
+  await ready;
+  const signIn=['register','login','recover'].includes(action);
+  const label=Capacitor.getPlatform()==='ios'?'iPhone':'Android phone';
+  const {status,data}=signIn?await marketRequest(action,{...input,label}):
+    await withSession(bearer=>marketRequest(action,input,bearer),action);
+  if (action==='logout' && status===401 && !token) return {};
   if(status!==200) throw new Error(data?.error || 'Could not reach the marketplace.');
-  if(typeof data?.token==='string') {token=data.token;delete data.token;}
+  if (typeof data?.token==='string') {
+    generation++;
+    await setSession(data);
+  }
   return data;
 }
 
@@ -36,10 +107,10 @@ export async function askClaude(body) {
     value = crypto.randomUUID();
     await Preferences.set({key, value});
   }
-  const res = await CapacitorHttp.post({
+  const res = await withSession(bearer=>CapacitorHttp.post({
     url: AEGIS_API_URL + '/api/chat', data: body, connectTimeout: 6000, readTimeout: 30000,
-    headers: {'Content-Type':'application/json', 'x-aegis-device':value,'x-aegis-client':'native', ...(token?{Authorization:'Bearer '+token}:{})},
-  });
+    headers: {...headers(bearer),'x-aegis-device':value},
+  }));
   if (res.status !== 200 || !res.data?.text) throw new Error('Cloud reply unavailable.');
   return res.data.text;
 }

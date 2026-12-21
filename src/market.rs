@@ -187,10 +187,13 @@ async fn action(
 ) -> Result<Value, ActionError> {
     let op = body["action"].as_str().unwrap_or_default();
     let token = session_token(headers);
+    let native = headers.get("x-aegis-client").is_some_and(|v| v == "native");
     let name = body["username"].as_str().unwrap_or_default().trim();
     let birth = body["birthDate"].as_str().unwrap_or_default();
     // Share the existing per-IP and per-session write budget.
     let bucket = match op {
+        "recover" | "refresh" => "login",
+        "recovery_regenerate" | "device_revoke" | "logout_all" => "post",
         "team_card_save" | "team_invite" | "team_respond" | "team_post" | "team_post_create"
         | "team_post_close" => "post",
         "report" | "block" | "unblock" | "review" | "export" | "delete_account" | "confirm_age" => {
@@ -198,22 +201,21 @@ async fn action(
         }
         _ => op,
     };
-    limits::check(bucket, peer, headers, name, token).map_err(|seconds| {
+    let key = accounts::attempt_key(op, name, &body);
+    limits::check(bucket, peer, headers, &key, token).map_err(|seconds| {
         ActionError::Limited(seconds, "Too many requests. Please try again later.")
     })?;
-    if matches!(op, "login" | "register") {
+    if op == "refresh" {
+        return Ok(accounts::refresh(db, &body, native, now).await?);
+    }
+    if matches!(op, "login" | "register" | "recover") {
         let _permit = HASHERS
             .try_acquire()
             .map_err(|_| ActionError::Limited(1, "Please retry in a moment."))?;
-        let pass = body["password"].as_str().unwrap_or_default();
-        if op == "register" {
-            return Ok(accounts::register(db, name, pass, birth, now).await?);
-        }
-        return accounts::login(db, name, pass, now).await;
+        return accounts::sign_in(db, op, &body, native, now).await;
     }
     if op == "logout" {
-        accounts::logout(db, token).await.map_err(|_| DB_ERROR)?;
-        return Ok(json!({"token":""}));
+        return Ok(accounts::logout(db, token, native, now).await?);
     }
     let actor = if token.is_empty() {
         None
@@ -242,11 +244,17 @@ async fn action(
     if op == "export" {
         return Ok(accounts::export(db, &id, &body).await?);
     }
-    if op == "delete_account" {
+    if matches!(
+        op,
+        "recovery_status" | "devices" | "device_revoke" | "logout_all"
+    ) {
+        return Ok(accounts::safety(db, &id, token, &body, now).await?);
+    }
+    if matches!(op, "delete_account" | "recovery_regenerate") {
         let _permit = HASHERS
             .try_acquire()
             .map_err(|_| ActionError::Limited(1, "Please retry in a moment."))?;
-        return accounts::delete_account(db, &id, &name, token, &body, now).await;
+        return accounts::password_action(db, &id, &name, token, &body, now).await;
     }
     if matches!(op, "report" | "block" | "unblock" | "blocks") {
         return Ok(reports::handle(db, op, &id, &body, now).await?);
