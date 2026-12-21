@@ -188,10 +188,11 @@ SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     IF TG_TABLE_NAME='payments' THEN
         UPDATE public.refunds SET cancel_player=NEW.player WHERE payment_id=NEW.id AND cancel_player=OLD.player;
-    ELSE
-        UPDATE public.refunds SET created_by=NULL WHERE created_by=OLD.id;
+        RETURN NULL;
     END IF;
-    RETURN NULL;
+    UPDATE public.refunds SET created_by=NULL WHERE created_by=OLD.id;
+    -- BEFORE DELETE: returning NULL would silently cancel the account deletion.
+    RETURN OLD;
 END;
 $$;
 REVOKE ALL ON FUNCTION anonymise_refunds() FROM PUBLIC;

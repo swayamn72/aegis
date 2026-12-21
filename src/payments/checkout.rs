@@ -95,7 +95,7 @@ pub async fn decorate(
                      ELSE '{}'::jsonb END
                      FROM payments p LEFT JOIN fee_invoices i ON i.payment_id=p.id
                      LEFT JOIN transfers t ON t.payment_id=p.id
-                     LEFT JOIN LATERAL (SELECT status,denied FROM refunds WHERE payment_id=p.id
+                     LEFT JOIN LATERAL (SELECT status,denied,amount FROM refunds WHERE payment_id=p.id
                         ORDER BY created DESC,id DESC LIMIT 1) f ON true
                      WHERE p.request_id=ANY($1) AND p.checkout_env IS NOT NULL LIMIT 200")
                     .bind(&ids).fetch_all(db).await.map_err(db_error)?.into_iter().collect();

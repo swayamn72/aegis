@@ -141,7 +141,10 @@ const expiredPack=ended({delay:8,units:3,done:1});
 sql(`UPDATE coach_requests SET status='expired',expires=1,completed_at=NULL WHERE id='${expiredPack.requestId}'`);
 const full=ended({delay:30});
 const againstCoach=await problem(full);
-assert.ok((await staff.api('staff_reports')).reports.find(r=>r.id===againstCoach).paidCoachReport);
+// The drill shares one database across checks, so look past the first page of open reports.
+let listed,before;
+do { const page=await staff.api('staff_reports',{before}); listed=page.reports.find(r=>r.id===againstCoach); before=page.next; } while (!listed && before);
+assert.ok(listed?.paidCoachReport);
 await resolve(againstCoach);
 assert.equal(ledger(full),'refunded|31500|reversed|25500');
 assert.ok((await staff.api('staff_overview')).coachReview.includes(seller.username));
