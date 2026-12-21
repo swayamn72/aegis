@@ -55,6 +55,15 @@ BEGIN;
   GRANT UPDATE (password_hash) ON account_users TO aegis_app;
   GRANT SELECT, INSERT, UPDATE (used_at), DELETE ON account_recovery_codes TO aegis_app;
   GRANT SELECT, INSERT, UPDATE (revoked), DELETE ON account_refresh_tokens TO aegis_app;
+  -- 0015. Seller offers, pro applications and multi-unit orders.
+  GRANT SELECT,
+    INSERT (id, seller, kind, title, game, format, units, price, focus, description, valid_days, turnaround_days, active, updated),
+    UPDATE (kind, title, game, format, units, price, focus, description, valid_days, turnaround_days, active, deleted, revision, updated)
+    ON offers TO aegis_app;
+  GRANT UPDATE (proof) ON coach_profiles TO aegis_app;
+  GRANT SELECT, UPDATE (slot, expires, units_done, proposal, proposed_by_seller, player_done, seller_done,
+    recording, due, feedback, completed_at, revision, deliveries) ON coach_requests TO aegis_app;
+  GRANT SELECT (slot) ON reserved_slots TO aegis_app;
   -- 0012. Profiles, recruitment posts and chat read markers.
   GRANT UPDATE (achievements, links) ON player_cards TO aegis_app;
   GRANT SELECT, INSERT, UPDATE (expires) ON team_posts TO aegis_app;
@@ -66,6 +75,7 @@ BEGIN;
 
   GRANT SELECT, UPDATE (status) ON coach_profiles TO aegis_operator;
   GRANT SELECT (id, username, username_key), UPDATE (verified) ON account_users TO aegis_operator;
+  GRANT UPDATE (pro_status) ON coach_profiles TO aegis_operator;
   GRANT SELECT, UPDATE (status) ON reports TO aegis_operator;
   GRANT INSERT (account_id, verified) ON verification_log TO aegis_operator;
 
@@ -94,6 +104,9 @@ BEGIN;
   GRANT SELECT (seq, invite, sent_at), UPDATE (sent_at), DELETE ON team_messages TO aegis_retention;
   GRANT SELECT (id, expires), UPDATE (expires), DELETE ON team_posts TO aegis_retention;
   GRANT SELECT (id, expires, revoked), UPDATE (expires), DELETE ON account_refresh_tokens TO aegis_retention;
+  GRANT SELECT (id, seller, active, updated), UPDATE (updated), DELETE ON offers TO aegis_retention;
+  GRANT SELECT (created, status, expires, completed_at, offer_id), UPDATE (status) ON coach_requests TO aegis_retention;
+  GRANT SELECT (slot) ON reserved_slots TO aegis_retention;
 \else
   -- Supply app_password privately as a psql variable or via the bootstrap environment.
   \if :{?app_password}
