@@ -87,6 +87,19 @@ BEGIN;
   GRANT SELECT (id, request_id, player, coach, title, total, price, player_fee, seller_fee,
     coach_share, aegis_fee, gst_in_fee, refunded, status, created, updated) ON payments TO aegis_app;
   GRANT SELECT (id, payment_id, amount, reason, status, created, updated) ON refunds TO aegis_app;
+  -- 0020. Checkout, held transfers, staff-assisted payouts and receipts.
+  GRANT SELECT, INSERT (account_id, provider, kyc, updated),
+    UPDATE (provider_account, kyc, updated) ON payout_accounts TO aegis_app;
+  GRANT SELECT, INSERT (id, player, coach, title, game, slot, units_total, provider, provider_order,
+    mode, total, price, player_fee, seller_fee, coach_share, aegis_fee, gst_in_fee, status, created,
+    updated, checkout_env, offer_id, offer_revision, destination, capture_minutes),
+    UPDATE (request_id, provider_payment, status, updated, authorised_at, retry_at, slot_lost,
+    capture_review) ON payments TO aegis_app;
+  GRANT SELECT (id, status, release_after), INSERT (payment_id, coach, amount, status, release_after,
+    created, updated), UPDATE (provider_transfer, status, updated) ON transfers TO aegis_app;
+  GRANT INSERT, SELECT (provider, event_id) ON payment_events TO aegis_app;
+  GRANT SELECT (payment_id, number) ON fee_invoices TO aegis_app;
+  GRANT EXECUTE ON FUNCTION issue_fee_invoice(TEXT, BIGINT) TO aegis_app;
   -- 0012. Profiles, recruitment posts and chat read markers.
   GRANT UPDATE (achievements, links) ON player_cards TO aegis_app;
   GRANT SELECT, INSERT, UPDATE (expires) ON team_posts TO aegis_app;
