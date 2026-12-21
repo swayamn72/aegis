@@ -64,11 +64,20 @@ pub async fn handle(db: &PgPool, me: &str, op: &str, v: &Value) -> Res {
         "staff_payout"
             | "staff_payouts"
             | "staff_payments"
+            | "staff_recon"
+            | "staff_reconcile"
+            | "staff_export"
             | "staff_payment"
             | "staff_dispute_chat"
     ) && !paid
     {
         return Err((404, "Unknown action."));
+    }
+    match op {
+        "staff_recon" => return crate::payments::recon::read(db, me, v).await,
+        "staff_reconcile" => return crate::payments::recon::check(db, me, v).await,
+        "staff_export" => return crate::payments::export::staff(db, me, v).await,
+        _ => {}
     }
     if matches!(op, "staff_payment" | "staff_dispute_chat") {
         return payment_action(db, me, v, op == "staff_dispute_chat").await;

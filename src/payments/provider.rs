@@ -82,6 +82,7 @@ pub struct Reversal {
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum ProviderError {
+    Limit,
     Uncertain,
     NotImplemented,
     InvalidSignature,
@@ -95,7 +96,25 @@ pub enum ProviderError {
 
 pub type ProviderResult<T> = Result<T, ProviderError>;
 
+pub const MAX_SETTLEMENTS: usize = 5000;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Settlement {
+    pub kind: &'static str,
+    pub id: String,
+    pub amount: i64,
+}
+
+#[derive(Clone, Copy)]
+pub struct SettlementDay {
+    pub year: i32,
+    pub month: i32,
+    pub day: i32,
+    pub start: i64,
+}
+
 pub trait PaymentProvider: Send + Sync {
+    async fn settlements(&self, day: SettlementDay) -> ProviderResult<Vec<Settlement>>;
     async fn create_order(&self, request: CreateOrder) -> ProviderResult<Order>;
     async fn capture(&self, request: Capture) -> ProviderResult<Payment>;
     async fn void(&self, request: Void) -> ProviderResult<Voided>;

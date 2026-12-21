@@ -10,7 +10,7 @@ const files = [
   'time-morning.webp', 'time-afternoon.webp', 'time-evening.webp', 'time-night.webp',
   'dashboard.css', 'dashboard.js', 'training.js', 'planner.js', 'chat.js', 'assistant.js', 'homework.js',
   'market.js', 'coaches.js', 'offers.js', 'checkout.js', 'checkout.css', 'coaches.css', 'coach-tools.js', 'coach-tools.css', 'session-chat.js', 'session-chat.css',
-  'teammates.js', 'teammates.css',
+  'teammates.js', 'teammates.css', 'receipt.js', 'receipt.css',
   'legal.css', 'terms.html', 'privacy.html', 'rules.html', 'refunds.html', 'grievance.html',
   'dm-sans.woff2', 'dm-sans-LICENSE.txt', 'controls.ttf', 'controls-LICENSE.txt',
   'logo.png', 'aegi.png', 'aegi-orange.png', 'aegi-yellow.png', 'aegi-red.png',

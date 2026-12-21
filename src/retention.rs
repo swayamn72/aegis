@@ -345,6 +345,14 @@ pub async fn purge(db: &PgPool, preview: bool) -> Result<Value, sqlx::Error> {
         ("reports", "id", "purge_after", REPORTS, c.now),
         ("staff_actions", "id", "at,id", AUDIT, c.now),
         (
+            "recon_runs",
+            "id",
+            "checked_at,id",
+            "checked_at < extract(epoch FROM ((to_timestamp($1::bigint) AT TIME ZONE 'Asia/Kolkata'
+                - interval '8 years') AT TIME ZONE 'Asia/Kolkata'))::bigint",
+            c.now,
+        ),
+        (
             "suspended_refresh",
             "fingerprint",
             "expires",

@@ -103,6 +103,16 @@ export function releaseText(amount,seconds) {
   return 'Not charged. '+money(amount/100)+' will be returned by '+indiaDate(seconds)+'.';
 }
 
+export function payoutText(item) {
+  const returned='Returned '+money(item.returned/100);
+  if (item.status==='reversed') return returned;
+  const state={
+    dispute:'Frozen: bank dispute',report:'Frozen: report open',
+    released:'Paid out '+indiaDate(item.updated),
+  }[item.status] || 'On hold until '+indiaDate(item.releaseAfter);
+  return item.returned?state+' · '+returned:state;
+}
+
 export function paymentNote(order) {
   if (order.paymentReview) return 'Payment under review. Please contact Aegis.';
   if (order.disputed) return 'Payment disputed with the bank';

@@ -1,4 +1,5 @@
 import {icon, label, money, kinds} from './offers.js';
+import {viewReceipt} from './receipt.js';
 
 const tabs=['Overview','Pro applications','Reports','Accounts','Log'];
 const metrics=[
@@ -189,6 +190,7 @@ export function mountStaff(root,api) {
     const {id,paymentId,kind}=item;
     const card=box('ds-card ds-stack',heading(item.title),copy('@'+(item.player || 'Deleted account')+
       ' → @'+(item.coach || 'Deleted account')),copy(money(item.amount/100)+' · '+paymentId));
+    if (!item.captureReview) card.append(button('View receipt',()=>viewReceipt(card,api,paymentId)));
     const act=(text,decision,fields=()=>({}))=>button(text,()=>run(async()=>{
       await api('staff_payment',{id,paymentId,decision,...fields()});
       await queue(6);
@@ -253,6 +255,86 @@ export function mountStaff(root,api) {
       muted(when(item.updated)),el('span','','Razorpay account ID'),account,el('span','','Status'),state,save);
   }
 
+  async function records() {
+    const days=box('staff-days');
+    const details=box('ds-stack staff-detail');
+    const month=input('Export month (India time)',7);
+    month.type='month';
+    const date=input('Reconciliation date (India time)',10);
+    date.type='date';
+    const check=button('Check date',()=>run(async()=>{
+      const chosen=date.value;
+      await api('staff_reconcile',{day:chosen});
+      await refresh();
+      await show(chosen);
+    }));
+    date.oninput=()=>{check.textContent='Check '+(date.value || 'date');};
+    const download=button('Download CSV',()=>run(async()=>{
+      const period=month.value;
+      const chunks=[];
+      let after;
+      do {
+        const page=await api('staff_export',{month:period,after});
+        if (!panel.isConnected) return;
+        chunks.push(page.csv);
+        after=page.next;
+        status.textContent='Preparing CSV · page '+chunks.length;
+      } while (after);
+      const link=el('a');
+      link.href=URL.createObjectURL(new Blob(chunks,{type:'text/csv;charset=utf-8'}));
+      link.download='aegis-'+period+'.csv';
+      panel.append(link);
+      link.click();
+      link.remove();
+      setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+      return 'CSV ready for '+period+'.';
+    }),'ds-btn primary');
+    const describe=r=>r.counts?.limited?'Failed · 5,000 item limit':
+      r.counts?.interrupted?'Checking or interrupted':
+      r.status==='mismatch'?r.counts.mismatches+(r.counts.mismatches===1?' mismatch':' mismatches'):
+      r.status==='ok'?'OK':label(r.status || 'not_checked');
+    async function show(day,after) {
+      const result=await api('staff_recon',{day,after});
+      if (!after) {
+        details.replaceChildren(heading(day+' · '+describe(result)));
+        if (result.counts.theirs!=null) details.append(muted('Aegis '+result.counts.ours+' · Provider '+result.counts.theirs));
+        if (result.status==='failed') details.append(muted('Check the provider report manually before retrying.'));
+      } else details.lastElementChild.remove();
+      const value=n=>n==null?'Missing':money(n/100);
+      for (const item of result.items) {
+        const card=box('ds-card ds-stack',row(badge(label(item.kind)),copy(item.note)),
+          copy('Aegis '+value(item.ours)+' · Provider '+value(item.theirs)),
+          item.provider_id && muted(item.provider_id),item.payment_id && muted(item.payment_id));
+        if (item.payment_id) card.append(button('View receipt',()=>viewReceipt(card,api,item.payment_id)));
+        details.append(card);
+      }
+      if (result.next) details.append(button('Load more',()=>run(()=>show(day,result.next))));
+      if (!after) details.scrollIntoView({block:'nearest'});
+    }
+    async function refresh() {
+      const result=await api('staff_recon');
+      date.max=result.days[0].day;
+      if (!month.value) month.value=date.max.slice(0,7);
+      if (!date.value) date.value=result.days[1].day;
+      date.oninput();
+      days.replaceChildren();
+      for (const r of result.days) {
+        const choose=button(r.day,()=>run(async()=>{
+          date.value=r.day;
+          date.oninput();
+          if (r.status) await show(r.day);
+          else { details.replaceChildren(); check.focus(); }
+        }),'ds-btn ghost');
+        days.append(row(choose,badge(describe(r),r.status==='ok'?'success':r.status?'gold':'')));
+      }
+    }
+    await refresh();
+    return box('ds-stack staff-records',
+      box('ds-card ds-stack',heading('Monthly payments'),muted('Choose a month in India time.'),row(month,download)),
+      box('ds-card ds-stack',heading('Reconciliation'),muted('Select a day to see differences. Yesterday is checked daily after 06:00 IST.'),
+        row(date,check),days,details));
+  }
+
   async function queue(tab) {
     const [op,field,render,empty]={
       1:['staff_pros','pros',application,'No pending applications.'],
@@ -273,6 +355,7 @@ export function mountStaff(root,api) {
     }
     await load();
     panel.replaceChildren(list,more);
+    if (tab===6) panel.append(await records());
   }
 
   async function accounts(initial) {

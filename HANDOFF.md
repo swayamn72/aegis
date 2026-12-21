@@ -16,6 +16,7 @@
 - Session 7 (Dec 21) built payments round 2 in migration 0020 with instant checkout, staff-assisted payout setup, held transfers and receipts. Payments default off. Run the checkout fixture and role drill after applying the app grants, then verify the fake flow in two browsers. Live remains disabled.
 - Session 8 (Dec 21) built payments round 3 in migration 0021 with coach approval, India-time limits, waitlists and notices. Apply the role grants, run booking-rules, checkout, offers, purge and the role drill, then check both booking modes in two browsers. Payments still default off.
 - Session 9 (Dec 21) built payments round 4 in migration 0022 with refunds, release, strikes, disputes and the staff Payments tab. Apply the grants in docs/PAYMENTS.md, run refunds and the role drill, check participant and staff screens, and reconcile existing Route timers before sandbox testing. Live remains disabled.
+- Session 10 (Dec 22) built payments round 5 in migration 0023 with earnings, receipts, reconciliation and monthly CSV. Apply the grants in docs/PAYMENTS.md, run records and the role drill, check the screens and follow docs/PAYMENTS-TESTMODE.md. Live remains disabled.
 - Tooling note: if check-market has to start the dev cluster, the call never returns (PostgreSQL holds the output pipe), and stopping it kills PostgreSQL. Start the cluster first and separately.
 
 ## Current checkpoint ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· 19 December 2026

@@ -3,6 +3,9 @@ use std::{env, ffi::OsString, sync::OnceLock};
 
 mod checkout;
 mod events;
+pub(crate) mod export;
+pub(crate) mod recon;
+pub(crate) mod records;
 pub(crate) mod refunds;
 pub(crate) mod rules;
 pub(crate) use checkout::{capture, drain_voids, expire_requests, mode};
@@ -101,6 +104,7 @@ fn configure(get: impl Fn(&str) -> Option<OsString>) -> Result<Option<Config>, &
 }
 
 pub fn init() -> Result<(), &'static str> {
+    records::init()?;
     PROVIDER
         .set(configure(|name| env::var_os(name))?)
         .map_err(|_| "Payments already initialized.")

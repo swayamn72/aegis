@@ -82,13 +82,14 @@ pub async fn decorate(
                 let ids: Vec<_> = rows.iter().filter_map(|r| r["id"].as_str()).collect();
                 let receipts:std::collections::HashMap<String,Value>=sqlx::query_as(
                     "SELECT p.request_id,CASE
-                     WHEN p.capture_review THEN jsonb_build_object('paymentReview',true)
                      WHEN p.status IN ('captured','refunded','partly_refunded','disputed') THEN
-                       jsonb_build_object('paid',p.total,'invoice',i.number,'disputed',p.status='disputed',
+                       jsonb_build_object('paid',p.total,'invoice',i.number,'paymentId',CASE WHEN p.checkout_env=$2 THEN p.id END,
+                        'paymentReview',p.capture_review,'disputed',p.status='disputed',
                         'refundStatus',CASE WHEN f.denied THEN 'denied' ELSE f.status END,
                         'refundAmount',CASE WHEN f.denied OR f.status='failed' THEN f.amount ELSE p.refunded END,
                         'payoutStatus',t.status,'payoutAmount',t.amount-greatest(t.reversed,p.reverse_due),
                         'releaseAfter',t.release_after,'settled',p.decision IS NOT NULL AND p.decision<>'dismissed')
+                     WHEN p.capture_review THEN jsonb_build_object('paymentReview',true)
                      WHEN p.status='authorised' THEN jsonb_build_object('reserved',p.total)
                      WHEN p.status='voided' THEN jsonb_build_object('returned',p.total,
                        'returnBy',p.authorised_at+p.capture_minutes*60+864000)
@@ -98,13 +99,17 @@ pub async fn decorate(
                      LEFT JOIN LATERAL (SELECT status,denied,amount FROM refunds WHERE payment_id=p.id
                         ORDER BY created DESC,id DESC LIMIT 1) f ON true
                      WHERE p.request_id=ANY($1) AND p.checkout_env IS NOT NULL LIMIT 200")
-                    .bind(&ids).fetch_all(db).await.map_err(db_error)?.into_iter().collect();
+                    .bind(&ids).bind(mode()).fetch_all(db).await.map_err(db_error)?.into_iter().collect();
                 for r in rows {
                     if let Some(receipt) = receipts.get(r["id"].as_str().unwrap_or_default()) {
                         r.as_object_mut()
                             .unwrap()
                             .extend(receipt.as_object().unwrap().clone());
-                        if r["paid"].is_number() && r["settled"] != true && r["disputed"] != true {
+                        if r["paid"].is_number()
+                            && r["settled"] != true
+                            && r["disputed"] != true
+                            && r["paymentReview"] != true
+                        {
                             r["cancelQuote"] = json!(super::refunds::quote(r, now()));
                         }
                     }
@@ -939,7 +944,11 @@ pub fn start_worker() {
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 interval.tick().await;
-                if sweep(db).await.is_err() {
+                let (work, recon) = tokio::join!(sweep(db), super::recon::daily(db, now()));
+                if recon.is_err() {
+                    eprintln!("Daily reconciliation failed");
+                }
+                if work.is_err() {
                     eprintln!("Payment sweep failed");
                 }
             }

@@ -1,0 +1,8 @@
+.receipt { max-height:88vh; overflow:auto; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.receipt header,.receipt-line { display:flex; justify-content:space-between; gap:var(--s3); align-items:baseline; }
+.receipt header { align-items:center; margin-bottom:var(--s5); }
+.receipt-line span { color:var(--text-2); white-space:pre-wrap; }
+.receipt-line strong { min-width:0; text-align:right; }
+.receipt-total { border-top:1px solid var(--border); padding-top:var(--s3); font-size:var(--fs-lg); }
+.receipt .ds-muted { margin-block:var(--s4); }
+.receipt textarea { min-height:8em; }
