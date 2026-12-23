@@ -1,0 +1,241 @@
+name: App iOS (Expo)
+
+# Builds the Expo app in app/ on demand.
+#   ipa        an unsigned Release .ipa; sign it on your own computer (for example
+#              with Sideloadly and a free Apple ID) before installing.
+#   simulator  the same Release build run in an iPhone simulator, with screenshots.
+on:
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: Public HTTPS origin of the Aegis server (built into the app)
+        required: true
+        default: https://16-179-232-219.sslip.io
+
+permissions:
+  contents: read
+
+env:
+  # Expo SDK 58 needs Xcode 26.4 or newer. Pinned so a changed runner default cannot
+  # break the build. Installed versions:
+  # https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+  # Inlined into main.jsbundle when Xcode runs the "Bundle React Native code" phase.
+  EXPO_PUBLIC_API_URL: ${{ inputs.api_url }}
+  BUNDLE_ID: app.aegis.play
+
+defaults:
+  run:
+    shell: bash
+    working-directory: app
+
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - run: xcodebuild -version
+
+      - run: npm ci
+
+      # Writes expo-env.d.ts and the typed routes, which are not in git.
+      - name: Generate types
+        run: npx expo customize tsconfig.json
+
+      - run: npm run typecheck
+
+      - name: Generate the Xcode project
+        run: npx expo prebuild --platform ios --no-install
+
+      - name: Check entitlements for free signing
+        run: |
+          # A free Apple ID cannot sign push, associated domains, Sign in with Apple,
+          # iCloud and similar capabilities. Only these two are allowed here.
+          shopt -s nullglob
+          for file in ios/*/*.entitlements; do
+            echo "$file"
+            plutil -p "$file"
+            extra="$(plutil -convert json -o - "$file" | jq -r '
+              keys - ["keychain-access-groups", "com.apple.security.application-groups"] | join(", ")')"
+            if [ -n "$extra" ]; then
+              echo "::error::Entitlements a free Apple ID may not be able to sign: $extra"
+              exit 1
+            fi
+          done
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: app-pods-${{ hashFiles('app/package-lock.json') }}
+          restore-keys: app-pods-
+
+      - run: pod install
+        working-directory: app/ios
+
+      - name: Build for iPhone (unsigned)
+        run: |
+          workspace="$(ls -d ios/*.xcworkspace)"
+          xcodebuild \
+            -workspace "$workspace" \
+            -scheme "$(basename "$workspace" .xcworkspace)" \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/build" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package the .ipa
+        run: |
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$RUNNER_TEMP"/build/Build/Products/Release-iphoneos/*.app "$RUNNER_TEMP/ipa/Payload/"
+          cd "$RUNNER_TEMP/ipa"
+          zip -qry Aegis-unsigned.ipa Payload
+          ls -l Aegis-unsigned.ipa
+
+      - name: Verify the .ipa
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          mkdir "$RUNNER_TEMP/check"
+          unzip -q "$RUNNER_TEMP/ipa/Aegis-unsigned.ipa" -d "$RUNNER_TEMP/check"
+          app="$(ls -d "$RUNNER_TEMP"/check/Payload/*.app)"
+          plist="$app/Info.plist"
+          du -sh "$app"
+
+          test -s "$app/main.jsbundle" || fail "main.jsbundle is missing"
+          test -n "$EXPO_PUBLIC_API_URL" || fail "api_url is empty"
+          grep -aqF "$EXPO_PUBLIC_API_URL" "$app/main.jsbundle" || fail "The API URL is not in main.jsbundle"
+
+          for pattern in 'BarlowCondensed*.ttf' 'DMSans*.ttf' 'aegi-*.webp' 'logo.webp'; do
+            found="$(find "$app" -name "$pattern")"
+            test -n "$found" || fail "No $pattern in the app"
+            echo "$found" | sed "s|^$app/||"
+          done
+
+          id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")"
+          test "$id" = "$BUNDLE_ID" || fail "Bundle id is $id"
+          plutil -extract CFBundleURLTypes json -o - "$plist" |
+            jq -e --arg scheme "$BUNDLE_ID" 'any(.[].CFBundleURLSchemes[]; . == $scheme)' ||
+            fail "CFBundleURLSchemes does not contain $BUNDLE_ID"
+
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
+          lipo -archs "$app/$executable" | grep -w arm64 || fail "Not an arm64 build"
+          # Each extension needs its own App ID, which free accounts have few of.
+          if [ -d "$app/PlugIns" ]; then
+            echo "::warning::The app contains extensions: $(ls "$app/PlugIns")"
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Aegis-app-unsigned-ipa
+          path: ${{ runner.temp }}/ipa/Aegis-unsigned.ipa
+          retention-days: 14
+          if-no-files-found: error
+
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - run: npm ci
+
+      - run: npx expo prebuild --platform ios --no-install
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: app-pods-${{ hashFiles('app/package-lock.json') }}
+          restore-keys: app-pods-
+
+      - run: pod install
+        working-directory: app/ios
+
+      # Ad-hoc signed ("-"), not unsigned: the keychain (expo-secure-store) can
+      # refuse apps that carry no signature at all.
+      - name: Build for the simulator
+        run: |
+          workspace="$(ls -d ios/*.xcworkspace)"
+          xcodebuild \
+            -workspace "$workspace" \
+            -scheme "$(basename "$workspace" .xcworkspace)" \
+            -configuration Release \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/build" \
+            ARCHS=arm64 \
+            CODE_SIGN_IDENTITY=- \
+            build
+
+      - name: Boot an iPhone
+        run: |
+          mkdir -p "$RUNNER_TEMP/screens"
+          # Without a runtime argument simctl uses the newest one this Xcode supports.
+          udid="$(xcrun simctl create Aegis-CI 'iPhone 17')"
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$udid" -b
+
+      - name: Launch and take screenshots
+        run: |
+          out="$RUNNER_TEMP/screens"
+          xcrun simctl install "$UDID" "$RUNNER_TEMP"/build/Build/Products/Release-iphonesimulator/*.app
+
+          # Approve the URL scheme up front, as Expo CLI does, so that iOS does not ask
+          # "Open in Aegis?". If a later iOS ignores this, the prompt covers the
+          # deep-link screenshots and the links are not followed; the job still passes.
+          xcrun simctl spawn "$UDID" defaults write com.apple.launchservices.schemeapproval \
+            "com.apple.CoreSimulator.CoreSimulatorBridge-->$BUNDLE_ID" -string "$BUNDLE_ID"
+
+          pid="$(xcrun simctl launch --stdout="$out/stdout.log" --stderr="$out/stderr.log" \
+            "$UDID" "$BUNDLE_ID" | awk '{ print $NF }')"
+          echo "Launched with pid $pid"
+
+          # Simulator apps are ordinary processes on the Mac, so kill -0 can see them.
+          shot() {
+            xcrun simctl io "$UDID" screenshot "$out/$1.png"
+            kill -0 "$pid" || { echo "::error::The app died before or during: $1"; exit 1; }
+          }
+
+          sleep 5
+          shot 01-launch
+          sleep 15
+          shot 02-settled
+
+          xcrun simctl openurl "$UDID" "$BUNDLE_ID://coaches?kind=session"
+          sleep 8
+          shot 03-link-coaches
+
+          xcrun simctl openurl "$UDID" "$BUNDLE_ID://sign-in"
+          sleep 8
+          shot 04-link-sign-in
+
+      - name: Collect logs
+        if: always() && env.UDID != ''
+        run: |
+          out="$RUNNER_TEMP/screens"
+          xcrun simctl spawn "$UDID" log show --last 10m --info --style compact \
+            --predicate 'process == "Aegis"' > "$out/app.log" || true
+          cp ~/Library/Logs/DiagnosticReports/Aegis*.ips "$out/" 2>/dev/null || true
+          tail -n 50 "$out/app.log"
+
+      - uses: actions/upload-artifact@v7
+        if: always() && env.UDID != ''
+        with:
+          name: app-ios-screens
+          path: ${{ runner.temp }}/screens
+          retention-days: 14
+          if-no-files-found: error

@@ -1,5 +1,22 @@
 # Aegis engineering handoff
 
+<!-- native-app-start -->
+## React Native app and automatic releases · 24 December 2026
+
+The owner found the Capacitor app unlike a phone app and chose React Native. There is no Mac: GitHub Actions builds an unsigned IPA and the owner installs it with Sideloadly. The Capacitor app (mobile/, ios/, android/) is unchanged.
+
+**App.** `app/` is Expo SDK 58 with Expo Router: Explore, directory, coach profile, booking, bookings with accept and decline, inbox, live chat, profile, and password or Google sign-in. Read app/AGENTS.md first. It shares the bundle id app.aegis.play, so it replaces the older app. Not ported yet: recruiting and teammates, coach and pro tools, training, notifications, reviews, scheduling plans, account safety and payments. A signed-in player on a server with payments on is told to book on the website.
+
+**Checks.** `cd app; npm run typecheck; npx expo export --platform web`, then test/start.ps1 (port 8099, new disposable database) and `node test/flow.mjs <origin> <accounts file> <screenshot folder>`. The flow covers sign-in, booking, acceptance and chat over the socket. Never read a possibly missing value with `x!.y` inside a callback: the React compiler reads it during render and crashes.
+
+**iPhone build.** Run the "App iOS (Expo)" workflow. It also starts the app in an iPhone simulator and saves screenshots.
+
+**Beta server.** It runs 2ebe935 with Google sign-in on and payments off. Its database was backed up and test-restored first. The settings are in /etc/aegis/app.env. The AWS profile `aegis` can edit the SSH rule when the owner's address changes.
+
+**Releases.** deploy/autoupdate.sh releases main after the CI workflow passes. See docs/DEPLOY.md.
+
+<!-- native-app-end -->
+
 <!-- payments-work-start -->
 ## Payment integration · Local work complete · 24 December 2026
 

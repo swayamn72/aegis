@@ -106,4 +106,5 @@ systemctl daemon-reload
 /opt/aegis/deploy/release.sh "$(basename "$release")"
 systemctl enable --now aegis-purge.timer aegis-backup.timer
 systemctl reload-or-restart caddy
+/opt/aegis/deploy/install-autoupdate.sh
 echo configured
