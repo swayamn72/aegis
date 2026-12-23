@@ -1,7 +1,7 @@
 import {useMutation} from '@tanstack/react-query';
-import {Stack, router} from 'expo-router';
+import {Stack, router, useLocalSearchParams} from 'expo-router';
 import {useRef, useState, type ComponentRef} from 'react';
-import {Linking, Share, TextInput, View} from 'react-native';
+import {Linking, TextInput, View} from 'react-native';
 import {KeyboardAwareScrollView} from 'react-native-keyboard-controller';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import Svg, {Path} from 'react-native-svg';
@@ -9,8 +9,10 @@ import {API_URL, api} from '@/lib/api';
 import {isoDate, typeDate} from '@/lib/format';
 import {signInWithGoogle} from '@/lib/google';
 import {haptic} from '@/lib/haptics';
-import {accountChanged} from '@/lib/queries';
+import {accountChanged, useMe} from '@/lib/queries';
 import type {Me} from '@/lib/types';
+import {PlayerProfileForm} from '@/ui/account/PlayerProfile';
+import {RecoveryCodes} from '@/ui/account/parts';
 import {Aegi, Button, Field, Problem, T, Tap} from '@/ui/kit';
 import {color, edge, font} from '@/ui/theme';
 
@@ -32,8 +34,12 @@ const G = () => (
 
 export default function SignIn() {
   const {bottom} = useSafeAreaInsets();
-  const [mode, setMode] = useState<Mode>('login');
-  const [login, setLogin] = useState('');
+  const start = useLocalSearchParams<{mode?: string}>().mode;
+  const me = useMe().data;
+  // Signed in, a recovery code is how the server changes a password.
+  const changing = !!me && start === 'recover';
+  const [mode, setMode] = useState<Mode>(start === 'recover' || start === 'register' ? start : 'login');
+  const [login, setLogin] = useState(changing ? me?.username ?? '' : '');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
@@ -41,6 +47,7 @@ export default function SignIn() {
   const [agreed, setAgreed] = useState(false);
   const [ticket, setTicket] = useState<{ticket: string; binding: string}>();
   const [codes, setCodes] = useState<string[]>();
+  const [setup, setSetup] = useState(false);
   const [hint, setHint] = useState('');
   const next = useRef<ComponentRef<typeof TextInput>>(null);
 
@@ -50,6 +57,7 @@ export default function SignIn() {
     accountChanged(me);
     // New codes are shown once, so they get their own step.
     if (recoveryCodes?.length) setCodes(recoveryCodes);
+    else if (changing) router.dismissTo('/profile');
     else router.back();
   }
   const submit = useMutation({
@@ -97,26 +105,21 @@ export default function SignIn() {
     else submit.mutate();
   }
 
-  if (codes) {
+  const close = (title: string) => <Tap hitSlop={12} onPress={() => router.back()} accessibilityLabel={title}><T style={{fontFamily: font.semi, paddingHorizontal: 8}}>{title}</T></Tap>;
+  if (codes && me) {
     return (
-      <KeyboardAwareScrollView contentContainerStyle={{padding: edge, paddingBottom: bottom + 24, gap: 16}}>
-        <Stack.Screen options={{gestureEnabled: false}} />
-        <T v="slant" accessibilityRole="header">Save these codes</T>
-        <T tint={color.muted}>They are the only way back in if you lose access. Each works once, and you won’t see them again.</T>
-        <View style={{backgroundColor: color.surface, borderRadius: 12, padding: 16, gap: 8}}>
-          {codes.map(c => <T key={c} selectable v="strong" style={{letterSpacing: 1}}>{c}</T>)}
-        </View>
-        <Button outline title="Save or share" onPress={() => void Share.share({message: 'Aegis recovery codes\n' + codes.join('\n')}).catch(() => {})} />
-        <Button title="I’ve saved them" onPress={() => router.back()} />
+      <KeyboardAwareScrollView key={setup ? 'setup' : 'codes'} contentContainerStyle={{padding: edge, paddingBottom: bottom + 24, gap: 20}}>
+        {setup ? <><Stack.Screen options={{gestureEnabled: true, headerRight: () => close('Skip for now')}} /><PlayerProfileForm me={me} onDone={() => router.back()} /></>
+          : <RecoveryCodes username={me.username} codes={codes} onDone={() => setSetup(true)} />}
       </KeyboardAwareScrollView>
     );
   }
   return (
     <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
       contentContainerStyle={{padding: edge, paddingBottom: bottom + 24, gap: 14}}>
-      <Stack.Screen options={{headerRight: () => <Tap hitSlop={12} onPress={() => router.back()} accessibilityLabel="Close"><T style={{fontFamily: font.semi, paddingHorizontal: 8}}>Close</T></Tap>}} />
+      <Stack.Screen options={{headerRight: () => close('Close')}} />
       <View style={{flexDirection: 'row', alignItems: 'center'}}>
-        <T v="slant" accessibilityRole="header" style={{flex: 1, fontSize: 48, lineHeight: 50}}>{text[mode].title}</T>
+        <T v="slant" accessibilityRole="header" style={{flex: 1, fontSize: 48, lineHeight: 50}}>{changing ? 'Change password' : text[mode].title}</T>
         <Aegi who="yellow" size={120} />
       </View>
       {mode !== 'recover' && mode !== 'google' && <>
@@ -128,9 +131,9 @@ export default function SignIn() {
         <T v="small" style={{textAlign: 'center'}}>or</T>
       </>}
       {mode === 'google' && <T tint={color.muted}>This Google account is new here. Choose how other players will see you.</T>}
-      {mode === 'recover' && <T tint={color.muted}>Use one of your saved recovery codes. We don’t send reset emails.</T>}
-      <Field label={joining ? 'Username' : 'Email or username'} value={login} onChangeText={setLogin} {...plain} maxLength={joining ? 20 : 254}
-        textContentType="username" autoComplete="username" returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => next.current?.focus()} />
+      {mode === 'recover' && <T tint={color.muted}>{changing ? 'Use one of your saved recovery codes. This signs out your other devices. If you linked Google to a password account, link it again afterwards.' : 'Use one of your saved recovery codes. We don’t send reset emails.'}</T>}
+      <Field label={joining || changing ? 'Username' : 'Email or username'} value={login} onChangeText={setLogin} {...plain} maxLength={joining ? 20 : 254}
+        textContentType="username" autoComplete="username" editable={!changing} returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => next.current?.focus()} />
       {mode === 'register' && <Field ref={next} label="Email address" value={email} onChangeText={setEmail} {...plain} keyboardType="email-address" textContentType="emailAddress" autoComplete="email" maxLength={254} />}
       {mode === 'recover' && <Field ref={next} label="Recovery code" value={code} onChangeText={setCode} autoCapitalize="characters" autoCorrect={false} maxLength={40} />}
       {mode !== 'google' && <Field ref={mode === 'login' ? next : undefined} label={mode === 'recover' ? 'New password' : 'Password'} value={password} onChangeText={setPassword} {...plain} secureTextEntry
@@ -146,11 +149,11 @@ export default function SignIn() {
         </Tap>
       </>}
       <Problem text={hint || (submit.error?.message === 'Wrong username or password.' ? 'Check your email or username and password.' : submit.error?.message)} />
-      <Button title={text[mode].go} busy={submit.isPending} disabled={google.isPending} onPress={go} />
+      <Button title={changing ? 'Change password' : text[mode].go} busy={submit.isPending} disabled={google.isPending} onPress={go} />
       {mode === 'login' && <Tap disabled={busy} onPress={() => change('recover')} style={{minHeight: 44, justifyContent: 'center', alignItems: 'center'}}><T v="small">Forgot password?</T></Tap>}
-      <Tap disabled={busy} onPress={() => change(mode === 'login' ? 'register' : 'login')} style={{minHeight: 44, justifyContent: 'center', alignItems: 'center'}}>
+      {!changing && <Tap disabled={busy} onPress={() => change(mode === 'login' ? 'register' : 'login')} style={{minHeight: 44, justifyContent: 'center', alignItems: 'center'}}>
         <T tint={color.muted}>{mode === 'login' ? 'New to Aegis? ' : 'Have an account? '}<T tint={color.yellow} style={{fontFamily: font.semi}}>{mode === 'login' ? 'Create account' : 'Sign in'}</T></T>
-      </Tap>
+      </Tap>}
     </KeyboardAwareScrollView>
   );
 }

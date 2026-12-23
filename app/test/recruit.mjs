@@ -1,0 +1,172 @@
+// Tryouts: browse, filter, post, apply, answer, chat link, close. Usage: node test/recruit.mjs <lane> [screenshot folder]
+import assert from 'node:assert/strict';
+import {account, origin, phone, press, see, shot, signIn, step, test} from './kit.mjs';
+
+const gone = (page, text) => page.getByText(text).filter({visible: true}).waitFor({state: 'detached'});
+const visible = (page, role, name) => page.getByRole(role, {name}).filter({visible: true}).last();
+
+await test(async () => {
+  const guest = await phone(), author = await phone(), player = await phone();
+  const demo = await account('DemoPlayer'), kabir = await account('Kabir');
+  await step('guest browses and filters', async () => {
+    await guest.goto(origin + '/recruit');
+    await see(guest, 'Support needed');
+    await see(guest, 'Entry needed');
+    await shot(guest, '1-guest');
+    await press(guest, /^Filters/);
+    await press(guest, 'BGMI', {exact: true});
+    await shot(guest, '2-filters');
+    await press(guest, 'Show tryouts');
+    await gone(guest, 'Support needed');
+    await see(guest, 'Entry needed');
+    await press(guest, /^Filters/);
+    await press(guest, 'Top', {exact: true});
+    await press(guest, 'Show tryouts');
+    await see(guest, 'No tryouts here');
+    await press(guest, 'Clear filters');
+    await see(guest, 'Support needed');
+  });
+  await step('guest opens a post and is asked to sign in', async () => {
+    await press(guest, /^Support needed/);
+    await see(guest, 'Team looking for a player');
+    await shot(guest, '3-detail');
+    await press(guest, 'Apply for tryout');
+    await guest.getByLabel('Email or username').waitFor();
+    await guest.goto(origin + '/recruit/new');
+    await see(guest, 'Sign in to post');
+    await guest.goto(origin + '/recruit/applications');
+    await see(guest, 'See who wants to play');
+    await guest.goto(origin + '/recruit/00000000-0000-4000-8000-000000000000');
+    await see(guest, /isn’t available/);
+  });
+  await step('sign in', () => Promise.all([signIn(author, 'Mira'), signIn(player, 'Isha')]));
+  await step('posting is checked, then works', async () => {
+    await author.goto(origin + '/recruit');
+    await press(author, 'Post tryout');
+    await see(author, 'Post type');
+    await press(author, 'VALORANT', {exact: true});
+    await press(author, 'High', {exact: true});
+    await press(author, 'Evenings', {exact: true});
+    await press(author, 'Post tryout');
+    await see(author, 'Pick at least one role.');
+    await press(author, 'Flex', {exact: true});
+    await press(author, 'Post tryout');
+    await see(author, /Turn on public visibility/);
+    await author.getByLabel('Headline (optional)').fill('Need 1 flex player for scrims');
+    await author.getByLabel('Schedule (optional)').fill('1 PM – 10 PM IST · Mon–Sat');
+    await author.getByLabel('Message (optional)').fill('We’re a Diamond+ team on the Mumbai server.\n\nOur achievements\nWon the Monsoon Cup.\n\nTryouts this Sunday.');
+    await shot(author, '4-new');
+    await author.getByRole('switch').filter({visible: true}).click();
+    await see(author, /Anyone, including guests/);
+    await shot(author, '5-new-end');
+    await press(author, 'Post tryout');
+    await see(author, '1 of 2 active posts');
+    await see(author, 'Public on Explore');
+    await shot(author, '6-mine');
+  });
+  await step('the whole board for one game', async () => {
+    await player.goto(origin + '/recruit');
+    await press(player, /^Filters/);
+    await press(player, 'VALORANT', {exact: true});
+    await press(player, 'Flex', {exact: true});
+    await press(player, 'Show tryouts');
+    await see(player, 'Need 1 flex player for scrims');
+    await gone(player, 'Support needed');
+    await shot(player, '7-board');
+  });
+  await step('apply', async () => {
+    await press(player, 'Apply for tryout');
+    await see(player, '5 of 5 requests left today');
+    await player.getByLabel('Your message (optional)').fill('Diamond 2. I play Omen and Sova and can try out this Sunday.');
+    await shot(player, '8-apply');
+    await press(player, 'Send application');
+    await see(player, 'Application sent');
+    await shot(player, '9-sent');
+    await press(player, 'See sent requests');
+    await see(player, 'Waiting for reply');
+    await shot(player, '10-sent-list');
+  });
+  await step('a second request together is refused and explained', async () => {
+    const mine = (await player.request.post(origin + '/api/market', {data: {action: 'explore_posts', game: 'valorant'}}).then(r => r.json())).posts;
+    const post = mine.find(p => p.tag === 'Mira');
+    await player.goto(`${origin}/recruit/apply?id=${post.id}&game=valorant`);
+    await press(player, 'Send application');
+    await see(player, 'You already have an invite together.');
+    await shot(player, '11-refused');
+  });
+  await step('decline one, accept one, open chat', async () => {
+    const {posts} = await demo('explore_posts', {game: 'valorant'});
+    const post = posts.find(p => p.tag === 'Mira').id;
+    await demo('team_invite', {recipient: 'Mira', post, note: 'When can we play?'});
+    await author.goto(origin + '/recruit');
+    await author.getByRole('button', {name: 'Applications, 2 waiting'}).waitFor();
+    await shot(author, '12-count');
+    await press(author, /^Applications/);
+    await see(author, '@DemoPlayer');
+    await see(author, 'Need 1 flex player for scrims');
+    await shot(author, '13-received');
+    // Newest first, so DemoPlayer is on top.
+    await author.getByRole('button', {name: 'Decline'}).filter({visible: true}).first().click();
+    await gone(author, '@DemoPlayer');
+    await press(author, 'Accept');
+    await author.getByLabel(/Message.*Isha/).filter({visible: true}).last().waitFor();
+    await shot(author, '14-chat');
+    await author.waitForURL(/teammates\/chat\/[0-9a-f-]{36}\?tag=Isha/);
+    await author.goto(origin + '/recruit/applications?tab=accepted');
+    await visible(author, 'button', /chat with Isha/i).waitFor();
+    await shot(author, '15-accepted');
+    await player.goto(origin + '/recruit');
+    await visible(player, 'button', 'Open chat').waitFor();
+  });
+  await step('invite someone who needs a team', async () => {
+    await kabir('team_post_create', {kind: 'need_team', game: 'valorant', roles: ['entry'], rankBand: 'top', times: 12, public: true});
+    await player.goto(origin + '/recruit');
+    await player.getByRole('tab', {name: 'Find players'}).filter({visible: true}).click();
+    await see(player, 'Entry looking for a team');
+    await press(player, 'Invite to tryout');
+    await press(player, 'Want to try out?');
+    await press(player, 'Send invite');
+    await see(player, 'Invite sent');
+    await press(player, 'Done');
+    await visible(player, 'button', 'Waiting').waitFor();
+    assert.equal((await kabir('team_invites')).incoming[0].note, 'Want to try out?');
+  });
+  await step('two posts at most, then close one', async () => {
+    await author.goto(origin + '/recruit/mine');
+    await press(author, 'Post another');
+    for (const name of ['Need a team', 'BGMI', 'Support', 'Mid', 'Late']) await press(author, name, {exact: true});
+    await author.getByRole('switch').filter({visible: true}).click();
+    await press(author, 'Post tryout');
+    await see(author, /2 of 2 active posts/);
+    await author.goto(origin + '/recruit/new');
+    await see(author, 'You have 2 active tryouts');
+    await press(author, 'See my tryouts');
+    await see(author, 'Support looking for a team');
+    await author.getByRole('button', {name: 'Close tryout'}).filter({visible: true}).first().click();
+    await see(author, '1 of 2 active posts');
+  });
+  await step('a private post needs a player card', async () => {
+    const dev = await account('Dev');
+    await dev('team_card_save', {game: 'bgmi', role: 'entry', rankBand: 'mid', times: 4, vibe: 'focused', voice: true, mascot: 'orange', visible: true, achievements: [], links: {}});
+    await dev('team_post_create', {kind: 'need_player', game: 'bgmi', roles: ['flex'], rankBand: 'mid', times: 4, headline: 'Card holders only'});
+    await player.goto(origin + '/recruit');
+    await see(player, 'Entry needed');
+    await gone(player, 'Card holders only');
+    await press(player, /^Filters/);
+    await press(player, 'BGMI', {exact: true});
+    await press(player, 'Show tryouts');
+    await see(player, 'Card holders only');
+    await press(player, 'Show your card first');
+    await player.waitForURL(/teammates\/card/);
+  });
+  await step('report, then block', async () => {
+    await player.goto(origin + '/recruit');
+    await press(player, 'Report or block @Zoya');
+    await press(player, 'Other', {exact: true});
+    await shot(player, '16-report');
+    await press(player, 'Send report');
+    await see(player, /Report sent/);
+    await press(player, 'Block @Zoya');
+    await gone(player, 'Support needed');
+  });
+});

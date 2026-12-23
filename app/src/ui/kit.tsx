@@ -139,5 +139,5 @@ const s = StyleSheet.create({
   outline: {backgroundColor: 'transparent', borderWidth: 1.5, borderColor: color.ivory},
   field: {minHeight: 52, borderRadius: 12, borderCurve: 'continuous', borderWidth: 1, borderColor: '#5c5b58', backgroundColor: color.surface, flexDirection: 'row', alignItems: 'center', paddingRight: 14},
   input: {flex: 1, minWidth: 0, paddingHorizontal: 14, paddingVertical: 12, color: color.ivory, fontFamily: font.body, fontSize: 17},
-  chip: {minHeight: 44, borderRadius: 10, borderCurve: 'continuous', borderWidth: 1.5, borderColor: 'transparent', backgroundColor: color.surface, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center'},
+  chip: {minHeight: 44, borderRadius: 10, borderCurve: 'continuous', borderWidth: 1.5, borderColor: '#3a3b3f', backgroundColor: color.surface, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center'},
 });

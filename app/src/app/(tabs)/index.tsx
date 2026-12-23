@@ -6,6 +6,7 @@ import {availability, duration, fee, gameName, isTonight, money, openSlots} from
 import {browseQuery, client, gamesQuery, useMe} from '@/lib/queries';
 import type {Kind} from '@/lib/types';
 import {CoachRow, openCoach, warm} from '@/ui/CoachRow';
+import {LatestPosts} from '@/ui/recruit/LatestPosts';
 import {TabScreen, usePull} from '@/ui/Screen';
 import {AMark, Aegi, Bone, Button, Choice, Icon, Line, Logo, Problem, T, Tap, Verified} from '@/ui/kit';
 import {color, edge, font} from '@/ui/theme';
@@ -30,7 +31,7 @@ export default function Explore() {
   const coaches = useQuery(browseQuery('session', game));
   const monthly = useQuery(browseQuery('monthly_plan', game));
   const refresh = usePull(() => Promise.all([
-    client.refetchQueries({queryKey: ['browse'], type: 'active'}), me.refetch(), games.refetch(),
+    client.refetchQueries({type: 'active'}),
   ]));
   const all = (kind: Kind) => router.push({pathname: '/coaches', params: {kind, game}});
 
@@ -94,6 +95,7 @@ export default function Explore() {
           : !coaches.data.coaches.length ? none('coaches')
           : coaches.data.coaches.slice(0, 8).map(c => <CoachRow key={c.id} coach={c} kind="session" percent={coaches.data.fees.player} />)}
       </View>
+      <LatestPosts game={game} />
     </TabScreen>
   );
 }

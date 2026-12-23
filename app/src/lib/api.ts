@@ -74,17 +74,17 @@ async function restore() {
   restored = true;
 }
 
-async function withSession(action: string, input: object): Promise<Reply> {
+async function withSession(run: (bearer: string) => Promise<Reply>, action = ''): Promise<Reply> {
   await restore();
   const before = generation;
   const used = bearer;
-  let res = await send(action, input, used);
+  let res = await run(used);
   // The public `me` action reports an expired session as null.
   const expired = () => res.status === 401 || (action === 'me' && res.status === 200 && !res.data);
   if (!used || !expired() || before !== generation) return res;
   if (bearer === used) await refresh();
   if (before !== generation) return res;
-  if (bearer && bearer !== used) res = await send(action, input, bearer);
+  if (bearer && bearer !== used) res = await run(bearer);
   if (expired() && before === generation) {
     generation++;
     await setSession(null);
@@ -96,7 +96,7 @@ export async function api<T = any>(action: string, input: object = {}): Promise<
   let reply: Reply;
   try {
     if (signIns.has(action)) reply = await send(action, {...input, label}, '');
-    else reply = await withSession(action, action === 'google_finish' ? {...input, label} : input);
+    else reply = await withSession(token => send(action, action === 'google_finish' ? {...input, label} : input, token), action);
   } catch {throw new ApiError(OFFLINE);}
   const {status, data} = reply;
   if (action === 'logout' && status === 401 && !bearer) return {} as T;
@@ -107,4 +107,20 @@ export async function api<T = any>(action: string, input: object = {}): Promise<
     await setSession(data);
   }
   return data;
+}
+
+/** A signed-in call to a server route outside the marketplace. Every status is returned; only network failures throw. */
+export function signedFetch(path: '/api/training' | '/api/chat', init: {body?: object; headers?: Record<string, string>; timeout?: number} = {}): Promise<Reply> {
+  return withSession(async token => {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), init.timeout ?? 15000);
+    try {
+      const res = await fetch(API_URL + path, {
+        method: init.body ? 'POST' : 'GET', credentials: 'omit', signal: stop.signal,
+        headers: {'Content-Type': 'application/json', 'x-aegis-client': 'native', ...init.headers, ...(token && {Authorization: 'Bearer ' + token})},
+        ...(init.body && {body: JSON.stringify(init.body)}),
+      });
+      return {status: res.status, data: await res.json().catch(() => null)};
+    } finally {clearTimeout(timer);}
+  });
 }
