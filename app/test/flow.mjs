@@ -1,36 +1,8 @@
-// Drives the browser build against the disposable server from test/start.ps1.
-// Usage: node test/flow.mjs <origin> <accounts file> <screenshot folder>
+// Sign-in, booking and live chat. Usage: node test/flow.mjs <lane> [screenshot folder]
 import assert from 'node:assert/strict';
-import {mkdirSync, readFileSync} from 'node:fs';
-import {createRequire} from 'node:module';
-const {chromium} = createRequire(new URL('../../package.json', import.meta.url))('playwright');
+import {origin, phone, press, see, shot, signIn, step, test} from './kit.mjs';
 
-const [origin, file, shots] = process.argv.slice(2);
-mkdirSync(shots, {recursive: true});
-const words = readFileSync(file, 'utf8').split(/\r?\n/).map(l => l.trim().split(/\s+/)).filter(l => l.length === 2);
-const passwords = Object.fromEntries(words);
-const browser = await chromium.launch({channel: 'msedge'});
-const errors = [];
-async function phone() {
-  const context = await browser.newContext({viewport: {width: 393, height: 852}, deviceScaleFactor: 2, hasTouch: true, isMobile: true, timezoneId: 'Asia/Kolkata'});
-  const page = await context.newPage();
-  page.setDefaultTimeout(12000);
-  page.on('pageerror', e => errors.push(e.message));
-  page.on('console', m => {if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text().slice(0, 300));});
-  return page;
-}
-const shot = (page, name) => page.waitForTimeout(500).then(() => page.screenshot({path: `${shots}/${name}.png`}));
-const press = (page, name, options = {}) => page.getByRole('button', {name, ...options}).filter({visible: true}).last().click();
-const see = (page, text) => page.getByText(text).filter({visible: true}).last().waitFor();
-async function signIn(page, user) {
-  await page.goto(origin + '/sign-in');
-  await page.getByLabel('Email or username').fill(user);
-  await page.getByLabel('Password', {exact: true}).fill(passwords[user]);
-  await press(page, 'Sign in', {exact: true});
-  await see(page, '@' + user);
-}
-const step = async (name, run) => {await run(); console.log('ok', name);};
-try {
+await test(async () => {
   const player = await phone(), pro = await phone();
   await step('guest explores', async () => {
     await player.goto(origin);
@@ -109,10 +81,4 @@ try {
     await see(player, 'Rishi');
     await shot(player, '9-coaches');
   });
-  assert.deepEqual([...new Set(errors)], [], 'browser errors');
-  console.log('PASSED');
-} catch (error) {
-  for (const [c, context] of browser.contexts().entries()) await context.pages()[0]?.screenshot({path: `${shots}/fail-${c}.png`});
-  console.error([...new Set(errors)].join('\n'));
-  throw error;
-} finally {await browser.close();}
+});

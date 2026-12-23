@@ -10,6 +10,10 @@ export default function Tabs() {
         <NativeTabs.Trigger.Label>Explore</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf={{default: 'safari', selected: 'safari.fill'}} md="explore" />
       </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="recruit">
+        <NativeTabs.Trigger.Label>Recruit</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf={{default: 'person.2', selected: 'person.2.fill'}} md="groups" />
+      </NativeTabs.Trigger>
       <NativeTabs.Trigger name="bookings">
         <NativeTabs.Trigger.Label>Bookings</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="calendar" md="calendar_month" />

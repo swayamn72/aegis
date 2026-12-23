@@ -8,9 +8,15 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
-const dist = path.join(root, 'app', 'dist');
-const stateFile = path.join(root, '.aegis', 'app-test.json');
-const API_PORT = 4183, WEB_PORT = 8099;
+// Lanes let several runs test different builds side by side. Lane 0 serves app/dist.
+const lane = Number(process.env.APP_TEST_LANE || 0);
+if (!Number.isInteger(lane) || lane < 0 || lane > 9) throw new Error('APP_TEST_LANE must be 0 to 9.');
+const payments = process.env.APP_TEST_PAYMENTS || 'off';
+if (!['off', 'fake'].includes(payments)) throw new Error('APP_TEST_PAYMENTS must be off or fake.');
+const suffix = lane ? `-${lane}` : '';
+const dist = lane ? path.join(root, 'target', `app-dist-${lane}`) : path.join(root, 'app', 'dist');
+const stateFile = path.join(root, '.aegis', `app-test${suffix}.json`);
+const API_PORT = 4183 + lane, WEB_PORT = 8099 + lane;
 const DB_NAME = /^aegis_carbon_app_\d+$/;
 const log = text => console.error(`[app-test] ${text}`);
 
@@ -148,7 +154,7 @@ async function start() {
   for (const host of ['127.0.0.1', '::1']) await portFree(WEB_PORT, host);
   const exe = build();
 
-  const database = `aegis_carbon_app_${Date.now()}`;
+  const database = `aegis_carbon_app_${Date.now()}${lane}`;
   const accounts = path.join(root, '.aegis', `${database}-accounts.txt`);
   const state = {database, accounts, processes: [{pid: process.pid, started: started(process.pid)}]};
   const save = flag => writeFileSync(stateFile, JSON.stringify(state), {flag});
@@ -167,7 +173,7 @@ async function start() {
     const url = new URL(dbUrl);
     url.pathname = '/' + database;
     const env = {...cleanEnv, DATABASE_URL: url.href, AEGIS_LOCAL_HTTP: '1', AEGIS_PORT: String(API_PORT),
-      AEGIS_GOOGLE: 'fake', AEGIS_PAYMENTS: 'off', AEGIS_PUSH: 'off', AEGIS_REGISTER_PER_HOUR: '500',
+      AEGIS_GOOGLE: 'fake', AEGIS_PAYMENTS: payments, AEGIS_PUSH: 'off', AEGIS_REGISTER_PER_HOUR: '500',
       AEGIS_LOGIN_PER_15_MIN: '500', AEGIS_WRITES_PER_MIN: '2000', AEGIS_REQUESTS_PER_MIN: '100000', AEGIS_GUESTS_PER_HOUR: '5000'};
     const run = (file, args, extra) => spawn(file, args, {cwd: root, env: {...env, ...extra}, stdio: ['ignore', 2, 2], windowsHide: true});
     const server = run(exe, []);
