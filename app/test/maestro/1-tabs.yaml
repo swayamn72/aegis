@@ -1,0 +1,21 @@
+appId: app.aegis.play
+name: Tabs, signed out
+---
+- runFlow: shared/start.yaml
+- takeScreenshot: tabs-1-explore
+- tapOn: "Recruit"
+- extendedWaitUntil:
+    visible: "Filters: .*"
+    timeout: 15000
+- takeScreenshot: tabs-2-recruit
+- tapOn: "Bookings"
+- assertVisible: "Your sessions live here"
+- takeScreenshot: tabs-3-bookings
+- tapOn: "Inbox"
+- assertVisible: "Talk before you play"
+- takeScreenshot: tabs-4-inbox
+- tapOn: "Profile"
+- assertVisible: "Join Aegis"
+- takeScreenshot: tabs-5-profile
+- tapOn: "Explore"
+- assertVisible: "All games"

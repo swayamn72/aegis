@@ -52,6 +52,8 @@ function Editor({data, p, user}: {data: Seller; p: SellerProfile; user: string})
     },
   });
   const update = (next: number[], note = '') => {
+    // Saving replaces the draft, so an edit made meanwhile would vanish.
+    if (save.isPending) return;
     save.reset();
     setHint('');
     saveDraft(user, {times: {base: p.slots, slots: next}, timesNote: note});

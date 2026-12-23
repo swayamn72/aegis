@@ -42,6 +42,8 @@ export const useMe = () => useQuery(meQuery);
 /** Drop everything the previous account could see, then show the new one at once. */
 export function accountChanged(me: Me | null) {
   client.removeQueries({predicate: q => q.queryKey[0] !== 'games' && q.queryKey[0] !== 'me'});
+  // An answer still on its way belongs to the previous account.
+  void client.cancelQueries({queryKey: ['me']});
   client.setQueryData(meQuery.queryKey, me);
   // The sign-in reply lacks presentation hints such as the mascot.
   if (me) void client.invalidateQueries({queryKey: ['me']});

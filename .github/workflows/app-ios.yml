@@ -3,7 +3,8 @@ name: App iOS (Expo)
 # Builds the Expo app in app/ on demand.
 #   ipa        an unsigned Release .ipa; sign it on your own computer (for example
 #              with Sideloadly and a free Apple ID) before installing.
-#   simulator  the same Release build run in an iPhone simulator, with screenshots.
+#   simulator  the same Release build run in an iPhone simulator, with screenshots, then
+#              the Maestro flows in app/test/maestro. They stay signed out and only read.
 on:
   workflow_dispatch:
     inputs:
@@ -143,7 +144,7 @@ jobs:
 
   simulator:
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
         with:
@@ -154,6 +155,9 @@ jobs:
           node-version: 22
 
       - run: npm ci
+
+      - name: Check that every sheet is declared in the root layout
+        run: node test/sheets.mjs
 
       - run: npx expo prebuild --platform ios --no-install
 
@@ -223,11 +227,42 @@ jobs:
           sleep 8
           shot 04-link-sign-in
 
+      # The checksum is the one published with the release as checksums_sha256.txt.
+      # Maestro needs Java 17 or newer, which the runner image includes.
+      - name: Install Maestro
+        env:
+          VERSION: 2.14.0
+          SHA256: 8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500
+        run: |
+          zip="$RUNNER_TEMP/maestro.zip"
+          curl -fsSL --retry 3 -o "$zip" \
+            "https://github.com/mobile-dev-inc/maestro/releases/download/cli-$VERSION/maestro.zip"
+          echo "$SHA256  $zip" | shasum -a 256 -c -
+          unzip -q "$zip" -d "$RUNNER_TEMP"
+          rm "$zip"
+          echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Run the UI flows
+        timeout-minutes: 30
+        env:
+          MAESTRO_CLI_NO_ANALYTICS: 1
+          MAESTRO_DISABLE_UPDATE_CHECK: "true"
+          # The first start of the test driver is slow on a hosted runner.
+          MAESTRO_DRIVER_STARTUP_TIMEOUT: 300000
+        run: |
+          out="$RUNNER_TEMP/screens"
+          maestro check-syntax test/maestro/*.yaml
+          maestro --udid "$UDID" test \
+            --format junit --output "$out/maestro-report.xml" \
+            --test-output-dir "$out/maestro" \
+            --debug-output "$out/maestro-debug" \
+            test/maestro/
+
       - name: Collect logs
         if: always() && env.UDID != ''
         run: |
           out="$RUNNER_TEMP/screens"
-          xcrun simctl spawn "$UDID" log show --last 10m --info --style compact \
+          xcrun simctl spawn "$UDID" log show --last 40m --info --style compact \
             --predicate 'process == "Aegis"' > "$out/app.log" || true
           cp ~/Library/Logs/DiagnosticReports/Aegis*.ips "$out/" 2>/dev/null || true
           tail -n 50 "$out/app.log"

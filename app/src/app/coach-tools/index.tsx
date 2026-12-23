@@ -108,7 +108,8 @@ function Dashboard({data, me}: {data: Seller & {application: SellerProfile | nul
         <Line />
         {data.next && <T v="small" style={{paddingVertical: 8}}>Booking counts cover your latest 200 bookings.</T>}
       </>}
-      {live && !!(me.payments || data.payments) && <><Money kyc={data.kyc} /><Line /></>}
+      {live && !!(me.payments || data.payments) && <><Money kyc={data.kyc} />
+        <LinkRow glyph="tag" title="Earnings" text="Paid sessions and payouts" onPress={() => router.push('/payments/earnings' as Href)} /><Line /></>}
       {live && p && <>
         <LinkRow glyph="calendar" title="Availability" text={nextOpening(data.nextOpen)} onPress={() => go('availability')} />
         <LinkRow glyph="sliders" title="Booking settings" text={limitSummary(p)} onPress={() => go('settings')} />

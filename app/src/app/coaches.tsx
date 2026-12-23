@@ -7,6 +7,7 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {directoryQuery, gamesQuery} from '@/lib/queries';
 import type {Kind, Listing} from '@/lib/types';
 import {CoachRow} from '@/ui/CoachRow';
+import {NoMatches} from '@/ui/onboarding/NoMatches';
 import {usePull} from '@/ui/Screen';
 import {Bone, Choice, Notice} from '@/ui/kit';
 import {color, edge} from '@/ui/theme';
@@ -45,7 +46,7 @@ export default function Coaches() {
         ListEmptyComponent={
           list.isPending ? <View style={{gap: 10}}>{[1, 2, 3, 4, 5].map(i => <Bone key={i} height={78} />)}</View>
             : list.isError ? <Notice title="Couldn’t load this list" text={list.error.message} action="Try again" onPress={() => void list.refetch()} />
-            : <Notice title="Nobody here yet" text="Try another game, or check back soon." />}
+            : <NoMatches kind={kind} game={game} onAllGames={() => setGame('')} />}
         ListFooterComponent={list.isFetchingNextPage ? <ActivityIndicator color={color.yellow} style={{margin: 20}} /> : null} />
     </>
   );

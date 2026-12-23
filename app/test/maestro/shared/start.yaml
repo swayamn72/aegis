@@ -1,0 +1,15 @@
+# A fresh, signed-out start on Explore. The first launch shows the onboarding, which is optional here.
+appId: app.aegis.play
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Skip|All games"
+    timeout: 45000
+- tapOn:
+    text: "Skip"
+    optional: true
+    label: "Skip the onboarding if it is shown"
+- extendedWaitUntil:
+    visible: "All games"
+    timeout: 20000

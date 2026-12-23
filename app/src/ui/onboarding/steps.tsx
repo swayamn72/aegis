@@ -25,7 +25,7 @@ export function GoalOptions({value, onPick, compact, wide, from}: Look & {value:
               <Pop beat={on} from={on ? 0.75 : 1}><Image source={g.art} style={{width: compact ? 42 : wide ? 58 : 50, height: compact ? 42 : wide ? 58 : 50}} contentFit="contain" accessible={false} /></Pop>
               <View style={{flex: 1, minWidth: 0, gap: 1}}>
                 <T maxFontSizeMultiplier={1.25} style={strong(compact ? 16.5 : wide ? 20 : 18)}>{g.title}</T>
-                <T v="small" maxFontSizeMultiplier={1.25} tint={on ? '#ddd9bf' : color.muted} style={wide ? {fontSize: 16, lineHeight: 21} : null}>{g.detail}</T>
+                <T v="small" maxFontSizeMultiplier={1.25} tint={on ? '#ddd9bf' : color.muted} style={wide ? {fontSize: 16, lineHeight: 21} : compact ? {fontSize: 13, lineHeight: 17, letterSpacing: -0.1} : null}>{g.detail}</T>
               </View>
             </Option>
           </Enter>
@@ -46,7 +46,7 @@ export function GameOptions({value, onPick, compact, wide, from}: Look & {value:
   const failed = !games.data && !waiting;
   const titles = games.data?.filter(g => !gameLook(g.slug).style) ?? [], styles = games.data?.filter(g => gameLook(g.slug).style) ?? [];
   const tile = (slug: string, name: string, i: number) => (
-    <Enter key={slug} from={from} delay={Math.min(i, 6) * 35} style={cell(2)}>
+    <Enter key={slug} from={from} delay={Math.min(i, 6) * 35} style={cell(wide ? 3 : 2)}>
       <Option tile tone={value === slug ? 'on' : 'plain'} label={name} compact={compact} onPress={() => onPick(slug, name)} style={{minHeight: compact ? 78 : wide ? 112 : 94}}>
         <Pop beat={value === slug} from={value === slug ? 0.7 : 1}><GameArt look={gameLook(slug)} size={compact ? 32 : wide ? 42 : 38} /></Pop>
         <T numberOfLines={2} maxFontSizeMultiplier={1.2} style={{...strong(compact ? 14.5 : wide ? 17 : 15.5), textAlign: 'center'}}>{name}</T>
@@ -57,7 +57,7 @@ export function GameOptions({value, onPick, compact, wide, from}: Look & {value:
     <View accessibilityRole="radiogroup" accessibilityLabel="Your game" style={{gap: 14}}>
       <Grid>
         {titles.map((g, i) => tile(g.slug, g.name, i))}
-        {waiting && [1, 2, 3, 4, 5].map(i => <View key={i} style={cell(2)}><Bone height={compact ? 78 : 94} style={{borderRadius: 17, marginBottom: 4}} /></View>)}
+        {waiting && [1, 2, 3, 4, 5].map(i => <View key={i} style={cell(wide ? 3 : 2)}><Bone height={compact ? 78 : 94} style={{borderRadius: 17, marginBottom: 4}} /></View>)}
         {tile('', ALL_GAMES, titles.length)}
       </Grid>
       {!!styles.length && <T v="small" accessibilityRole="header" style={{fontFamily: font.semi, marginTop: 4}}>Or pick a style</T>}
@@ -65,10 +65,10 @@ export function GameOptions({value, onPick, compact, wide, from}: Look & {value:
         {styles.map((g, i) => {
           const on = value === g.slug;
           return (
-            <Enter key={g.slug} from={from} delay={200 + i * 25} style={cell(2)}>
-              <Option tone={on ? 'on' : 'plain'} label={g.name} compact onPress={() => onPick(g.slug, g.name)} style={{minHeight: 54, paddingHorizontal: 10, gap: 8}}>
+            <Enter key={g.slug} from={from} delay={200 + i * 25} style={cell(wide ? 3 : 2)}>
+              <Option tone={on ? 'on' : 'plain'} label={g.name} dense compact onPress={() => onPick(g.slug, g.name)} style={{minHeight: 54, paddingHorizontal: 9, gap: 7}}>
                 <GameArt look={gameLook(g.slug)} size={24} />
-                <T numberOfLines={2} maxFontSizeMultiplier={1.2} style={{...strong(14.5), flex: 1}}>{g.name}</T>
+                <T numberOfLines={2} maxFontSizeMultiplier={1.2} style={{...strong(14), flex: 1}}>{g.name}</T>
               </Option>
             </Enter>
           );
@@ -92,7 +92,7 @@ export function CompanionOptions({value, onPick, compact, wide, from}: Look & {v
           const on = value === who, size = compact ? 62 : wide ? 104 : 84;
           return (
             <Enter key={who} from={from} delay={i * 35} style={cell(3)}>
-              <Option tile tone={on ? 'on' : 'plain'} label={cast[who].name} hint={cast[who].trait} compact={compact} onPress={() => onPick(who)}>
+              <Option tile tone={on ? 'on' : 'plain'} label={cast[who].name} hint={cast[who].trait} compact={compact} onPress={() => onPick(who)} style={{paddingTop: compact ? 15 : 18}}>
                 <Pop beat={on} from={on ? 0.75 : 1}><Image source={cast[who].art} style={{width: size, height: size}} contentFit="contain" accessible={false} /></Pop>
                 <T numberOfLines={1} maxFontSizeMultiplier={1.2} style={strong(compact ? 14.5 : wide ? 17 : 15.5)}>{cast[who].name}</T>
               </Option>
@@ -124,18 +124,18 @@ export function WarmUp({goal, answer, check, onPick, compact, wide, from}: Look 
           );
         })}
       </View>
-      {check !== 'open' && (
-        <View accessibilityLiveRegion="polite" style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
+      <View accessibilityLiveRegion="polite" style={{flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 24}}>
+        {check !== 'open' && <>
           <Glyph name={check === 'right' ? 'check' : 'again'} size={19} tint={check === 'right' ? '#6ff5c2' : '#ffb35c'} weight={2.8} />
           <T maxFontSizeMultiplier={1.25} tint={check === 'right' ? '#6ff5c2' : '#ffb35c'} style={{fontFamily: font.bold, flex: 1}}>{check === 'right' ? 'Warm-up complete' : 'Have another go. There’s no limit.'}</T>
-        </View>
-      )}
+        </>}
+      </View>
     </View>
   );
 }
 
 const Chip = ({children, label}: {children: React.ReactNode; label: string}) => (
-  <View style={{flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.07)', paddingLeft: 7, paddingRight: 11, minHeight: 36}}>
+  <View style={{flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.07)', paddingLeft: 7, paddingRight: 11, minHeight: 34}}>
     {children}<T maxFontSizeMultiplier={1.2} style={{fontFamily: font.semi, fontSize: 14, lineHeight: 18}}>{label}</T>
   </View>
 );
@@ -143,7 +143,7 @@ export function Reveal({picks, plan, solved, compact, wide, from}: Look & {picks
   const g = goals[picks.goal];
   return (
     <Enter from={from} delay={60}>
-      <View style={{borderRadius: 20, borderCurve: 'continuous', borderWidth: 2, borderColor: '#35363b', backgroundColor: '#17181c', boxShadow: '0 4px 0 #28292d', padding: compact ? 13 : wide ? 24 : 18, gap: compact ? 9 : 14}}>
+      <View style={{borderRadius: 20, borderCurve: 'continuous', borderWidth: 2, borderColor: '#35363b', backgroundColor: '#17181c', boxShadow: '0 4px 0 #28292d', padding: compact ? 12 : wide ? 24 : 16, gap: compact ? 8 : wide ? 16 : 11}}>
         <View style={{flexDirection: 'row', alignItems: 'center', gap: 14}}>
           <Image source={g.art} style={{width: compact ? 42 : 56, height: compact ? 42 : 56}} contentFit="contain" accessible={false} />
           <View style={{flex: 1, minWidth: 0}}>
@@ -151,13 +151,13 @@ export function Reveal({picks, plan, solved, compact, wide, from}: Look & {picks
             <T v="title" maxFontSizeMultiplier={1.2} style={{fontSize: compact ? 19 : 22, lineHeight: compact ? 24 : 27, letterSpacing: -0.4}}>{g.result}</T>
           </View>
         </View>
-        <T maxFontSizeMultiplier={1.25} tint="#d3d2cf" style={{fontSize: compact ? 15 : 16.5, lineHeight: compact ? 20 : 24}}>{g.tip}</T>
-        <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
-          <Chip label={`${cast[picks.companion].name} is with you`}><Image source={cast[picks.companion].art} style={{width: 25, height: 25}} contentFit="contain" accessible={false} /></Chip>
-          {solved && <Chip label="Warm-up complete"><Glyph name="check" size={18} tint="#6ff5c2" weight={3} /></Chip>}
-        </View>
+        <T maxFontSizeMultiplier={1.25} tint="#d3d2cf" style={{fontSize: compact ? 15 : wide ? 18 : 16, lineHeight: compact ? 20 : wide ? 26 : 22}}>{g.tip}</T>
+        {!compact && <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
+          <Chip label={cast[picks.companion].name + ' is in'}><Image source={cast[picks.companion].art} style={{width: 25, height: 25}} contentFit="contain" accessible={false} /></Chip>
+          {solved && <Chip label="Warm-up cleared"><Glyph name="check" size={18} tint="#6ff5c2" weight={3} /></Chip>}
+        </View>}
         {!!plan?.note && (
-          <View style={{flexDirection: 'row', gap: 9, borderTopWidth: 1, borderColor: 'rgba(245,241,232,0.12)', paddingTop: compact ? 9 : 13}}>
+          <View style={{flexDirection: 'row', gap: 9, borderTopWidth: 1, borderColor: 'rgba(245,241,232,0.12)', paddingTop: compact ? 8 : 11}}>
             <View style={{width: 9, height: 9, borderRadius: 5, marginTop: 5, backgroundColor: plan.open ? '#6ff5c2' : '#ffb35c'}} />
             <T v="small" maxFontSizeMultiplier={1.25} tint={color.ivory} style={{flex: 1}}>{plan.note}</T>
           </View>

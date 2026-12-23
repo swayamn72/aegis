@@ -1,0 +1,63 @@
+# Reads only. It stops at the sign-in sheet, before anything could be sent.
+appId: app.aegis.play
+name: Filter, coach, time, sign-in and back
+---
+- runFlow: shared/start.yaml
+- tapOn: "BGMI"
+- extendedWaitUntil:
+    visible: "Book ₹.*|View · ₹.*|No pros for BGMI yet\\."
+    timeout: 15000
+- takeScreenshot: book-1-bgmi
+- tapOn: "All games"
+- scrollUntilVisible:
+    element: "See all: Find a coach"
+- tapOn: "See all: Find a coach"
+- extendedWaitUntil:
+    notVisible: "See all: Find a coach"
+    timeout: 5000
+- extendedWaitUntil:
+    visible: ".+, .+, ₹.+"
+    timeout: 20000
+- takeScreenshot: book-2-coaches
+- tapOn:
+    text: ".+, .+, ₹.+"
+    index: 0
+- extendedWaitUntil:
+    visible: "Choose a time"
+    timeout: 20000
+- takeScreenshot: book-3-coach
+# Needs a coach with open times. If this fails, check the beta server's demo times first.
+- tapOn:
+    text: "Choose a time"
+    enabled: true
+- extendedWaitUntil:
+    visible: "Available times"
+    timeout: 15000
+- tapOn:
+    text: "\\d{1,2}:\\d{2}.[AP]M"
+    index: 0
+- assertVisible: ".+ · \\d{1,2}:\\d{2}.[AP]M"
+- takeScreenshot: book-4-time
+- tapOn: "Sign in to book"
+- assertVisible: "Continue with Google"
+- takeScreenshot: book-5-sign-in
+- tapOn: "Close"
+- extendedWaitUntil:
+    visible: "Available times"
+    timeout: 5000
+- takeScreenshot: book-6-closed
+# iOS back gesture: from the left edge, through both pushed screens.
+- swipe:
+    start: "0%, 50%"
+    end: "85%, 50%"
+- extendedWaitUntil:
+    visible: "Choose a time"
+    timeout: 5000
+- takeScreenshot: book-7-swiped-back
+- swipe:
+    start: "0%, 50%"
+    end: "85%, 50%"
+- extendedWaitUntil:
+    visible: ".+, .+, ₹.+"
+    timeout: 5000
+- takeScreenshot: book-8-list-again

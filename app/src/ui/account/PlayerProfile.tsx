@@ -55,7 +55,6 @@ function Form({me, saved, onDone}: {me: Me; saved: PlayerProfile; onDone: () => 
       client.setQueryData(playerProfileQuery.queryKey, {...saved, mascot, games});
       void client.invalidateQueries({queryKey: ['player_profile']});
       void client.invalidateQueries({queryKey: ['me']});
-      onDone();
     },
     onError: () => haptic.error(),
   });
@@ -112,7 +111,7 @@ function Form({me, saved, onDone}: {me: Me; saved: PlayerProfile; onDone: () => 
       <T v="small">Only you can see your games and ranks here. Saving won’t list you on the recruitment board.</T>
     </View>
     <Problem text={save.error?.message} />
-    <Button title="Save profile" busy={save.isPending} onPress={() => save.mutate()} />
+    <Button title="Save profile" busy={save.isPending} onPress={() => save.mutate(undefined, {onSuccess: onDone})} />
     <Picker pick={pick} onPick={choose} onClose={() => setPicking(null)} />
   </>;
 }

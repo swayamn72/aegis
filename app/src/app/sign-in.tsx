@@ -1,5 +1,5 @@
 import {useMutation} from '@tanstack/react-query';
-import {Stack, router, useLocalSearchParams} from 'expo-router';
+import {Stack, router, useLocalSearchParams, useNavigation} from 'expo-router';
 import {useRef, useState, type ComponentRef} from 'react';
 import {Linking, TextInput, View} from 'react-native';
 import {KeyboardAwareScrollView} from 'react-native-keyboard-controller';
@@ -50,6 +50,7 @@ export default function SignIn() {
   const [setup, setSetup] = useState(false);
   const [hint, setHint] = useState('');
   const next = useRef<ComponentRef<typeof TextInput>>(null);
+  const navigation = useNavigation();
 
   function finish(data: Me & {recoveryCodes?: string[]}) {
     const {recoveryCodes, ...me} = data;
@@ -57,6 +58,8 @@ export default function SignIn() {
     accountChanged(me);
     // New codes are shown once, so they get their own step.
     if (recoveryCodes?.length) setCodes(recoveryCodes);
+    // Swiped away while signing in: leave the screen underneath alone.
+    else if (!navigation.isFocused()) return;
     else if (changing) router.dismissTo('/profile');
     else router.back();
   }
@@ -83,6 +86,8 @@ export default function SignIn() {
   });
   const busy = submit.isPending || google.isPending;
   const joining = mode === 'register' || mode === 'google';
+  // These answers carry recovery codes that are shown only once.
+  const locked = submit.isPending && mode !== 'login';
 
   function change(to: Mode) {
     setMode(to);
@@ -105,7 +110,7 @@ export default function SignIn() {
     else submit.mutate();
   }
 
-  const close = (title: string) => <Tap hitSlop={12} onPress={() => router.back()} accessibilityLabel={title}><T style={{fontFamily: font.semi, paddingHorizontal: 8}}>{title}</T></Tap>;
+  const close = (title: string) => <Tap hitSlop={12} disabled={locked} onPress={() => router.back()} accessibilityLabel={title}><T style={{fontFamily: font.semi, paddingHorizontal: 8}}>{title}</T></Tap>;
   if (codes && me) {
     return (
       <KeyboardAwareScrollView key={setup ? 'setup' : 'codes'} contentContainerStyle={{padding: edge, paddingBottom: bottom + 24, gap: 20}}>
@@ -117,7 +122,7 @@ export default function SignIn() {
   return (
     <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
       contentContainerStyle={{padding: edge, paddingBottom: bottom + 24, gap: 14}}>
-      <Stack.Screen options={{headerRight: () => close('Close')}} />
+      <Stack.Screen options={{gestureEnabled: !locked, headerRight: () => close('Close')}} />
       <View style={{flexDirection: 'row', alignItems: 'center'}}>
         <T v="slant" accessibilityRole="header" style={{flex: 1, fontSize: 48, lineHeight: 50}}>{changing ? 'Change password' : text[mode].title}</T>
         <Aegi who="yellow" size={120} />

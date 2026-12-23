@@ -23,7 +23,7 @@ function Settings({p, paid}: {p: SellerProfile; paid: boolean}) {
   const wrong = limits.some(([key, , max]) => values[key] !== '' && !(Number(values[key]) >= 1 && Number(values[key]) <= max));
   const submit = () => save.mutate({...(paid && {booking_mode: mode}), ...Object.fromEntries(limits.map(([key]) => [key, values[key] ? Number(values[key]) : null]))}, {onSuccess: () => router.back()});
   return (
-    <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{padding: edge, paddingBottom: bottom + 24, gap: 14}}>
+    <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{padding: edge, paddingBottom: bottom + 24, gap: 14}}>
       <Header>How bookings start</Header>
       {paid ? modes.map(([value, title, help]) => (
         <Tap key={value} accessibilityRole="radio" accessibilityLabel={title} accessibilityState={{checked: mode === value}} onPress={() => {haptic.select(); setMode(value);}}

@@ -1,0 +1,50 @@
+# Filters live on the phone, so choosing one changes nothing on the server.
+appId: app.aegis.play
+name: Recruit filters sheet and a tryout
+---
+- runFlow: shared/start.yaml
+- tapOn: "Recruit"
+- extendedWaitUntil:
+    visible: "Filters: All games.*"
+    timeout: 15000
+- tapOn: "Filters: .*"
+- assertVisible: "Filters"
+- assertVisible: "All games"
+- takeScreenshot: recruit-1-filters
+- tapOn: "BGMI"
+# A real sheet closes when it is pulled down. A full page would stay.
+- swipe:
+    from:
+      text: "Filters"
+    direction: DOWN
+- extendedWaitUntil:
+    notVisible: "Filters"
+    timeout: 5000
+- assertVisible: "Filters: BGMI.*"
+- takeScreenshot: recruit-2-filtered
+- tapOn: "Filters: .*"
+- tapOn: "All games"
+- scrollUntilVisible:
+    element: "Show tryouts"
+- tapOn: "Show tryouts"
+- extendedWaitUntil:
+    visible: ".+, by .+|No tryouts yet"
+    timeout: 15000
+- takeScreenshot: recruit-3-all
+# Posts expire after 14 days, so the board can be empty.
+- runFlow:
+    when:
+      visible: ".+, by .+"
+    label: "Open a tryout and swipe back"
+    commands:
+      - tapOn:
+          text: ".+, by .+"
+          index: 0
+      - assertVisible: "Apply for tryout|Invite to tryout"
+      - takeScreenshot: recruit-4-tryout
+      - swipe:
+          start: "0%, 50%"
+          end: "85%, 50%"
+      - extendedWaitUntil:
+          visible: "Filters: .*"
+          timeout: 5000

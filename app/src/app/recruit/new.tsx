@@ -76,7 +76,7 @@ export default function NewTryout() {
       : failed && !failed.data ? <Notice title="Couldn’t open this" text={failed.error?.message} action="Try again" onPress={() => void failed.refetch()} />
       : !games.data || card.isPending || mine.isPending ? <View style={{padding: edge, gap: 14}}><Bone height={70} /><Bone height={120} /><Bone height={120} /></View>
       : full ? <Notice title="You have 2 active tryouts" text="Close one to make room for another." action="See my tryouts" onPress={() => router.dismissTo('/recruit/mine')} />
-      : <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" contentContainerStyle={{padding: edge, paddingBottom: Math.max(bottom, 16) + 8, gap: 20}}>
+      : <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" contentContainerStyle={{padding: edge, paddingBottom: Math.max(bottom, 16) + 8, gap: 20}}>
         {group('Post type', [['need_player', 'Need a player'], ['need_team', 'Need a team']], v => v === kind, v => setKind(v as PostKind))}
         {group('Game', games.data.map(g => [g.slug, g.name]), v => v === game, v => setEdits({...edits, game: v}))}
         {group('Roles · pick one or more', roles.map(r => [r, cap(r)]), v => picked.includes(v), v => setPicked(picked.includes(v) ? picked.filter(r => r !== v) : [...picked, v]))}

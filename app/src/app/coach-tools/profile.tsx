@@ -44,7 +44,7 @@ function Editor({p, user}: {p: SellerProfile | null; user: string}) {
     router.push('/coach-tools/preview' as Href);
   }
   return (
-    <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{paddingHorizontal: edge, paddingBottom: bottom + 24, gap: 16}}>
+    <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{paddingHorizontal: edge, paddingBottom: bottom + 24, gap: 16}}>
       <View><T v="slant" accessibilityRole="header">{p?.pro_status === 'approved' ? 'Pro profile' : 'Coach profile'}</T>
         <T tint={color.muted}>{!p ? 'Tell players who you are. You can change this any time.' : p.status === 'approved' ? 'Published' : p.status === 'rejected' ? 'Hidden' : 'In review'}</T></View>
       {hidden && <T tint={color.yellow}>{p?.status === 'rejected' ? HIDDEN : 'You can publish changes once your profile is approved.'}</T>}

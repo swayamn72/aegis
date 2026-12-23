@@ -83,8 +83,8 @@ function Tick({tone, size, style}: {tone: Tone; size: number; style?: ViewStyle}
   );
 }
 /** One answer in a radio group. `tile` stacks its content for grids. */
-export function Option({tone, label, hint, tile, compact, disabled, onPress, children, style}: {
-  tone: Tone; label: string; hint?: string; tile?: boolean; compact?: boolean; disabled?: boolean; onPress: () => void; children: ReactNode; style?: ViewStyle;
+export function Option({tone, label, hint, tile, dense, compact, disabled, onPress, children, style}: {
+  tone: Tone; label: string; hint?: string; tile?: boolean; dense?: boolean; compact?: boolean; disabled?: boolean; onPress: () => void; children: ReactNode; style?: ViewStyle;
 }) {
   const look = tones[tone];
   return (
@@ -94,7 +94,7 @@ export function Option({tone, label, hint, tile, compact, disabled, onPress, chi
         ? {alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5, paddingVertical: compact ? 8 : 13, gap: compact ? 4 : 8}
         : {flexDirection: 'row', alignItems: 'center', paddingVertical: compact ? 8 : 11, paddingHorizontal: compact ? 11 : 14, gap: compact ? 10 : 14}), ...style}}>
       {children}
-      <Tick tone={tone} size={tile ? 19 : 23} style={tile ? {position: 'absolute', top: 7, right: 7} : {marginLeft: 'auto'}} />
+      <Tick tone={tone} size={tile ? 19 : dense ? 17 : 23} style={tile ? {position: 'absolute', top: 7, right: 7} : {marginLeft: 'auto'}} />
     </Key>
   );
 }

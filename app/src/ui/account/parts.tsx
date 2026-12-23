@@ -149,6 +149,8 @@ export function Prove({me, title, ready = true, before, run, onDone}: {
   const known = !google || google.passwordSet;
   return (
     <View style={{gap: 14}}>
+      {/* Leaving now would lose new recovery codes after the old ones stopped working. */}
+      <Stack.Screen options={{gestureEnabled: !act.isPending, headerBackVisible: !act.isPending}} />
       {known && <>
         <Field {...secret} label="Current password" value={password} onChangeText={t => {setPassword(t); if (act.isError) act.reset();}} />
         <Problem text={act.error?.message} />

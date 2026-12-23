@@ -9,7 +9,7 @@ import {useFonts} from 'expo-font';
 import {DarkTheme, Stack, ThemeProvider} from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import {StatusBar} from 'expo-status-bar';
-import {useEffect} from 'react';
+import {useEffect, type ComponentProps} from 'react';
 import {AppState, Platform} from 'react-native';
 import {GestureHandlerRootView} from 'react-native-gesture-handler';
 import {KeyboardProvider} from 'react-native-keyboard-controller';
@@ -22,6 +22,74 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 const theme = {
   ...DarkTheme,
   colors: {...DarkTheme.colors, background: color.ink, card: color.ink, text: color.ivory, border: color.line, primary: color.yellow},
+};
+
+// Presentation and header visibility must be known before the native push: set inside the screen,
+// they arrive late and remount it. Keep one route per line; test/sheets.mjs reads this table.
+const routes: Record<string, ComponentProps<typeof Stack.Screen>['options']> = {
+  '+not-found': {title: ''},
+  'account/index': {title: ''},
+  'account/blocked': {title: 'Blocked people'},
+  'account/data': {title: 'Your data'},
+  'account/decisions': {title: 'Decisions and appeals'},
+  'account/delete': {title: 'Delete account'},
+  'account/devices': {title: 'Signed-in devices'},
+  'account/google': {title: 'Google sign-in'},
+  'account/help': {title: 'Help'},
+  'account/notifications': {title: 'Notifications'},
+  'account/player-profile': {title: ''},
+  'account/recovery': {title: 'Recovery codes'},
+  'account/report': {title: 'Report or block', presentation: 'formSheet', sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true},
+  'account/security': {title: 'Security and privacy'},
+  'booking/[id]': {title: 'Booking'},
+  'booking/feedback': {title: 'Feedback', presentation: 'modal'},
+  'booking/history': {title: 'Previous feedback'},
+  'booking/offer': {title: 'Offer details', presentation: 'formSheet', sheetAllowedDetents: 'fitToContents', sheetGrabberVisible: true},
+  'booking/problem': {title: '', presentation: 'modal'},
+  'booking/report': {title: 'Report or block', presentation: 'modal'},
+  'booking/time': {title: 'Pick a time', presentation: 'formSheet', sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true},
+  'coach-tools/index': {title: ''},
+  'coach-tools/availability': {title: 'Availability'},
+  'coach-tools/offer': {title: '', presentation: 'modal'},
+  'coach-tools/offers': {title: ''},
+  'coach-tools/preview': {title: 'Check your profile'},
+  'coach-tools/profile': {title: ''},
+  'coach-tools/repeat': {title: '', presentation: 'formSheet', headerShown: false, sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true},
+  'coach-tools/requests': {title: ''},
+  'coach-tools/settings': {title: 'Booking settings'},
+  'coach-tools/verification': {title: 'Verification'},
+  'onboarding/index': ({route}) => ({title: 'Meet Aegi', headerShown: false, gestureEnabled: false, animation: (route.params as {replay?: string} | undefined)?.replay ? 'fade' : 'none'}),
+  'onboarding/preferences': {title: 'Your Aegi and picks'},
+  'payments/index': {title: 'Payments'},
+  'payments/checkout': {title: 'Checkout'},
+  'payments/earnings': {title: 'Earnings'},
+  'payments/receipt/[id]': {title: ''},
+  'recruit/[id]': {title: 'Tryout'},
+  'recruit/applications': {title: 'Applications'},
+  'recruit/apply': {title: '', presentation: 'formSheet', headerShown: false, sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true},
+  'recruit/filters': {title: '', presentation: 'formSheet', headerShown: false, sheetAllowedDetents: [0.7, 1], sheetGrabberVisible: true},
+  'recruit/mine': {title: 'My tryouts'},
+  'recruit/new': {title: 'New tryout', presentation: 'modal'},
+  'teammates/index': {title: 'Find teammates'},
+  'teammates/card': {title: 'Player card', presentation: 'modal'},
+  'teammates/chat/[id]': {title: 'Chat'},
+  'teammates/connect': {title: '', presentation: 'formSheet', headerShown: false, sheetAllowedDetents: [0.68, 1], sheetGrabberVisible: true, contentStyle: {backgroundColor: color.surface}},
+  'teammates/filters': {title: '', presentation: 'formSheet', headerShown: false, sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true, contentStyle: {backgroundColor: color.surface}},
+  'teammates/player/[tag]': {title: 'Player card'},
+  'teammates/requests': {title: 'Requests'},
+  'teammates/safety': {title: '', presentation: 'formSheet', headerShown: false, sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true, contentStyle: {backgroundColor: color.surface}},
+  'training/index': {title: ''},
+  'training/ask': {title: 'Ask Aegi'},
+  'training/goals': {title: '', presentation: 'formSheet', headerShown: false, sheetAllowedDetents: 'fitToContents', sheetGrabberVisible: true},
+  'training/homework/index': {title: 'Homework'},
+  'training/homework/[id]': {title: 'Assignment'},
+  'training/homework/add': {title: 'Add homework', presentation: 'modal'},
+  'training/homework/create': {title: 'New assignment', presentation: 'modal'},
+  'training/plan': {title: '', presentation: 'formSheet', headerShown: false, sheetAllowedDetents: 'fitToContents', sheetGrabberVisible: true},
+  'training/reminder': {title: '', presentation: 'formSheet', headerShown: false, sheetAllowedDetents: 'fitToContents', sheetGrabberVisible: true},
+  'training/session': {title: 'Today’s session'},
+  'training/setup': {title: 'Training preferences', presentation: 'modal'},
+  'training/week': {title: 'My week'},
 };
 
 export const unstable_settings = {initialRouteName: '(tabs)'};
@@ -57,6 +125,7 @@ export default function Layout() {
               <Stack.Screen name="book" options={{title: 'Book'}} />
               <Stack.Screen name="chat/[id]" options={{title: 'Chat'}} />
               <Stack.Screen name="google" options={{headerShown: false, animation: 'none'}} />
+              {Object.entries(routes).map(([name, options]) => <Stack.Screen key={name} name={name} options={options} />)}
             </Stack>
             <OnboardingGate />
           </ThemeProvider>

@@ -26,7 +26,7 @@ function Verification({data, p, user}: {data: Seller; p: SellerProfile | null; u
     <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}><T v="strong" accessibilityRole="header" style={{flex: 1}}>{left}</T>{badge && <Verified />}<T tint={color.muted}>{right}</T></View>
   );
   return (
-    <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{padding: edge, paddingBottom: bottom + 24, gap: 12}}>
+    <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{padding: edge, paddingBottom: bottom + 24, gap: 12}}>
       {title('Account verification', data.accountVerified ? 'Verified' : 'Not verified', data.accountVerified)}
       <T tint={color.muted}>Aegis staff give this badge separately from Pro approval.{data.accountVerified ? '' : ' You can’t request it here.'}</T>
       <Line gap={8} />

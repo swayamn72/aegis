@@ -116,7 +116,7 @@ export function Flow({again}: {again: boolean}) {
   const column = Math.min(width, wide ? 1330 : 600) - side * 2;
   const reveal = step === 4;
   const stage = wide ? Math.min(column * 0.42, height * 0.52, 470)
-    : reveal ? Math.min(column * 0.66, height * (compact ? 0.23 : 0.29))
+    : reveal ? Math.min(column * 0.66, height * (compact ? 0.21 : 0.265))
     : Math.min(column * (step === 2 ? 0.56 : 0.5), height * (step === 2 ? compact ? 0.24 : 0.27 : compact ? 0.215 : 0.235));
   const look = {compact, wide, from};
 
@@ -184,7 +184,7 @@ export function Flow({again}: {again: boolean}) {
   };
   const primary = [
     <Go key="0" small={compact} title="Continue" disabled={!goal} onPress={() => go(1)} />,
-    <Go key="1" small={compact} title="Continue" disabled={game === null} onPress={() => go(2, {companion: who})} />,
+    <Go key="1" small={compact} title="Continue" disabled={game === null} onPress={() => go(2, {companion: draft.companion ?? who})} />,
     <Go key="2" small={compact} title="Try a warm-up" onPress={() => go(3, {companion: who})} />,
     <Go key="3" small={compact} disabled={answer === null} onPress={answered} tone={check === 'open' ? 'yellow' : check} icon={check === 'almost' ? 'again' : 'arrow'}
       title={check === 'right' ? 'See my session' : check === 'almost' ? 'Try again' : 'Check answer'} />,
@@ -195,7 +195,7 @@ export function Flow({again}: {again: boolean}) {
       <View style={{flexDirection: 'row', gap: 14}}>{step > 0 && <Back small={compact} onPress={back} />}{primary}</View>
       {step === 0 ? signedIn || replay ? null : <Quiet title="I already have an account" onPress={signIn} />
         : step === 2 ? <Quiet title="Skip the warm-up" onPress={() => go(4, {companion: who})} />
-        : step === 3 && check !== 'right' ? <Quiet title="Skip the warm-up" onPress={() => go(4)} />
+        : step === 3 ? check === 'right' ? <View style={{height: 44}} /> : <Quiet title="Skip the warm-up" onPress={() => go(4)} />
         : step === 4 && plan?.action !== 'Look around' ? <Quiet title="Just look around" onPress={() => leave(() => {finish(draft); home();})} /> : null}
     </View>
   );
@@ -216,9 +216,10 @@ export function Flow({again}: {again: boolean}) {
       {wide ? (
         <View style={{flex: 1, width: column, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: column * 0.05}}>
           <View style={{flex: 46, alignItems: 'center'}}>{guide}</View>
-          <ScrollView ref={scroll} style={{flex: 48, height: '100%'}} showsVerticalScrollIndicator={false} contentContainerStyle={{flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: 20}}>
-            <View style={{width: '100%', maxWidth: 540, paddingHorizontal: 4}}>{question}{footer}</View>
-          </ScrollView>
+          <View style={{flex: 48, height: '100%', justifyContent: 'center', alignItems: 'center'}}>
+            <ScrollView ref={scroll} style={{width: '100%', maxWidth: 548, flexGrow: 0, flexShrink: 1}} showsVerticalScrollIndicator={false} contentContainerStyle={{padding: 4}}>{question}</ScrollView>
+            <View style={{width: '100%', maxWidth: 548, paddingHorizontal: 4}}>{footer}</View>
+          </View>
         </View>
       ) : <>
         <ScrollView ref={scroll} style={{flex: 1}} showsVerticalScrollIndicator={false} contentContainerStyle={{flexGrow: 1, width: column, alignSelf: 'center', paddingBottom: 18}}>

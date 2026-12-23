@@ -1,0 +1,26 @@
+# Opens the sign-in sheet and closes it. Nothing is typed or sent.
+appId: app.aegis.play
+name: Open and dismiss sign-in
+---
+- runFlow: shared/start.yaml
+- tapOn: "Profile"
+- tapOn: "Sign in or create account"
+- assertVisible: "Welcome back"
+- takeScreenshot: sign-in-1-open
+- tapOn: "Close"
+- extendedWaitUntil:
+    notVisible: "Welcome back"
+    timeout: 5000
+- assertVisible: "Join Aegis"
+- tapOn: "Sign in or create account"
+- assertVisible: "Welcome back"
+# A sheet also closes when it is pulled down.
+- swipe:
+    from:
+      text: "Welcome back"
+    direction: DOWN
+- extendedWaitUntil:
+    notVisible: "Welcome back"
+    timeout: 5000
+- assertVisible: "Join Aegis"
+- takeScreenshot: sign-in-2-pulled-down

@@ -1,0 +1,47 @@
+# Answers stay on the phone. The last button only opens a list or Explore.
+appId: app.aegis.play
+name: Complete the onboarding
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Skip|All games"
+    timeout: 45000
+- runFlow:
+    when:
+      visible: "Skip"
+    label: "Complete the onboarding"
+    commands:
+      - takeScreenshot: onboarding-1-goal
+      - tapOn: "Find a coach"
+      - tapOn: "Continue"
+      - extendedWaitUntil:
+          visible: "BGMI"
+          timeout: 15000
+      - takeScreenshot: onboarding-2-game
+      - tapOn: "BGMI"
+      - tapOn: "Continue"
+      - assertVisible: "Try a warm-up"
+      - takeScreenshot: onboarding-3-aegi
+      - tapOn: "Try a warm-up"
+      - tapOn: ".*Can we check my positioning.*"
+      - tapOn: "Check answer"
+      - assertVisible: "See my session"
+      - takeScreenshot: onboarding-4-warm-up
+      - tapOn: "See my session"
+      - assertVisible: "You.re ready!.*"
+      - takeScreenshot: onboarding-5-session
+      - tapOn:
+          text: "Just look around|Look around"
+          index: 0
+- extendedWaitUntil:
+    visible: "All games"
+    timeout: 20000
+- takeScreenshot: onboarding-6-explore
+# It must not come back.
+- launchApp
+- extendedWaitUntil:
+    visible: "All games"
+    timeout: 45000
+- assertNotVisible: "Skip"
+- takeScreenshot: onboarding-7-second-launch

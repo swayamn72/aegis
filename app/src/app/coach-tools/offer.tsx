@@ -57,11 +57,11 @@ function Editor({data, user, id}: {data: Seller; user: string; id?: string}) {
   if (id && !old) return <Notice title="This offer is gone" text="It may have been deleted on another device." action="Go back" onPress={() => router.back()} />;
   return (
     <View style={{flex: 1}}>
-      <Stack.Screen options={{headerLeft: () => (
+      <Stack.Screen options={{gestureEnabled: !save.isPending, headerLeft: () => (
         <Tap accessibilityLabel="Close" hitSlop={10} style={{width: 44, height: 44, alignItems: 'center', justifyContent: 'center'}} disabled={save.isPending}
           onPress={() => draft ? confirm('Discard your changes?', 'They are not saved yet.', 'Discard', close, 'Keep editing') : close()}><Icon name="close" /></Tap>
       )}} />
-      <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" contentContainerStyle={{padding: edge, gap: 18}}>
+      <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" contentContainerStyle={{padding: edge, gap: 18}}>
         <View style={{gap: 8}}>
           <Header>What are you offering?</Header>
           {(Object.keys(KINDS) as Kind[]).filter(k => k !== 'match_pack' || pro).map(k => (
