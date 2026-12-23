@@ -1,19 +1,22 @@
 import {useQuery} from '@tanstack/react-query';
 import {useEffect, useState} from 'react';
 import {AppState} from 'react-native';
-import {SOCKET_URL, api} from './api';
+import {ApiError, SOCKET_URL, api} from './api';
 import {client} from './queries';
 import type {Message} from './types';
 
-export type Chat = {messages: Message[]; blocked: boolean; readOnly?: boolean};
-export const chatKey = (id: string) => ['chat', id];
+export type Chat = {messages: Message[]; blocked?: boolean; readOnly?: boolean};
+export const chatKey = (id: string, team = false) => [team ? 'team-chat' : 'chat', id];
+/** The server no longer lets this account into the chat, so trying again won't help. */
+export const isClosed = (error: unknown) => error instanceof ApiError && error.status === 403;
 
-/** The socket only says "refresh". Slow polling covers the time it is down. */
-export function useChat(id: string, enabled: boolean) {
+/** The socket only says "refresh". Slow polling covers the time it is down. Teammate chats use the same socket with `team_` actions. */
+export function useChat(id: string, enabled: boolean, team = false) {
+  const prefix = team ? 'team_' : '';
   const [live, setLive] = useState(false);
   const chat = useQuery({
-    queryKey: chatKey(id), queryFn: () => api<Chat>('messages', {id}), enabled,
-    refetchInterval: live ? false : 5000, staleTime: 0,
+    queryKey: chatKey(id, team), queryFn: () => api<Chat>(prefix + 'messages', {id}), enabled,
+    refetchInterval: q => live || isClosed(q.state.error) ? false : 5000, staleTime: 0,
   });
   const writable = enabled && chat.isSuccess && !chat.data.readOnly;
 
@@ -22,7 +25,7 @@ export function useChat(id: string, enabled: boolean) {
     let closed = false, attempt = 0;
     let socket: WebSocket | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const load = () => void client.invalidateQueries({queryKey: chatKey(id)});
+    const load = () => void client.invalidateQueries({queryKey: chatKey(id, team)});
 
     function drop() {
       clearTimeout(timer);
@@ -41,7 +44,7 @@ export function useChat(id: string, enabled: boolean) {
     async function connect() {
       drop();
       let ticket: string;
-      try {({ticket} = await api<{ticket: string}>('ticket', {id}));}
+      try {({ticket} = await api<{ticket: string}>(prefix + 'ticket', {id}));}
       catch {return retry();}
       if (closed || AppState.currentState === 'background') return;
       const ws = new WebSocket(SOCKET_URL);
@@ -71,7 +74,7 @@ export function useChat(id: string, enabled: boolean) {
       state.remove();
       drop();
     };
-  }, [id, writable]);
+  }, [id, team, prefix, writable]);
 
   return chat;
 }
