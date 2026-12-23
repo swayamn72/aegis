@@ -70,9 +70,9 @@ For coaches who want to vet players (for example team scrims):
 
 ## Open before live payments
 
-- Daily reconciliation compares the day Aegis recorded an event with Razorpay's
-  settlement day, which can be days later. Check real test-mode reports, then
-  match by provider ID across several days.
+- Reconciliation matches by provider ID within five days either side of the
+  checked date. Confirm with real test-mode reports that Razorpay's settlement
+  dates stay inside that window.
 - The monthly export keeps the original fee and GST after a refund. Ask the CA
   about credit notes before filing from it.
 - Suspending a coach cancels pending bookings only. Decide whether paid,
@@ -92,7 +92,7 @@ For coaches who want to vet players (for example team scrims):
 | Player cancels 24h+ before | Refund everything except the 5% player fee |
 | Player cancels under 24h | 50% refund; coach gets the other 50% minus 15% |
 | Coach cancels / upheld no-show | Full refund, coach strike |
-| Minimum price for paid offers | ₹100 |
+| Minimum price for paid offers | The code allows ₹50. This plan first proposed ₹100. Owner to decide |
 | Payout hold | Until completion + 3-day report window, or until staff close a report |
 | Refunds per player before staff review | 3 per 30 days |
 
@@ -390,12 +390,45 @@ GRANT SELECT, INSERT ON recon_items TO aegis_app;
 GRANT SELECT (id,checked_at), UPDATE (checked_at), DELETE ON recon_runs TO aegis_retention;
 ```
 
+**Round 6 built.** Migration 0039 scopes payout accounts to a payment
+environment. Accounts from before 0039 become `legacy` and cannot take paid
+bookings. The coach requests payouts again and staff verify the account in the
+intended mode. Each payment now
+keeps the checkout terms the player accepted and the business details in use
+when the order was created. Both are immutable, so later configuration changes
+never rewrite an old receipt. Staff queues, disputes, recovery and reports only
+show the running environment.
+
+Orders with several units settle by units delivered, including timed packs.
+Submitted gameplay feedback counts as delivered. Players see their payments
+under Account → Payment history.
+
+`aegis resolve ID [upheld|dismissed]` refuses a report on a paid booking unless
+`AEGIS_PAYMENTS` names that payment's environment. Set `fake` or `test` for that
+one command. It needs no provider credentials. The server's worker then settles
+the decision. Reports without a payment need no setting. A CLI decision upheld
+against the coach means a full refund. Use the staff page for a partial refund
+or none.
+
+### Round 6 grants
+
+These are in `scripts/db-roles.sql`. Run its grants-only pass after 0039. The
+operator can see which booking and environment a payment belongs to, and no
+people, amounts or provider IDs in the payments table.
+
+```sql
+GRANT SELECT, INSERT (account_id,provider,kyc,updated,checkout_env),
+    UPDATE (provider_account,kyc,updated) ON payout_accounts TO aegis_app;
+GRANT INSERT (checkout_terms,invoice_issuer) ON payments TO aegis_app;
+GRANT SELECT (request_id,checkout_env) ON payments TO aegis_operator;
+```
+
 ### Remaining before launch
 
-- Run `scripts/check-market.ps1 -Test records`, payment regressions, purge,
-  and the role drill on disposable databases. Check operator export, refusal
-  to overwrite, anonymisation, concurrent retries, daily scheduling and query
-  plans. The retention run removes eight-year-old reconciliation runs and
+- The payment suites and the role drill cover operator export, refusal to
+  overwrite, tax invoices, anonymisation and environment isolation. Repeat them
+  for each release. Check daily scheduling and query plans on realistic data.
+  The retention run removes eight-year-old reconciliation runs and
   cascades their items. The original ledger remains owner-protected. Agree
   the eight-year disposal procedure for ledger and derived data with the CA.
 - Verify paid and free screens on phones and desktop, clipboard fallback,

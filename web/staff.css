@@ -49,7 +49,7 @@
 .staff-facts { display:grid; grid-template-columns:minmax(96px,auto) minmax(0,1fr); gap:var(--s1) var(--s3); margin:0; font-size:var(--fs-sm); }
 .staff-facts dt { color:var(--text-2); }
 .staff-facts dd { margin:0; min-width:0; overflow-wrap:anywhere; }
-.staff-proof :is(ol,ul) { margin:0; padding-left:var(--s5); display:grid; gap:var(--s1); }
+#market .staff-proof :is(ol,ul) { margin:0; padding-left:var(--s5); display:grid; gap:var(--s1); }
 .staff-records .ds-input { width:auto; max-width:100%; }
 .staff-days { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr)); gap:var(--s2); }
 .staff-days .staff-row { border-top:1px solid var(--border); padding-top:var(--s2); }

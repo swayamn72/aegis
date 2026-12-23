@@ -163,6 +163,9 @@ BEGIN;
   GRANT INSERT ON staff_actions TO aegis_operator;
   GRANT SELECT (suspended_at) ON account_users TO aegis_operator;
   GRANT UPDATE (outcome) ON reports TO aegis_operator;
+  -- 0039. The CLI's resolve refuses reports from another payment environment.
+  -- Only the booking link and environment are readable, never people or amounts.
+  GRANT SELECT (request_id, checkout_env) ON payments TO aegis_operator;
 
   -- Daily purge runs as aegis_retention, a cron-only role. Staff logins keep
   -- aegis_operator, which cannot delete chat, accounts or reports.

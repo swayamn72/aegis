@@ -143,6 +143,8 @@ try {
   await dispute(order.paymentId,'created',caseId);
   await tab('Payments');
   await staff.getByText(caseId,{exact:false}).first().waitFor();
+  // List markers sit in the padding, so without it they fall outside the panel.
+  assert.ok(await staff.locator('.staff-proof ul').first().evaluate(ul=>parseFloat(getComputedStyle(ul).paddingLeft)>=16));
   await inspect(staff,'staff-dispute','.staff-grid');
   assert.equal((await api(seller,'earnings')).items[0].status,'dispute');
   await dispute(order.paymentId,'won',caseId);

@@ -47,6 +47,17 @@ SELECT id, tag,
        'approved', stamp - (n - 1) / 5 * 3600
 FROM load_users WHERE n <= 1500;
 
+-- The directory lists offers, not profiles. Give every coach two, VALORANT for every 20th.
+INSERT INTO offers (id, seller, kind, title, game, format, units, price, focus, valid_days, updated)
+SELECT md5('load_offer_' || c.n || '_' || k)::uuid::text, c.id,
+       CASE k WHEN 0 THEN 'session' ELSE 'weekly_plan' END, 'Load offer ' || c.n || ' ' || k,
+       CASE (c.n - 1) % 20 WHEN 0 THEN 'valorant' ELSE g.slugs[1 + c.n % cardinality(g.slugs)] END,
+       CASE k WHEN 0 THEN 'solo' ELSE 'team' END, 1 + k * 3, 300 + c.n % 19 * 100 + k * 500,
+       ARRAY['aim'], 30, c.stamp
+FROM load_users c CROSS JOIN generate_series(0, 1) AS k
+CROSS JOIN (SELECT array_agg(slug ORDER BY slug) AS slugs FROM games WHERE active) g
+WHERE c.n <= 1500;
+
 -- Each pair appears once. Declined requests release both participants.
 INSERT INTO coach_requests (id, coach_id, player_id, slot, kind, price, status, created)
 SELECT md5('load_request_' || c.n)::uuid::text, c.id, u.id, p.slots[1],
@@ -65,6 +76,7 @@ WHERE r.status IN ('pending', 'accepted');
 
 ANALYZE account_users;
 ANALYZE coach_profiles;
+ANALYZE offers;
 ANALYZE coach_requests;
 ANALYZE reserved_slots;
 COMMIT;

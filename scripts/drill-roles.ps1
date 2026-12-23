@@ -122,6 +122,13 @@ try {
     Expect-Denied drill_cli "SELECT close_market_account('x', '\x00', 'x')"
     Expect-Denied drill_cli 'DELETE FROM account_users'
     Expect-Denied drill_cli 'DELETE FROM reports'
+    Expect-Denied drill_cli 'SELECT total FROM payments'
+    Expect-Denied drill_cli 'SELECT player, coach FROM payments'
+    Expect-Denied drill_cli 'SELECT provider_payment FROM payments'
+    Expect-Denied drill_cli "UPDATE payments SET checkout_env = 'test'"
+    Expect-Denied drill_cli 'SELECT provider_account FROM payout_accounts'
+    Expect-Denied drill_cli 'SELECT amount FROM transfers'
+    Expect-Denied drill_cli 'SELECT amount FROM refunds'
     Expect-Denied drill_purge "UPDATE account_users SET verified = true"
     Expect-Denied drill_purge "UPDATE coach_profiles SET status = 'approved'"
     Expect-Denied drill_purge "INSERT INTO session_messages (room, sender, body, sent_at) VALUES ('x', 'x', 'x', 0)"
@@ -167,7 +174,11 @@ try {
         Stop-Server $server; $server = $null
         Remove-Item Env:AEGIS_PAYMENTS,Env:AEGIS_TEST_CHECKOUT_DB,Env:AEGIS_GOOGLE,Env:AEGIS_LOGIN_PER_15_MIN -ErrorAction SilentlyContinue
         if ($pushKeys) { Clear-PushTestEnv $pushKeys }
-        if ($code -ne 0) { throw "$t failed under least-privilege roles" }
+        if ($code -ne 0) {
+            # The cluster log goes with the cluster, so show its last errors here. Statements may hold test data only.
+            Select-String -LiteralPath "$work\pg.log" -Pattern 'ERROR:|FATAL:' | Select-Object -Last 5 | ForEach-Object { Write-Output $_.Line }
+            throw "$t failed under least-privilege roles"
+        }
     }
 
     Step 'backup'

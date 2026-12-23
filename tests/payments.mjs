@@ -228,6 +228,17 @@ try {
     } while (after);
     return rows;
   };
+  // The drill's staff suite leaves more than a page of newer entries behind.
+  const log = async who => {
+    const rows = [];
+    let before;
+    do {
+      const data = await who.api('staff_log', {before});
+      rows.push(...data.actions);
+      before = data.next;
+    } while (before);
+    return rows;
+  };
   const queue = (who=officer) => pages(who, 'staff_payments', 'items');
   const act = (paymentId, decision, more={}, code=200, who=officer) =>
     who.api('staff_payment', {id:paymentId, paymentId, decision, ...more}, code);
@@ -260,7 +271,7 @@ try {
   assert.match(await payoutRow(buyerId, 'fake'), new RegExp('^'+changed+'\\|active\\|'));
   assert.equal(await payoutRow(buyerId, 'test'), testRow, 'Test payout accounts must not change in the simulator');
   // Read through the API. Windows psql can't print every character in this text.
-  assert.deepEqual((await officer.api('staff_log')).actions
+  assert.deepEqual((await log(officer))
     .filter(a => a.action==='payout' && a.target_id===buyerId).map(a => a.detail),
     ['active · fake · payout account …KE01 → …KE02 · Account checked']);
   // The card is stale after a save, and nobody decides their own payouts.
@@ -312,6 +323,33 @@ try {
   assert.deepEqual([await money(other), await flags(other)], before);
   assert.equal(await audits(other), '');
 
+  // The operator's CLI resolves a paid report only in that payment's environment.
+  for (const env of ['fake','test']) {
+    const booking = randomUUID();
+    await psql(`INSERT INTO coach_requests(id,coach_id,player_id,slot,kind,price,status,created)
+      VALUES('${booking}','${partnerId}','${buyerId}',${Math.floor(now/3600)*3600-7200},'solo',100,'completed',${now})`);
+    await charge(env, {request_id:`'${booking}'`});
+    const report = await psql(`INSERT INTO reports(reporter,target,request_id,reason,problem,created)
+      VALUES('${buyerId}','${partnerId}','${booking}','late',true,${now}) RETURNING id`);
+    const decide = value => {
+      const {AEGIS_PAYMENTS, ...rest} = process.env;
+      return execFileSync(exe, ['resolve', report, 'upheld'],
+        {encoding:'utf8', stdio:'pipe', windowsHide:true, env:{...rest, ...(value && {AEGIS_PAYMENTS:value})}});
+    };
+    const outcome = () => psql(`SELECT r.status,r.outcome,p.report_decision FROM reports r
+      JOIN payments p ON p.request_id=r.request_id WHERE r.id=${report}`);
+    for (const wrong of [undefined, 'off', env==='fake' ? 'test' : 'fake']) {
+      assert.throws(() => decide(wrong), error => /set AEGIS_PAYMENTS to its environment/.test(error.stderr));
+    }
+    for (const bad of ['live','Fake']) {
+      assert.throws(() => decide(bad), error => /must be off, fake or test/.test(error.stderr));
+    }
+    assert.equal(await outcome(), 'open||');
+    assert.match(decide(env), /"outcome": "upheld"/);
+    assert.equal(await outcome(), 'resolved|upheld|full');
+    assert.throws(() => decide(env), error => /Open report not found/.test(error.stderr));
+  }
+
   // A party sees neither the case nor its audit trail, and cannot act on it.
   assert.deepEqual((await officer.api('staff_dispute_chat', {paymentId:bank})).messages, []);
   const review = await charge('fake'), refundId = await held(review);
@@ -321,7 +359,7 @@ try {
   for (const decision of ['approve','deny']) await act(review, decision, {id:refundId}, 403, partner);
   assert.equal(await psql(`SELECT status FROM refunds WHERE id='${refundId}'`), 'review');
   await act(review, 'deny', {id:refundId, note:'Reviewed '+run});
-  const logged = async who => (await who.api('staff_log')).actions.filter(a => a.detail?.startsWith(review)).length;
+  const logged = async who => (await log(who)).filter(a => a.detail?.startsWith(review)).length;
   assert.deepEqual([await logged(officer), await logged(partner)], [1, 0]);
 
   // An acknowledgement never looks like, or acts as, a ledger correction.

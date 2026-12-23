@@ -363,6 +363,10 @@ async fn change(
                       (o.offer_kind='gameplay_review' AND (o.feedback IS NOT NULL OR o.seller_done))::int BETWEEN 1 AND o.units_total-1))
                  RETURNING target"
             } else {
+                missing = (
+                    404,
+                    "Open report not found. For a paid booking, set AEGIS_PAYMENTS to its environment.",
+                );
                 "UPDATE reports SET status='resolved',outcome=$5 WHERE id=$2::text::bigint AND status='open'
                  AND NOT EXISTS(SELECT 1 FROM payments p WHERE p.request_id=reports.request_id AND p.checkout_env<>$7)
                  AND EXISTS(SELECT 1 FROM allowed) RETURNING target"
@@ -413,10 +417,12 @@ async fn change(
         .bind(outcome)
         .bind(reason);
     if cmd == "resolve" {
-        if me.is_some() {
-            query = query.bind(choice);
-        }
-        query = query.bind(crate::payments::mode());
+        // The CLI never starts a provider, so mode() is always off there.
+        query = if me.is_some() {
+            query.bind(choice).bind(crate::payments::mode())
+        } else {
+            query.bind(crate::payments::operator_env().map_err(|msg| (400, msg))?)
+        };
     } else if cmd == "pro-reject" {
         query = query.bind(expected);
     }

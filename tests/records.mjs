@@ -1,8 +1,13 @@
 // Run only through check-market -Test records or the disposable role drill.
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-
+import {once} from 'node:events';
+import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import {setTimeout as wait} from 'node:timers/promises';
+import {fileURLToPath} from 'node:url';
 
 assert.equal(process.env.AEGIS_PAYMENTS,'fake');
 const db=process.env.AEGIS_TEST_CHECKOUT_DB;
@@ -17,9 +22,9 @@ const origin='http://127.0.0.1:4198';
 async function account(prefix) {
   let cookie='';
   const username=prefix+run;
-  const api=async(action,input={},expected=200)=>{
-    const response=await fetch(origin+'/api/market',{method:'POST',
-      headers:{'content-type':'application/json',origin,...(cookie && {cookie})},
+  const api=async(action,input={},expected=200,at=origin)=>{
+    const response=await fetch(at+'/api/market',{method:'POST',
+      headers:{'content-type':'application/json',origin:at,...(cookie && {cookie})},
       body:JSON.stringify({action,...input})});
     const set=response.headers.get('set-cookie');
     if (set) cookie=set.split(';')[0];
@@ -236,6 +241,78 @@ assert.equal(totals.all.paid,12750+102*25500);
 assert.equal(sql(`SELECT count(*) FROM staff_actions WHERE staff_id='${admin}' AND action='reconcile'`),String(checks));
 assert.equal(Number(sql(`SELECT count(*) FROM staff_actions WHERE staff_id='${admin}' AND action='payments-export'`)),
   current.length+april.length+march.length);
+
+// The operator's file must match the staff download byte for byte, and never replace a file.
+const exe=resolve(process.env.AEGIS_TEST_BIN ?? 'target/debug/aegis.exe');
+const folder=mkdtempSync(join(tmpdir(),'aegis-export-'));
+const cli=(args,env={})=>execFileSync(exe,args,{encoding:'utf8',stdio:'pipe',windowsHide:true,env:{...process.env,...env}});
+const fails=(args,env,pattern)=>assert.throws(()=>cli(args,env),error=>pattern.test(error.stderr));
+try {
+  for (const period of ['2024-04','2024-03']) {
+    const parts=await pages(staff.api,'staff_export',{month:period},'csv');
+    const file=join(folder,period+'.csv');
+    cli(['payments-export',period,file]);
+    assert.equal(readFileSync(file,'utf8'),parts.join(''));
+  }
+  const kept=join(folder,'kept.csv');
+  writeFileSync(kept,'keep me');
+  fails(['payments-export','2024-04',kept],{},/exists/i);
+  assert.equal(readFileSync(kept,'utf8'),'keep me');
+  // Another environment's ledger never mixes in. Payments off or a bad month writes nothing.
+  const test=join(folder,'test.csv');
+  cli(['payments-export','2024-04',test],{AEGIS_PAYMENTS:'test'});
+  assert.equal(readFileSync(test,'utf8'),april[0].split('\r\n').slice(0,2).join('\r\n')+'\r\n');
+  const none=join(folder,'none.csv');
+  fails(['payments-export','2024-04',none],{AEGIS_PAYMENTS:'off'},/fake or test/);
+  fails(['payments-export','2024-13',none],{},/Usage/);
+  assert.ok(!existsSync(none));
+} finally {
+  rmSync(folder,{recursive:true,force:true});
+}
+
+// A server with all three business fields issues tax invoices. The issuer is saved with
+// the order, so other servers show it too and earlier orders keep their plain receipt.
+const issuer={name:'Aegis Test Issuer',address:'1 Example Road, Pune',gstin:'00XXXXX0000X1ZX'};
+const business={AEGIS_BUSINESS_NAME:issuer.name,AEGIS_BUSINESS_ADDRESS:issuer.address,AEGIS_GSTIN:issuer.gstin};
+fails(['payments-status'],{...business,AEGIS_GSTIN:'00XXXXX0000X1YX'},/valid 15-character GSTIN/);
+const appUrl=new URL(process.env.DATABASE_URL);
+if (drill) {
+  // The drill gives this process the operator login. Servers use the app login.
+  appUrl.username='drill_app';
+  appUrl.searchParams.delete('options');
+}
+const invoicing='http://127.0.0.1:4197';
+for (const [env,heading,shown] of [[business,'Tax invoice',issuer],
+  [{...business,AEGIS_BUSINESS_ADDRESS:' '},'Receipt',null]]) {
+  const server=spawn(exe,[],{cwd:fileURLToPath(new URL('..',import.meta.url)),stdio:'ignore',windowsHide:true,
+    env:{...process.env,...env,DATABASE_URL:appUrl.href,AEGIS_LOCAL_HTTP:'1',AEGIS_PORT:'4197'}});
+  try {
+    for (let i=0;;i++) {
+      assert.equal(server.exitCode,null,'The invoice server must start');
+      if (await fetch(invoicing).then(()=>true,()=>false)) break;
+      assert.ok(i<50,'The invoice server must answer');
+      await wait(200);
+    }
+    const {paymentId}=await payer.api('checkout_start',{checkoutTerms:'2026-12-23',offerId,slot:early},200,invoicing);
+    const signed=await payer.api('checkout_fake',{paymentId},200,invoicing);
+    const {requestId,state}=await payer.api('checkout_confirm',signed,200,invoicing);
+    assert.equal(state,'booked');
+    for (const at of [invoicing,origin]) for (const who of [payer,seller,staff]) {
+      const invoice=await who.api('receipt',{paymentId},200,at);
+      assert.equal(invoice.heading,heading);
+      assert.deepEqual(invoice.business,shown);
+    }
+    assert.equal((await payer.api('receipt',{paymentId:first.paymentId},200,invoicing)).heading,'Receipt');
+    await payer.api('unit',{id:requestId,op:'cancel'},200,invoicing);
+  } finally {
+    if (server.exitCode===null && server.pid) {
+      const stopped=once(server,'exit');
+      server.kill();
+      await stopped;
+    }
+  }
+}
+
 await payer.api('delete_account',{username:payer.username,password:payer.password});
 assert.equal((await seller.api('receipt',{paymentId:first.paymentId})).player,'deleted user');
 const closed=(await pages(staff.api,'staff_export',{month:'2024-04'},'csv')).join('');
@@ -244,4 +321,4 @@ assert.ok(!closed.includes(payer.username));
 await seller.api('delete_account',{username:seller.username,password:seller.password});
 assert.equal(sql(`SELECT count(*) FROM earnings_totals WHERE coach='${coach}'`),'0');
 assert.equal((await staff.api('receipt',{paymentId:second.paymentId})).coach,'deleted user');
-console.log('Passed earnings, receipts, access, reconciliation, audit, monthly CSV and anonymisation.');
+console.log('Passed earnings, receipts, tax invoices, access, reconciliation, audit, monthly and operator CSV, and anonymisation.');

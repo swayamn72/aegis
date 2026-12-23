@@ -118,6 +118,21 @@ pub fn payments_mode() -> Mode {
     }
 }
 
+// Operator commands touch the ledger but never call a provider, so they choose
+// the environment without credentials and leave the server's provider unset.
+pub(crate) fn operator_env() -> Result<&'static str, &'static str> {
+    ledger_env(env::var_os("AEGIS_PAYMENTS"))
+}
+
+fn ledger_env(value: Option<OsString>) -> Result<&'static str, &'static str> {
+    match value.unwrap_or_default().to_str() {
+        Some("" | "off") => Ok("off"),
+        Some("fake") => Ok("fake"),
+        Some("test") => Ok("test"),
+        _ => Err("AEGIS_PAYMENTS must be off, fake or test for this command."),
+    }
+}
+
 pub(crate) async fn verify_hold(id: &str, source: &str, destination: &str, amount: i64) -> bool {
     match PROVIDER
         .get()

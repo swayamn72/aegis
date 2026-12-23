@@ -3,7 +3,7 @@
 import { writeFile } from 'node:fs/promises';
 
 const mix = ['first', 'filtered', 'paging', 'me'];
-const filters = [{ game: 'Valorant' }, { game: 'Valorant', language: 'English' }];
+const filters = [{ game: 'valorant' }, { game: 'valorant', language: 'English' }, { sort: 'price', kind: 'weekly_plan' }];
 
 function endpoint(base) {
   if (!/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/i.test(base)) {

@@ -197,11 +197,10 @@ pub(crate) async fn cli(args: &[String]) -> std::result::Result<(), Box<dyn std:
     month(period).map_err(|_| usage)?;
     init()?;
     // The operator needs no provider credentials.
-    let env = match env::var("AEGIS_PAYMENTS").as_deref() {
-        Ok("fake") => "fake",
-        Ok("test") => "test",
-        _ => return Err("Choose AEGIS_PAYMENTS=fake or test for the ledger to export.".into()),
-    };
+    let env = super::operator_env()?;
+    if env == "off" {
+        return Err("Choose AEGIS_PAYMENTS=fake or test for the ledger to export.".into());
+    }
     crate::market::init().await?;
     let db = crate::market::pool().ok_or("Database unavailable.")?;
     let mut file = BufWriter::new(std::fs::File::create_new(path)?);
