@@ -1,14 +1,14 @@
-import {reportMenu} from './session-chat.js';
-import {kinds,kindIcons,formats,focuses,summary,money,fee,icon,label,gameName,timezone,slotDays,avatarPath,bookingTimes} from './offers.js';
-import {enter,glide,cheer} from './motion.js';
+import {mountPublicProfile} from './pro-profile.js';
+import {createBooking,createRequestSent} from './booking.js';
+import {kinds,formats,focuses,money,fee,icon,label,gameName,firstOpening,needsTime,avatarPath,coachTitle} from './offers.js';
+import {enter,cheer} from './motion.js';
 import {success} from './haptics.js';
 import {alertNudge} from './alerts.js';
+import {marketplaceNav} from './explore.js';
 
-const when=new Intl.DateTimeFormat(undefined,{
-  weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit',timeZoneName:'short',
-});
-const time=new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit'});
 const shortDate=new Intl.DateTimeFormat(undefined,{day:'numeric',month:'short'});
+// The API reports only text. These are its and checkout's messages for a time that was taken or removed.
+const slotGone=/already booked|just booked|booked a moment|fully booked|no longer free|open time within/;
 
 function node(tag,text,cls) {
   const el=document.createElement(tag);
@@ -61,26 +61,82 @@ function select(options) {
   return input;
 }
 
-export function mountDirectory(root,{api,user,mascot,openAccount,openApplication,openRequests,openDirectory,initialDetail}) {
+export function mountDirectory(root,{api,user,mascot,openAccount,openApplication,openRequests,openDirectory,onExplore,nav,initialDetail,initialCoach,initialGame,initialKind,pendingBooking,signInToBook,signInFromList,directoryReturn}) {
+  // Explore uses the compact list with its own header. Training keeps the older shell.
+  const carbon=Boolean(onExplore && nav);
+  const portraits=new Map();
+  let paid=null;
   const requested=new Set();
+  let leaveProfile, leaveBooking;
   const host=root.closest?.('[data-directory]');
   let pro=host?.dataset.directory==='pro';
   let filters={}, games=[], catalog, entries=[], playerFee=0;
   let load=0, cursor=null, loading=false, failed=false;
   root.classList.add('directory');
 
-  const heading=node('h2',null,'ds-title');
-  const top=node('div',null,'dir-top');
-  const links=node('div',null,'dir-actions');
-  const switchMode=action('',()=>{
-    pro=!pro;
+  const heading=node('h2',null,carbon?'dir-heading':'ds-title');
+  const top=node(carbon?'header':'div',null,'dir-top');
+  const listState=()=>({filters:{...filters},query:query.value});
+  function changeMode(value) {
+    pro=value;
     if (host) host.dataset.directory=pro?'pro':'coach';
     setMode();
-    clear();
-  },'text-link');
-  links.append(action('My bookings',()=>openRequests(),'text-link','calendar'),
-    action('Seller tools',()=>openApplication(),'text-link'),switchMode);
-  top.append(heading,links);
+    reset();
+  }
+  const switchMode=action('',()=>{changeMode(!pro);focusFilters();},'text-link');
+  const tabs=node('div',null,'dir-tabs');
+  const [coachTab,proTab]=[['Find a coach',false],['Play with a pro',true]].map(([text,value])=>
+    action(text,()=>{if (pro!==value) changeMode(value);},'dir-tab'));
+  let menu, mainNav;
+  if (carbon) {
+    // Only resume a protected destination after successful sign-in. Close returns to this list.
+    const member=next=>user?next:()=>signInFromList(listState(),next);
+    const back=action('',()=>nav.explore(),'dir-back');
+    back.setAttribute('aria-label','Back to Explore');
+    back.append(icon('arrow-left'));
+    const logo=node('span',null,'dir-logo');
+    logo.append(Object.assign(art('logo.webp'),{alt:'Aegis'}));
+    const account=action(user?'@'+user.username:'Sign in',user?nav.profile:member(),'dir-account');
+    menu=node('details',null,'dir-menu');
+    const summary=node('summary');
+    summary.setAttribute('aria-label','More options');
+    summary.append(icon('more'));
+    const popover=node('div',null,'dir-popover');
+    popover.append(action(coachTitle(user?.pro),member(()=>openApplication()),''),
+      Object.assign(node('a','Training'),{href:'?training'}));
+    menu.append(summary,popover);
+    menu.addEventListener('keydown',event=>{
+      if (event.key!=='Escape' || !menu.open) return;
+      event.preventDefault();
+      menu.open=false;
+      summary.focus();
+    });
+    menu.addEventListener('focusout',event=>{
+      if (event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open=false;
+    });
+    top.append(back,logo,account,menu);
+    tabs.append(coachTab,proTab);
+    mainNav=marketplaceNav('Explore',{explore:nav.explore,recruit:member(nav.recruit),
+      bookings:member(nav.bookings),inbox:member(nav.inbox),profile:member(nav.profile)});
+  } else {
+    const links=node('div',null,'dir-actions');
+    links.append(action('My bookings',()=>openRequests(),'text-link','calendar'),
+      action(coachTitle(user?.pro),()=>openApplication(),'text-link'),switchMode);
+    top.append(heading,links);
+  }
+  function closeOutside(event) {
+    if (menu.open && !menu.contains(event.target)) menu.open=false;
+  }
+  // The compact page styles apply only while the list itself is on screen.
+  function setListOpen(on) {
+    if (!carbon) return;
+    root.classList.toggle('carbon-directory',on);
+    root.closest?.('#home')?.classList.toggle('directory-open',on);
+    document[on?'addEventListener':'removeEventListener']('pointerdown',closeOutside);
+    if (on) return;
+    menu.open=false;
+    if (dialog.open) dialog.close();
+  }
 
   const query=Object.assign(node('input',null,'ds-input'),{type:'search',placeholder:'Search coaches'});
   query.setAttribute('aria-label','Search coaches by name, game or specialty');
@@ -89,13 +145,16 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
   searchBox.append(icon('search'),query);
   const searchRow=node('div',null,'dir-search-row');
   const gamesRow=node('div',null,'dir-games');
+  const chips=new Map();
   gamesRow.setAttribute('role','group');
   gamesRow.setAttribute('aria-label','Game');
   const game=select([['','All games']]);
   game.id='dir-game';
   const kind=node('select');
   function setMode() {
-    heading.textContent=pro?'Play with a pro':'Find your coach';
+    heading.textContent=pro?'Play with a pro':carbon?'Find a coach':'Find your coach';
+    coachTab.setAttribute('aria-pressed',String(!pro));
+    proTab.setAttribute('aria-pressed',String(pro));
     switchMode.textContent=pro?'Find your coach':'Play with a pro';
     kind.replaceChildren();
     if (!pro) kind.append(new Option('All coaching',''));
@@ -105,13 +164,25 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
   }
   setMode();
   function gameChip(slug,name) {
-    const chip=action(name,()=>{
+    const chip=action(carbon && slug==='counter-strike-2'?'CS2':name,()=>{
       game.value=slug;
       search({...filters,game:slug});
     },'ds-chip');
     chip.value=slug;
     chip.setAttribute('aria-pressed',String(!slug));
+    chips.set(slug,chip);
     gamesRow.append(chip);
+  }
+  function selectGame() {
+    const slug=filters.game||'';
+    game.value=slug;
+    for (const [value,chip] of chips) chip.setAttribute('aria-pressed',String(value===slug));
+    const active=chips.get(slug);
+    if (carbon && active && gamesRow.scrollWidth>gamesRow.clientWidth) {
+      const left=active.offsetLeft, right=left+active.offsetWidth;
+      if (left<gamesRow.scrollLeft || right>gamesRow.scrollLeft+gamesRow.clientWidth)
+        gamesRow.scrollLeft=left-16;
+    }
   }
   gameChip('','All games');
   async function loadGames() {
@@ -121,11 +192,12 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
         game.append(new Option(g.name,g.slug));
         gameChip(g.slug,g.name);
       }
+      selectGame();
     } catch {
       const retry=action('Retry games',()=>{
         retry.remove();
         catalog=loadGames().then(()=>{
-          for (const entry of entries) entry.item=card(entry.coach);
+          entries=entries.map(entry=>listing(entry.coach));
           renderResults();
         });
       });
@@ -148,11 +220,13 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
   const apply=node('button','Apply filters','ds-btn primary');
   apply.type='submit';
   actions.append(apply,action('Clear filters',clear,'dir-ghost'));
-  const gameField=field('Game',game);
   // The chips control the same value as the keyboard-accessible game picker.
-  form.append(gameField,field('Offer kind',kind),field('Language (exact)',language),
-    field('Max price (₹)',budget),field('Format',format),field('Focus',focus),
-    field('Min price (₹)',min),field('Sort by',sort),languages,actions);
+  const minimum=field('Min price (₹)',min), maximum=field('Max price (₹)',budget);
+  const formatField=field('Format',format), focusField=field('Focus',focus);
+  const pairs=carbon?[minimum,maximum,formatField,focusField]:[maximum,formatField,focusField,minimum];
+  if (carbon) for (const pair of pairs) pair.classList.add('dir-half');
+  form.append(field('Game',game),field('Offer kind',kind),field('Language (exact)',language),
+    ...pairs,field('Sort by',sort),languages,actions);
 
   const desktop=globalThis.matchMedia?.('(min-width: 1024px)');
   const column=node('aside',null,'dir-column');
@@ -170,7 +244,7 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
   const filterButton=action('Filters',()=>{
     if (desktop?.matches) kind.focus();
     else dialog.showModal();
-  },'ds-btn','sliders');
+  },carbon?'ds-btn dir-filter':'ds-btn','sliders');
   searchRow.append(searchBox,filterButton);
   const inputs={game,kind,language,budget,format,focus,min,sort};
   function restore() {
@@ -194,24 +268,37 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
   const pager=node('div',null,'dir-pager');
   const more=action('Show more',()=>{if (!loading) loadPage();});
   const right=node('div',null,'dir-results');
-  right.append(count,results,pager);
+  const beta=node('span','Free during beta','dir-beta');
+  beta.hidden=true;
+  const summaryRow=node('div',null,'dir-summary');
+  if (carbon) summaryRow.append(count,beta);
+  right.append(carbon?summaryRow:count,results,pager);
   const layout=node('div',null,'dir-layout');
   layout.append(column,right);
   function showList() {
-    root.replaceChildren(top,searchRow,gamesRow,layout,dialog);
+    root.replaceChildren(...(carbon?[top,heading,tabs,searchRow,gamesRow,layout,dialog,mainNav]:
+      [top,searchRow,gamesRow,layout,dialog]));
+    setListOpen(true);
   }
-  function clear() {
+  function reset() {
     form.reset();
     query.value='';
     if (dialog.open) dialog.close();
     search({});
+  }
+  function focusFilters() {
     (desktop && !desktop.matches?query:game).focus();
+  }
+  function clear() {
+    reset();
+    focusFilters();
   }
   function search(values) {
     filters=values;
     if (!filters.game) delete filters.game;
     if (pro) filters.kind='match_pack';
-    for (const chip of gamesRow.children) chip.setAttribute('aria-pressed',String(chip.value===(filters.game||'')));
+    kind.value=filters.kind||'';
+    selectGame();
     const active=Object.keys(filters).filter(k=>k!=='game' && !(pro && k==='kind')).length;
     filterButton.lastElementChild.textContent=active?'Filters ('+active+')':'Filters';
     entries=[];
@@ -220,16 +307,23 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
     pager.replaceChildren();
     loadPage();
   }
+  function listing(coach) {
+    const slug=coach.offer_game||coach.game;
+    const text=[coach.tag,coach.specialty,coach.bio,coach.language,coach.achievement,gameName(slug,games),
+      slug==='counter-strike-2'?'CS2':''].join('\n').toLocaleLowerCase();
+    return {coach,item:card(coach),text};
+  }
   function renderResults() {
+    if (loading && !entries.length) return;
     const term=query.value.trim().toLocaleLowerCase();
-    const visible=entries.filter(({coach:c})=>[c.tag,c.specialty,c.bio,c.language,c.achievement,gameName(c.offer_game||c.game,games)]
-      .some(value=>value?.toLocaleLowerCase().includes(term)));
-    if (!failed && !loading) count.textContent=visible.length+(visible.length===1?' coach':' coaches')+(cursor?' shown':'');
+    const visible=term?entries.filter(entry=>entry.text.includes(term)):entries;
+    const label=carbon && pro?(visible.length===1?' Pro':' Pros'):(visible.length===1?' coach':' coaches');
+    if (!failed && !loading) count.textContent=visible.length+label+(cursor?' shown':'');
     results.replaceChildren(...visible.map(entry=>entry.item));
     if (!visible.length && !loading && !failed) {
       const empty=node('li',null,'dir-empty');
-      empty.append(art('aegi-think.webp','dir-art'),node('h3','No coaches found'),
-        node('p',cursor && term?'No match in the coaches loaded so far. Show more to keep looking.':'Try changing your filters.'),
+      empty.append(art('aegi-think.webp','dir-art'),node('h3',carbon && pro?'No Pros found':'No coaches found'),
+        node('p',cursor && term?'No match in the results loaded so far. Show more to keep looking.':'Try changing your filters.'),
         action('Clear filters',clear));
       results.append(empty);
     }
@@ -242,15 +336,18 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
     more.setAttribute('aria-disabled','true');
     count.textContent='Finding coaches…';
     try {
-      const {coaches,next,fees}=await api('browse',cursor?{...filters,cursor}:filters);
+      const {coaches,next,fees,payments}=await api('browse',cursor?{...filters,cursor}:filters);
       if (token!==load) return;
+      // Later pages may leave out the payment mode.
+      if (!cursor || payments!==undefined) paid=payments;
+      beta.hidden=Boolean(paid);
       if (fees) {
         playerFee=fees.player;
         catalog??=loadGames();
         await catalog;
         if (token!==load) return;
       }
-      const added=coaches.map(coach=>({coach,item:card(coach)}));
+      const added=coaches.map(listing);
       for (const c of coaches) {
         if (seen.size>=200 || seen.has(c.language)) continue;
         seen.add(c.language);
@@ -281,25 +378,29 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
   }
 
   function avatar(coach) {
-    const colour=coach.mascot ?? (coach.tag===user?.username?mascot:undefined);
+    let colour=coach.mascot ?? (coach.tag===user?.username?mascot:undefined);
+    if (carbon && !colour) {
+      // Keep the same fallback when the list is filtered or its cards are rebuilt.
+      if (!portraits.has(coach.id)) portraits.set(coach.id,['yellow','orange','blue'][portraits.size%3]);
+      colour=portraits.get(coach.id);
+    }
     return art(avatarPath(colour),'dir-avatar');
   }
   function openSlots(coach) {
-    return (coach.slots||[]).filter(s=>Number.isInteger(s) && s>Date.now()/1000 && !requested.has(coach.id+':'+s));
+    const now=Date.now()/1000;
+    return (coach.slots||[]).filter(s=>Number.isInteger(s) && s>now && (!requested.size || !requested.has(coach.id+':'+s)));
   }
-  function availability(coach,full=false) {
+  function availability(coach) {
     if (coach.fullyBooked) return node('span','Fully booked','ds-badge gold');
     const next=openSlots(coach)[0];
     const line=node('span',null,next?'dir-next':'ds-muted');
-    line.append(icon('calendar'),node('span',next?(full?'Next available · '+when.format(next*1000):
-      'Available '+shortDate.format(next*1000)):'No open times'));
+    line.append(icon('calendar'),node('span',next?'Available '+shortDate.format(next*1000):'No open times'));
     return line;
   }
-  function identity(coach,tag) {
-    const tagName=tag==='h2'?'div':'span';
-    const head=node(tagName,null,'dir-head');
-    const who=node(tagName,null,'dir-who');
-    who.append(seller(tag,coach),node('small',[gameName(coach.offer_game||coach.game,games),coach.language].filter(Boolean).join(' · ')));
+  function identity(coach) {
+    const head=node('span',null,'dir-head');
+    const who=node('span',null,'dir-who');
+    who.append(seller('strong',coach),node('small',[gameName(coach.offer_game||coach.game,games),coach.language].filter(Boolean).join(' · ')));
     if (coach.reviewCount) who.append(ratingSummary(coach));
     head.append(avatar(coach),who);
     return head;
@@ -309,306 +410,315 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
     if (noShows) line.append(node('span',' · '),node('span',noShows+(noShows===1?' no-show':' no-shows'),'ds-badge gold'));
     return line;
   }
+  function priceLine(coach,cls) {
+    const from=node('strong','From '+money(coach.price),cls);
+    if (playerFee) from.append(node('small',' + '+money(fee(coach.price,playerFee))+' fee'));
+    return from;
+  }
+  function compactRow(coach) {
+    const who=node('span',null,'dir-who');
+    const byline=node('span',null,'dir-byline');
+    byline.append(seller('strong',coach));
+    if (coach.reviewCount) byline.append(ratingSummary(coach));
+    who.append(byline,node('small',[gameName(coach.offer_game||coach.game,games),coach.language].filter(Boolean).join(' · '),'dir-meta'));
+    if (coach.specialty) who.append(node('strong',coach.specialty,'dir-spec'));
+    who.append(reliability(coach));
+    if (paid && coach.price) who.append(priceLine(coach,'dir-price'));
+    const bottom=node('span',null,'dir-between');
+    bottom.append(availability(coach),profileLink());
+    return [avatar(coach),who,bottom];
+  }
+  function profileLink() {
+    const link=node('span','View profile','dir-link');
+    link.append(icon('chevron-right'));
+    return link;
+  }
   function card(coach) {
     const item=node('li');
-    const button=action('',()=>showDetail(coach,button),'dir-card ds-card');
+    const button=action('',()=>showDetail(coach,button),carbon?'dir-card':'dir-card ds-card');
     button.dataset.coach=String(coach.id);
-    button.append(identity(coach,'strong'),reliability(coach));
+    if (carbon) {
+      button.append(...compactRow(coach));
+      item.append(button);
+      return item;
+    }
+    button.append(identity(coach),reliability(coach));
     if (coach.achievement) button.append(achievement(coach));
     if (coach.specialty) button.append(node('strong',coach.specialty,'dir-spec'));
     if (coach.bio) button.append(node('span',coach.bio,'dir-excerpt'));
     const bottom=node('span',null,'dir-between');
-    const link=node('span','View profile','dir-link');
-    link.append(icon('chevron-right'));
-    if (coach.price) {
-      const from=node('strong','From '+money(coach.price));
-      if (playerFee) from.append(node('small',' + '+money(fee(coach.price,playerFee))+' fee'));
-      bottom.append(from);
-    }
-    bottom.append(link);
+    if (coach.price) bottom.append(priceLine(coach));
+    bottom.append(profileLink());
     button.append(availability(coach),bottom);
     item.append(button);
     return item;
   }
 
-  function showDetail(coach,button) {
-    let blocked=false;
-    const back=action(pro?'All pros':'All coaches',()=>{
-      if (blocked || initialDetail) return openDirectory();
-      showList();
-      button.focus();
-      enter(root,'back');
-    },'dir-back','arrow-left');
-    const view=node('article',null,'dir-detail');
-    const intro=node('div',null,'dir-intro ds-stack');
-    const head=identity(coach,'h2');
-    const title=head.lastElementChild.firstElementChild;
-    title.tabIndex=-1;
-    const reliabilityLine=reliability(coach);
-    intro.append(head,reliabilityLine);
-    if (coach.achievement) intro.append(achievement(coach));
-    const line=node('p');
-    line.hidden=true;
-    const times=node('div',null,'dir-actions');
-    times.append(availability(coach,true));
-    intro.append(node('h3',coach.specialty),line,times,node('h3','About me'),node('p',coach.bio,'dir-bio'));
-    const offers=node('section',null,'offer-list');
-    const reviews=node('section',null,'dir-reviews');
-    const footer=node('div',null,'dir-sticky');
-    const own=user?.username===coach.tag;
-    if (user && !own) {
-      const safety=reportMenu(api,coach.tag,{targetId:coach.id},value=>{
-        blocked=value;
-        offers.hidden=footer.hidden=times.hidden=blocked;
-      });
-      intro.append(safety.menu);
-    }
-    view.append(intro,offers,reviews);
-    function display() {
-      root.replaceChildren(back,view,footer);
-      title.focus();
-    }
-    // The avatar travels from the card to the profile while everything else slides in.
-    const start=button?.querySelector?.('.dir-avatar')?.getBoundingClientRect();
-    display();
-    if (start) {
-      const [face,...rest]=head.children;
-      glide(face,start);
-      enter([back,...rest,...[...intro.children].filter(el=>el!==head),offers,reviews,footer],'forward');
-    }
-    async function loadDetail() {
-      offers.replaceChildren(node('p','Loading offers…','ds-skeleton'));
-      try {
-        const detail=initialDetail || await api('detail',{coachId:coach.id});
-        coach={...coach,slots:detail.slots??coach.slots,fullSlots:detail.fullSlots??[],fullyBooked:detail.fullyBooked};
-        function waitlist() {
-          const joined=detail.waitlisted;
-          const state=joined?node('span','On the waitlist','ds-badge success'):availability(coach,true);
-          times.replaceChildren(state);
-          if (own || (!joined && openSlots(coach).length)) return;
-          const error=node('small','','ds-error');
-          error.setAttribute('role','alert');
-          const toggle=action(joined?'Leave':'Join waitlist',async()=>{
-            if (!user) return openAccount();
-            toggle.disabled=true;
-            try {
-              const data=await api(joined?'waitlist_leave':'waitlist_join',{coach:coach.id});
-              detail.waitlisted=data.waitlisted;
-              waitlist();
-              times.querySelector('button')?.focus();
-            } catch(e) {error.textContent=e.message;toggle.disabled=false;}
-          },'ds-btn ghost');
-          times.append(toggle,error);
-        }
-        waitlist();
-        offers.replaceChildren();
-        reliabilityLine.replaceWith(reliability(detail));
-        const choices=[];
-        const paid=detail.payments;
-        const unavailable=paid && !detail.payable;
-        const bookLabel=f=>'Book · '+money(f.price+fee(f.price,detail.fees.player));
-        const focusAreas=[...new Set(detail.offers.flatMap(f=>f.focus))];
-        line.textContent=focusAreas.map(label).join(' · ') || gameName(coach.game,games);
-        line.hidden=!focusAreas.length && gameName(coach.game,games)===gameName(coach.offer_game||coach.game,games);
-        for (const packs of [pro,!pro]) {
-          const list=detail.offers.filter(f=>(f.kind==='match_pack')===packs);
-          if (!list.length) continue;
-          offers.append(node('h3',packs?'Play with a pro':'Coaching offers'));
-          for (const f of list) {
-            const open=()=>book(coach,f,detail.fees,()=>{display();row.focus();enter(root,'back');},paid);
-            const full=detail.ordersFull && (paid?f.kind!=='session':f.kind==='gameplay_review');
-            const row=own || unavailable || full?node('div'):action('',open);
-            row.className='offer-card ds-card';
-            const description=node('span',null,'offer-copy');
-            description.append(node('strong',f.title),node('small',kinds[f.kind]+' · '+summary(f,games)));
-            if (f.focus.length) description.append(node('small',f.focus.map(label).join(' · ')));
-            if (f.description) description.append(node('span',f.description));
-            row.append(icon(kindIcons[f.kind]),description);
-            if (unavailable) description.append(node('small','Not taking paid bookings yet'));
-            row.append(node('strong',full?'Full':paid && !own && !unavailable?bookLabel(f):money(f.price)));
-            if (!own && !unavailable && !full) row.append(icon('chevron-right'));
-            offers.append(row);
-            if (!full) choices.push({f,open});
-          }
-        }
-        if (!detail.offers.length) offers.textContent='No active offers.';
-        else if (choices.length && !own && !unavailable) {
-          offers.append(node('small','A '+detail.fees.player+'% service fee applies to each offer.'));
-          // Prefer the same offer the directory quoted, even on mixed profiles.
-          const chosen=choices.find(({f})=>(f.kind==='match_pack')===pro && f.price===coach.price && f.game===coach.offer_game &&
-            (!filters.kind || f.kind===filters.kind) && (!filters.format || f.format===filters.format) &&
-            (!filters.focus || f.focus.includes(filters.focus))) || choices[0];
-          footer.append(node('small',chosen.f.title+' · '+money(chosen.f.price)+' + '+money(fee(chosen.f.price,detail.fees.player))+' fee'),
-            action(paid?bookLabel(chosen.f):'Book a session',chosen.open,'ds-btn primary'));
-        }
-        reviews.append(node('h3','Player reviews'),ratingSummary(detail));
-        const more=action('More reviews',async()=>{
-          more.disabled=true;
-          error.textContent='';
-          try {
-            const page=await api('detail',{coachId:coach.id,reviewCursor:next});
-            appendReviews(page);
-          } catch(e) { error.textContent=e.message; }
-          finally { more.disabled=false; }
-        },'ds-btn ghost');
-        const error=node('p','','ds-error');
-        error.setAttribute('role','alert');
-        let next;
-        function appendReviews(page) {
-          for (const r of page.reviews) {
-            reviews.append(node('strong',r.tag+' · '+r.rating+' ★'));
-            if (r.text) reviews.append(node('p',r.text));
-          }
-          next=page.nextReview;
-          more.hidden=!next;
-          reviews.append(error,more);
-        }
-        appendReviews(detail);
-      } catch(error) {
-        const alert=node('p',error.message,'ds-error');
-        alert.setAttribute('role','alert');
-        offers.replaceChildren(alert,action('Try again',loadDetail));
-      }
-    }
-    loadDetail();
+  // A pro may also sell coaching. Keep the offer quoted by the originating list selected.
+  function matchesQuote(coach,f) {
+    return (f.kind==='match_pack')===pro && f.price===coach.price && f.game===coach.offer_game &&
+      (!filters.kind || f.kind===filters.kind) && (!filters.format || f.format===filters.format) &&
+      (!filters.focus || f.focus.includes(filters.focus));
   }
-
-  function book(coach,f,fees,back,paid) {
-    const form=node('form',null,'dir-request');
-    const amount=fee(f.price,fees.player);
-    const review=f.kind==='gameplay_review';
-    const noSlot=paid?f.kind!=='session':review;
-    const submit=node('button',paid?'Continue to checkout':'Request booking','ds-btn primary');
-    submit.type='submit';
-    submit.disabled=!noSlot;
-    const title=node('h2','Book a session');
-    title.tabIndex=-1;
-    const mini=node('div',null,'dir-head ds-card');
-    const who=node('div',null,'dir-who');
-    who.append(seller('strong',coach),node('strong',f.title),node('small',summary(f,games)));
-    mini.append(avatar(coach),who);
-    const choose=node('div',null,'dir-times ds-stack');
-    const bill=node('section',null,'dir-bill ds-stack');
-    form.append(action('Back to profile',back,'dir-back','arrow-left'),title,mini,choose,bill);
-    if (paid && noSlot) {
-      choose.append(node('h3',review?'Share your gameplay':'Schedule after purchase'),
-        node('p',review?'Send your recording link from My bookings after payment.':'Arrange times with the coach in My bookings.'));
-    } else if (review) {
-      choose.append(node('h3','Share your gameplay'),node('p','No time slot needed. Once the coach accepts, open My bookings and send your YouTube, Twitch or Google Drive recording link.'));
-    } else {
-      choose.append(node('h3','Select a time'));
-      const days=slotDays(bookingTimes(openSlots(coach),coach.fullSlots),f.valid_days);
-      if (!days.size) choose.append(node('p','No open times in this period. Check back later.'));
-      else {
-        const hint=node('small');
-        const date=select(Array.from(days.keys(),key=>[key,key]));
-        const slots=node('fieldset',null,'dir-choices');
-        choose.append(hint,field('Date',date),slots);
-        function showTimes() {
-          submit.disabled=true;
-          const times=days.get(date.value);
-          hint.textContent='Times in your local timezone ('+timezone(new Date(times[0]*1000))+')';
-          const count=times.filter(s=>!coach.fullSlots.includes(s)).length;
-          slots.replaceChildren(node('legend','Available ('+count+(count===1?' slot)':' slots)')));
-          const labels=times.map(s=>time.format(s*1000));
-          const changesOffset=timezone(new Date(times[0]*1000))!==timezone(new Date(times.at(-1)*1000));
-          times.forEach((s,i)=>{
-            const choice=node('label',null,'dir-choice');
-            const input=Object.assign(node('input'),{type:'radio',name:'dir-slot',value:String(s)});
-            input.disabled=coach.fullSlots.includes(s);
-            input.onchange=()=>{submit.disabled=input.disabled;};
-            const text=labels[i]+(changesOffset?' '+timezone(new Date(s*1000)):'');
-            const display=node('span',text+(input.disabled?' · Full':''),'ds-chip');
-            display.append(icon('check'));
-            choice.append(input,display);
-            slots.append(choice);
-          });
-        }
-        date.onchange=showTimes;
-        showTimes();
+  function showDetail(coach,button) {
+    const home=root.closest('#home'), previousTitle=document.title;
+    let dispose, current=0;
+    const scroll=window.scrollY||0;
+    setListOpen(false);
+    const origin=button?listState():directoryReturn;
+    function leave() {
+      ++current;
+      dispose?.();
+      dispose=null;
+      leaveProfile=null;
+      home?.classList.remove('pro-open','coach-open');
+      document.title=previousTitle;
+    }
+    function back(blocked=false) {
+      leave();
+      if (!origin) return initialCoach && onExplore?onExplore():openDirectory();
+      showList();
+      // Signing in remounts the directory. Fetch the list with the new viewer's permissions.
+      if (blocked || !button) {
+        restore();
+        search(filters);
+        query.focus();
+        return;
+      }
+      button.focus({preventScroll:carbon});
+      if (carbon) window.scrollTo(0,scroll);
+      enter(root,'back');
+    }
+    const read=()=>api('detail',{coachId:coach.id});
+    function seller(data) {
+      return {...coach,...data.profile,slots:data.slots,fullSlots:data.fullSlots||[],fullyBooked:data.fullyBooked};
+    }
+    function available(data,offer) {
+      return needsTime(offer,data.payments)
+        ? firstOpening(openSlots(seller(data)),offer.valid_days)!==null
+        : !data.ordersFull;
+    }
+    function begin(data,offer,slot) {
+      leave();
+      const reload=(fresh,message)=>loadProfile(offer.id,fresh,message);
+      book(seller(data),offer,data.fees,()=>reload(),data.payments,slot,reload,origin);
+    }
+    function display(data,selected,message) {
+      const provider=seller(data);
+      const panel=node('div');
+      dispose?.();
+      root.replaceChildren(panel);
+      home?.classList.remove('pro-open','coach-open');
+      home?.classList.add(provider.pro?'pro-open':'coach-open');
+      document.title='Aegis · '+provider.tag;
+      window.scrollTo(0,0);
+      const quoted=data.offers.find(f=>matchesQuote(provider,f));
+      dispose=mountPublicProfile(panel,{
+        api,user,coach:provider,detail:data,games,initialOfferId:selected??quoted?.id,
+        openSlots:()=>openSlots(provider),onBack:back,
+        onAvailability:()=>openApplication('availability'),
+        onSignIn:offerId=>signInToBook(provider,{profileOnly:true,id:offerId},origin),
+        async onContinue(offer,canContinue) {
+          // Availability and terms can change while the player reads the profile.
+          const fresh=await read();
+          if (!panel.isConnected || !canContinue()) return;
+          const updated=fresh.offers.find(f=>f.id===offer.id);
+          if (fresh.profile.pro!==provider.pro || !updated || updated.revision!==offer.revision || fresh.fees.player!==data.fees.player ||
+              fresh.payments!==data.payments || (fresh.payments && !fresh.payable)) {
+            return display(fresh,updated?.id,'This offer changed. Check the latest details before continuing.');
+          }
+          if (!available(fresh,updated)) {
+            return display(fresh,updated.id,'Availability changed. Check the latest openings.');
+          }
+          begin(fresh,updated,null);
+        },
+      });
+      if (message) {
+        const notice=node('p',message,'pro-update');
+        notice.setAttribute('role','alert');
+        panel.querySelector('header')?.after(notice);
       }
     }
-    if (f.kind==='match_pack') choose.append(node('p','Play on your own accounts. Account sharing and boosting are not allowed.'));
-    const line=(text,value,cls='')=>{
-      const row=node('div',null,'dir-between '+cls);
-      row.append(node('span',text),node('strong',money(value)));
-      return row;
+    async function loadProfile(selected,provided,message) {
+      const token=++current;
+      leaveProfile=leave;
+      const loading=node('p','Opening profile…','ds-skeleton');
+      root.replaceChildren(action('Back',()=>back(),'dir-back','arrow-left'),loading);
+      try {
+        const data=provided || await read();
+        if (token!==current || !loading.isConnected) return;
+        const resume=pendingBooking;
+        pendingBooking=null;
+        if (resume && !resume.profileOnly && user && user.username!==data.profile.tag && (!data.payments || data.payable)) {
+          const offer=data.offers.find(f=>f.id===resume.id && f.revision===resume.revision);
+          if (offer && available(data,offer)) {
+            return begin(data,offer,resume.slot);
+          }
+        }
+        display(data,selected??resume?.id,message || (resume && !resume.profileOnly?'Check the latest offer and availability before continuing.':''));
+      } catch (error) {
+        if (token!==current || !root.isConnected) return;
+        leave();
+        const note=node('p',error.message,'ds-error');
+        note.setAttribute('role','alert');
+        root.replaceChildren(action('Back',()=>back(),'dir-back','arrow-left'),note,
+          action('Try again',()=>loadProfile(selected)));
+        root.lastElementChild.focus();
+      }
+    }
+    loadProfile(null,initialDetail);
+  }
+  // reload opens the profile again, with the given detail or a new copy from the server.
+  function book(coach,f,fees,back,paid,preferredSlot,reload,origin,notice) {
+    const home=root.closest('#home'), previousTitle=document.title;
+    const noSlot=!needsTime(f,paid), slots=openSlots(coach);
+    let stale=false;
+    const leave=()=>{
+      leaveBooking=null;
+      home?.classList.remove('booking-open');
+      document.title=previousTitle;
     };
-    const service=line('Aegis service fee ('+fees.player+'%)',amount);
-    const hint=node('small','The service fee is '+fees.player+'% of the offer price, rounded to the nearest rupee.');
-    hint.id='fee-info';
-    hint.hidden=true;
-    const info=action('',()=>{
-      hint.hidden=!hint.hidden;
-      info.setAttribute('aria-expanded',String(!hint.hidden));
-    },'dir-info');
-    info.append(icon('info'));
-    info.title=hint.textContent;
-    info.setAttribute('aria-label','How the service fee is calculated');
-    info.setAttribute('aria-expanded','false');
-    info.setAttribute('aria-controls',hint.id);
-    service.firstElementChild.append(info);
-    const note=node('div',null,'ds-aegi');
-    note.append(art('aegi.webp'),node('div',paid?'Opening checkout doesn’t reserve a slot.':'No payment is taken yet. Your request will be sent to the coach for approval.','ds-bubble'));
-    const message=node('div',null,'dir-message ds-error');
-    message.setAttribute('role','alert');
-    bill.append(node('h3','Price breakdown'),line('Offer price',f.price),service,hint,
-      line('Total',f.price+amount,'dir-total'),note,message,submit);
+    const {form,title,submit,message}=createBooking({
+      coach,offer:f,fees,games,paid,openSlots:slots,
+      preferredSlot:slots.includes(preferredSlot)?preferredSlot:null,
+      // The cached profile still lists a time the server just refused.
+      back:()=>{leave();if (stale) reload(); else back();},
+    });
+    leaveBooking=leave;
+    home?.classList.add('booking-open');
+    document.title='Aegis · Book with '+coach.tag;
     root.replaceChildren(form);
-    title.focus();
-    enter(root,'forward');
+    title.focus({preventScroll:true});
+    window.scrollTo(0,0);
+    enter(root,'fade');
+    if (notice) message.textContent=notice;
+    form.addEventListener('change',()=>message.replaceChildren());
+    // Day buttons replace the times without a change event. Drop a sign-in link for the old time.
+    form.addEventListener('click',event=>{if (event.target.closest('.bk-day')) message.replaceChildren();});
+    function pause() {
+      const controls=form.querySelectorAll('input:enabled,select:enabled,button:enabled');
+      controls.forEach(control=>control.disabled=true);
+      return ()=>controls.forEach(control=>control.disabled=false);
+    }
+    // reason keeps the original refusal if refreshing itself fails.
+    function showProblem(text,reason=text) {
+      message.textContent=text;
+      if (!noSlot && slotGone.test(reason)) {
+        stale=true;
+        message.append(' ',action('Refresh times',()=>refresh(reason)));
+      }
+      message.scrollIntoView({block:'nearest'});
+    }
+    async function refresh(reason) {
+      const restore=pause();
+      try {
+        const fresh=await api('detail',{coachId:coach.id});
+        if (!form.isConnected) return;
+        const offer=fresh.offers.find(o=>o.id===f.id);
+        const updated={...coach,...fresh.profile,slots:fresh.slots,fullSlots:fresh.fullSlots||[],fullyBooked:fresh.fullyBooked};
+        const changed=!offer || offer.revision!==f.revision || fresh.fees.player!==fees.player ||
+          fresh.payments!==paid || (paid && !fresh.payable) || user?.username===updated.tag;
+        leave();
+        if (changed) return reload(fresh,'This offer changed. Check the latest details before continuing.');
+        if (firstOpening(openSlots(updated),offer.valid_days)===null) return reload(fresh,reason+' No other times are open.');
+        book(updated,offer,fresh.fees,()=>reload(),paid,null,reload,origin,reason+' Times refreshed. Choose another time.');
+      } catch(error) {
+        if (!form.isConnected) return;
+        restore();
+        showProblem(error.message,reason);
+      }
+    }
     form.onsubmit=async event=>{
       event.preventDefault();
       if (submit.disabled) return;
-      if (!user) return message.replaceChildren(action('Sign in to book',()=>openAccount()));
-      const slot=noSlot?null:Number(form.elements['dir-slot'].value);
-      const controls=form.querySelectorAll('input:enabled,select,.dir-back,button[type=submit]');
-      controls.forEach(control=>control.disabled=true);
-      message.textContent='';
+      const chosen=form.querySelector('input[name=dir-slot]:checked:enabled');
+      if (!noSlot && !chosen) return;
+      const slot=noSlot?null:Number(chosen.value);
+      if (!user) {
+        const sign=action('Sign in to book',()=>signInToBook
+          ?signInToBook(coach,{id:f.id,revision:f.revision,slot},origin):openAccount());
+        message.replaceChildren(sign);
+        sign.focus();
+        return;
+      }
+      message.replaceChildren();
+      const restore=pause();
       try {
         if (paid) {
           const {checkout}=await import('./checkout.js');
-          return await checkout({api,mode:paid,tag:coach.tag,offer:f,slot,form,message,openRequests,
-            restore:()=>controls.forEach(control=>control.disabled=false)});
+          if (!form.isConnected) return;
+          return await checkout({api,mode:paid,tag:coach.tag,offer:f,slot,form,message,openRequests,restore:()=>{
+            restore();
+            // Checkout writes its result right after this call.
+            queueMicrotask(()=>{if (form.isConnected && message.textContent) showProblem(message.textContent);});
+          }});
         }
         const {id}=await api('request',{coachId:coach.id,offerId:f.id,revision:f.revision,slot});
         if (slot) requested.add(coach.id+':'+slot);
-        if (form.isConnected) sent(id,coach.tag);
+        if (form.isConnected) {
+          leave();
+          sent(id,coach,f,fees,slot);
+        }
       } catch(error) {
-        message.textContent=error.message;
-        controls.forEach(control=>control.disabled=false);
+        if (!form.isConnected) return;
+        restore();
+        showProblem(error.message);
       }
     };
   }
 
-  function sent(id,tag) {
-    const done=node('section',null,'dir-done brand-moment');
-    const celebration=node('div',null,'dir-celebrate');
-    celebration.append(art('aegi-cheer.webp','dir-art'),icon('check'));
-    const title=node('h2','Booking request sent!');
-    title.tabIndex=-1;
-    const steps=node('ol',null,'dir-timeline');
-    const first=node('li','Request sent');
-    first.append(icon('check'));
-    const pending=node('li','Coach response');
-    pending.setAttribute('aria-current','step');
-    steps.append(first,pending,node('li','Session confirmed'));
-    done.append(celebration,title,node('p','Your request is pending. '+tag+' needs to approve it before your session is confirmed.'),steps,
-      alertNudge(api,user.username,'Get an alert when '+tag+' answers.'),
-      action('View request',()=>openRequests(id),'ds-btn primary'),action('Explore more coaches',()=>{
-        if (host) host.dataset.directory='coach';
-        openDirectory();
-      }));
-    root.replaceChildren(done);
-    title.focus();
-    enter(root,'up');
-    cheer(celebration.firstElementChild);
+  function sent(id,coach,offer,fees,slot) {
+    const home=root.closest('#home'), previousTitle=document.title;
+    const leave=()=>{
+      leaveBooking=null;
+      home?.classList.remove('sent-open');
+      document.title=previousTitle;
+    };
+    function explore() {
+      leave();
+      if (host) host.dataset.directory=offer.kind==='match_pack'?'pro':'coach';
+      openDirectory();
+    }
+    const {screen,title,mascot:aegi}=createRequestSent({
+      coach,offer,slot,games,total:offer.price+fee(offer.price,fees.player),
+      nudge:alertNudge(api,user.username,'Get an alert when '+coach.tag+' answers.'),
+      onClose() {
+        if (!onExplore) return explore();
+        leave();
+        onExplore();
+      },
+      onView() {
+        leave();
+        openRequests(id);
+      },
+      onExplore:explore,
+    });
+    leaveBooking=leave;
+    home?.classList.add('sent-open');
+    document.title='Aegis · Request sent';
+    root.replaceChildren(screen);
+    title.focus({preventScroll:true});
+    window.scrollTo(0,0);
+    enter(root,'fade');
+    cheer(aegi);
     success();
   }
-  if (initialDetail) showDetail({...initialDetail.profile,...initialDetail});
-  else {
-    showList();
-    search({});
+  if (initialGame) filters.game=initialGame;
+  if (initialKind && !pro) filters.kind=initialKind;
+  if (directoryReturn) {
+    filters={...directoryReturn.filters};
+    query.value=directoryReturn.query;
+    restore();
   }
-  return ()=>{++load;desktop?.removeEventListener('change',placeFilters);};
+  const opening=initialDetail?.profile || initialCoach;
+  if (opening) {
+    const token=++load;
+    root.textContent='Opening profile…';
+    catalog=loadGames();
+    catalog.then(()=>{if (token===load) showDetail(opening);});
+  } else {
+    showList();
+    search(filters);
+  }
+  return ()=>{++load;setListOpen(false);leaveProfile?.();leaveBooking?.();desktop?.removeEventListener('change',placeFilters);};
 }

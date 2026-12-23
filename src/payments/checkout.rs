@@ -14,6 +14,7 @@ const TAKEN: Fail = (409, "That time is already booked.");
 const SIGNATURE: Fail = (401, "Invalid payment signature.");
 pub(super) const DB: Fail = (503, "Service temporarily unavailable.");
 const DAY: i64 = 86400;
+const CHECKOUT_TERMS: &str = "2026-12-23";
 
 pub(super) fn now() -> i64 {
     SystemTime::now()
@@ -52,6 +53,7 @@ pub async fn decorate(
         return Ok(data);
     }
     match op {
+        "browse" => data["payments"] = mode().into(),
         "detail" => {
             data["payments"] = mode().into();
             data["payable"] =
@@ -61,9 +63,10 @@ pub async fn decorate(
             data["payments"] = mode().into();
             data["kyc"] = json!(
                 sqlx::query_scalar::<_, String>(
-                    "SELECT kyc FROM payout_accounts WHERE account_id=$1"
+                    "SELECT kyc FROM payout_accounts WHERE account_id=$1 AND checkout_env=$2"
                 )
                 .bind(me)
+                .bind(mode())
                 .fetch_optional(db)
                 .await
                 .map_err(db_error)?
@@ -84,21 +87,26 @@ pub async fn decorate(
                     "SELECT p.request_id,CASE
                      WHEN p.status IN ('captured','refunded','partly_refunded','disputed') THEN
                        jsonb_build_object('paid',p.total,'invoice',i.number,'paymentId',CASE WHEN p.checkout_env=$2 THEN p.id END,
-                        'paymentReview',p.capture_review,'disputed',p.status='disputed',
+                        'timedAtCheckout',p.slot IS NOT NULL,
+                        'paymentReview',p.capture_review OR p.needs_recovery,'disputed',p.status='disputed',
                         'refundStatus',CASE WHEN f.denied THEN 'denied' ELSE f.status END,
                         'refundAmount',CASE WHEN f.denied OR f.status='failed' THEN f.amount ELSE p.refunded END,
                         'payoutStatus',t.status,'payoutAmount',t.amount-greatest(t.reversed,p.reverse_due),
-                        'releaseAfter',t.release_after,'settled',p.decision IS NOT NULL AND p.decision<>'dismissed')
+                        'releaseAfter',CASE WHEN (p.slot IS NOT NULL AND p.units_total>1)
+                            OR (r.offer_kind='gameplay_review' AND r.status='cancelled' AND r.seller_done)
+                            THEN coalesce(r.problem_deadline,t.release_after) ELSE t.release_after END,
+                        'settled',p.decision IS NOT NULL AND p.decision<>'dismissed')
                      WHEN p.capture_review THEN jsonb_build_object('paymentReview',true)
                      WHEN p.status='authorised' THEN jsonb_build_object('reserved',p.total)
                      WHEN p.status='voided' THEN jsonb_build_object('returned',p.total,
                        'returnBy',p.authorised_at+p.capture_minutes*60+864000)
                      ELSE '{}'::jsonb END
                      FROM payments p LEFT JOIN fee_invoices i ON i.payment_id=p.id
+                     LEFT JOIN coach_requests r ON r.id=p.request_id
                      LEFT JOIN transfers t ON t.payment_id=p.id
                      LEFT JOIN LATERAL (SELECT status,denied,amount FROM refunds WHERE payment_id=p.id
                         ORDER BY created DESC,id DESC LIMIT 1) f ON true
-                     WHERE p.request_id=ANY($1) AND p.checkout_env IS NOT NULL LIMIT 200")
+                     WHERE p.request_id=ANY($1) AND p.checkout_env=$2 LIMIT 200")
                     .bind(&ids).bind(mode()).fetch_all(db).await.map_err(db_error)?.into_iter().collect();
                 for r in rows {
                     if let Some(receipt) = receipts.get(r["id"].as_str().unwrap_or_default()) {
@@ -122,8 +130,8 @@ pub async fn decorate(
 }
 
 pub async fn payable(db: &PgPool, coach: &str) -> Result<bool> {
-    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM payout_accounts WHERE account_id=$1 AND kyc='active' AND provider='razorpay')")
-        .bind(coach).fetch_one(db).await.map_err(db_error)
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM payout_accounts WHERE account_id=$1 AND checkout_env=$2 AND kyc='active' AND provider='razorpay')")
+        .bind(coach).bind(mode()).fetch_one(db).await.map_err(db_error)
 }
 
 #[derive(sqlx::FromRow)]
@@ -182,9 +190,10 @@ async fn quote(
     }
     let destination: String = sqlx::query_scalar(
         "SELECT provider_account FROM payout_accounts
-        WHERE account_id=$1 AND provider='razorpay' AND kyc='active' FOR SHARE",
+        WHERE account_id=$1 AND provider='razorpay' AND kyc='active' AND checkout_env=$2 FOR SHARE",
     )
     .bind(&coach)
+    .bind(mode())
     .fetch_optional(&mut *conn)
     .await
     .map_err(db_error)?
@@ -195,7 +204,7 @@ async fn quote(
         AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=f.seller AND blocked=$2)
         AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=$2 AND blocked=f.seller) FOR UPDATE OF p FOR SHARE OF f")
         .bind(offer).bind(player).bind(destination).fetch_optional(&mut *conn).await.map_err(db_error)?.ok_or(UNAVAILABLE)?;
-    if q.kind == "session" {
+    if q.kind == "session" || (q.kind == "match_pack" && q.units == 1) {
         let slot = slot
             .filter(|s| *s > at && *s < at + i64::from(q.valid_days) * DAY && q.slots.contains(s))
             .ok_or((409, "Choose an open time within the offer validity."))?;
@@ -252,6 +261,18 @@ async fn start(db: &PgPool, player: &str, v: &Value, at: i64) -> Result<Value> {
     };
     let mut tx = db.begin().await.map_err(db_error)?;
     let q = quote(&mut tx, player, offer, slot, at).await?;
+    if v["checkoutTerms"] != CHECKOUT_TERMS {
+        return Err((
+            409,
+            "Review and accept the current payment and refund terms.",
+        ));
+    }
+    if q.booking_mode == "approve_first" && config()?.expiry <= 24 * 60 {
+        return Err((
+            409,
+            "The payment window is too short for a 24-hour approval request.",
+        ));
+    }
     if v.get("revision").is_some_and(|rev| rev != q.revision) {
         return Err((409, "This has changed. Refresh and try again."));
     }
@@ -276,12 +297,13 @@ async fn start(db: &PgPool, player: &str, v: &Value, at: i64) -> Result<Value> {
         .bind(&q.seller).bind(player).fetch_all(&mut *tx).await.map_err(db_error)?.len()!=2{return Err(UNAVAILABLE);}
     sqlx::query("INSERT INTO payments(id,player,coach,title,game,slot,units_total,provider,provider_order,mode,
         total,price,player_fee,seller_fee,coach_share,aegis_fee,gst_in_fee,status,created,updated,
-        checkout_env,offer_id,offer_revision,destination,capture_minutes)
-        VALUES($1,$2,$3,$4,$5,$6,$7,'razorpay',$8,$22,$9,$10,$11,$12,$13,$14,$15,'created',$16,$16,$17,$18,$19,$20,$21)")
+        checkout_env,offer_id,offer_revision,destination,capture_minutes,checkout_terms,invoice_issuer)
+        VALUES($1,$2,$3,$4,$5,$6,$7,'razorpay',$8,$22,$9,$10,$11,$12,$13,$14,$15,'created',$16,$16,$17,$18,$19,$20,$21,$23,$24)")
         .bind(&id).bind(player).bind(&q.seller).bind(q.title).bind(q.game).bind(slot).bind(q.units).bind(&order.order_id)
         .bind(split.total).bind(split.price).bind(split.player_fee).bind(split.seller_fee).bind(split.coach_share)
         .bind(split.aegis_fee).bind(split.gst_in_fee).bind(at).bind(mode()).bind(offer).bind(q.revision)
-        .bind(q.destination).bind(cfg.expiry as i32).bind(&q.booking_mode).execute(&mut *tx).await.map_err(db_error)?;
+        .bind(q.destination).bind(cfg.expiry as i32).bind(&q.booking_mode)
+        .bind(CHECKOUT_TERMS).bind(super::records::issuer()).execute(&mut *tx).await.map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
     let mut result = json!({"paymentId":id,"orderId":order.order_id,"amount":split.total,"mode":q.booking_mode,"request":q.booking_mode=="approve_first",
         "breakdown":{"price":split.price,"playerFee":split.player_fee,"total":split.total},
@@ -386,9 +408,6 @@ async fn book(tx: &mut Transaction<'_, Postgres>, c: &Charge, at: i64) -> Result
     }
     let pending = c.mode == "approve_first";
     rules::check(tx, &c.coach, c.slot, at).await?;
-    if pending && let Some(slot) = c.slot {
-        rules::pending_space(tx, &c.coach, slot).await?;
-    }
     let id = Uuid::new_v4().to_string();
     sqlx::query("INSERT INTO coach_requests(id,coach_id,player_id,slot,kind,price,status,created,
         offer_id,offer_kind,title,units_total,valid_days,turnaround_days,player_fee,seller_fee,game,expires,paid_request)
@@ -397,7 +416,8 @@ async fn book(tx: &mut Transaction<'_, Postgres>, c: &Charge, at: i64) -> Result
         .bind(&id).bind(q.format).bind(at).bind(q.kind).bind(q.valid_days).bind(q.turnaround_days)
         .bind((!pending).then_some(at+DAY*i64::from(q.valid_days))).bind(&c.id)
         .bind(if pending {"pending"} else {"accepted"}).bind(pending).execute(&mut **tx).await.map_err(db_error)?;
-    if !pending && let Some(slot) = c.slot {
+    // The first authorised payment holds the hour for both people, approved or not.
+    if let Some(slot) = c.slot {
         sqlx::query(
             "INSERT INTO reserved_slots(account_id,request_id,slot) VALUES ($1,$3,$4),($2,$3,$4)",
         )
@@ -413,7 +433,6 @@ async fn book(tx: &mut Transaction<'_, Postgres>, c: &Charge, at: i64) -> Result
                 _ => DB,
             },
         )?;
-        rules::displace(tx, &c.coach, slot).await?;
     }
     sqlx::query("UPDATE payments SET request_id=$2,retry_at=$3 WHERE id=$1")
         .bind(&c.id)
@@ -448,17 +467,17 @@ fn awaits_approval(mode: &str, decision: Decision, retry_at: Option<i64>) -> boo
 
 pub(crate) async fn expire_requests(db: &PgPool, participant: Option<&str>, at: i64) -> Result<()> {
     let filter = if participant.is_some() {
-        "AND (coach_id=$2 OR player_id=$2)"
+        "AND (coach_id=$3 OR player_id=$3)"
     } else {
         ""
     };
     let sql = format!(
         "UPDATE coach_requests SET status='expired',revision=revision+1 WHERE id IN (
         SELECT r.id FROM payments p JOIN coach_requests r ON r.id=p.request_id
-        WHERE r.paid_request AND r.status='pending' AND p.checkout_env IS NOT NULL
+        WHERE r.paid_request AND r.status='pending' AND p.checkout_env=$2
         AND r.created<=$1 {filter} ORDER BY r.created,r.id LIMIT 100 FOR UPDATE OF p,r SKIP LOCKED)"
     );
-    let mut q = sqlx::query(&sql).bind(at - DAY);
+    let mut q = sqlx::query(&sql).bind(at - DAY).bind(mode());
     if let Some(id) = participant {
         q = q.bind(id);
     }
@@ -712,7 +731,8 @@ async fn complete(
         .await
         .map_err(db_error)?;
     let (id,release_after):(String,i64)=sqlx::query_as("INSERT INTO transfers(payment_id,coach,amount,status,release_after,created,updated)
-        SELECT p.id,p.coach,p.coach_share,'pending',coalesce(p.slot+3600,r.expires)+259200,$2,$2
+        SELECT p.id,p.coach,p.coach_share,'pending',
+           CASE WHEN p.units_total=1 AND p.slot IS NOT NULL THEN p.slot+3600 ELSE r.expires END+259200,$2,$2
         FROM payments p JOIN coach_requests r ON r.id=p.request_id WHERE p.id=$1 RETURNING id,release_after")
         .bind(&c.id).bind(at).fetch_one(&mut *tx).await.map_err(db_error)?;
     sqlx::query(
@@ -775,15 +795,18 @@ pub async fn handle(db: &PgPool, op: &str, me: &str, v: &Value, at: i64) -> Resu
         return start(db, me, v, at).await;
     }
     if op == "payout_request" {
-        sqlx::query("INSERT INTO payout_accounts(account_id,provider,kyc,updated)
-            SELECT account_id,'razorpay','created',$2 FROM coach_profiles WHERE account_id=$1 AND status='approved'
-            ON CONFLICT DO NOTHING").bind(me).bind(at).execute(db).await.map_err(db_error)?;
-        let kyc: String = sqlx::query_scalar("SELECT kyc FROM payout_accounts WHERE account_id=$1")
-            .bind(me)
-            .fetch_optional(db)
-            .await
-            .map_err(db_error)?
-            .ok_or((403, "Save your seller profile first."))?;
+        sqlx::query("INSERT INTO payout_accounts(account_id,provider,kyc,updated,checkout_env)
+            SELECT account_id,'razorpay','created',$2,$3 FROM coach_profiles WHERE account_id=$1 AND status='approved'
+            ON CONFLICT DO NOTHING").bind(me).bind(at).bind(mode()).execute(db).await.map_err(db_error)?;
+        let kyc: String = sqlx::query_scalar(
+            "SELECT kyc FROM payout_accounts WHERE account_id=$1 AND checkout_env=$2",
+        )
+        .bind(me)
+        .bind(mode())
+        .fetch_optional(db)
+        .await
+        .map_err(db_error)?
+        .ok_or((403, "Save your seller profile first."))?;
         return Ok(json!({"kyc":kyc}));
     }
     let id = field(v, "paymentId")?;
@@ -927,6 +950,14 @@ async fn sweep(db: &PgPool) -> Result<()> {
     let at = now();
     expire_requests(db, None, at).await?;
     drain_voids(db).await?;
+    // A crash between capture and recording a Route response must surface
+    // promptly, without ever repeating an ambiguous transfer.
+    sqlx::query(
+        "UPDATE payments SET needs_recovery=true,lease_until=NULL,updated=$2 WHERE id IN
+         (SELECT p.id FROM payments p JOIN transfers t ON t.payment_id=p.id
+          WHERE p.checkout_env=$1 AND t.status='pending' AND NOT p.needs_recovery
+            AND p.lease_until<=$2 ORDER BY p.lease_until,p.id LIMIT 100 FOR UPDATE OF p SKIP LOCKED)"
+    ).bind(mode()).bind(at).execute(db).await.map_err(db_error)?;
     sqlx::query(
         "UPDATE payments SET status='failed',updated=$2 WHERE id IN
         (SELECT id FROM payments WHERE checkout_env=$1 AND status='created' AND created<$3

@@ -25,6 +25,34 @@ impl fmt::Debug for RazorpayProvider {
 }
 
 impl RazorpayProvider {
+    /// Re-read the transfer before a staff recovery. A matching amount alone
+    /// cannot distinguish two coaches or two payments to the same coach.
+    pub(super) async fn confirm_hold(
+        &self,
+        id: &str,
+        source: &str,
+        account: &str,
+        amount: i64,
+    ) -> ProviderResult<()> {
+        let data = self
+            .send(
+                Method::GET,
+                &format!("transfers/{}", segment(id)?),
+                Value::Null,
+                None,
+            )
+            .await?;
+        if processed(&data, id)? != (amount, 0)
+            || data["source"] != source
+            || data["recipient"] != account
+            || data["on_hold"] != true
+            || !data["on_hold_until"].is_null()
+        {
+            return Err(ProviderError::InvalidResponse);
+        }
+        Ok(())
+    }
+
     pub(super) fn new(key_id: String, key: &[u8], webhook: &[u8]) -> Self {
         let client = Client::builder()
             .timeout(Duration::from_secs(10))
@@ -134,6 +162,26 @@ fn entity(v: &Value) -> ProviderResult<String> {
         .map(str::to_owned)
         .ok_or(ProviderError::InvalidResponse)
 }
+fn inr(v: &Value, amount: i64) -> bool {
+    v["amount"] == amount && v["currency"] == "INR"
+}
+
+// The amount and cumulative reversal of a transfer Route has processed.
+// Created, pending, failed and inconsistent transfers are refused.
+fn processed(v: &Value, id: &str) -> ProviderResult<(i64, i64)> {
+    let amount = v["amount"].as_i64().unwrap_or_default();
+    let reversed = v["amount_reversed"].as_i64().unwrap_or(-1);
+    let consistent = match v["status"].as_str() {
+        Some("processed") => (0..=amount).contains(&reversed),
+        Some("partially_reversed") => (1..amount).contains(&reversed),
+        Some("reversed") => reversed == amount,
+        _ => false,
+    };
+    if entity(v)? != id || v["currency"] != "INR" || amount <= 0 || !consistent {
+        return Err(ProviderError::InvalidResponse);
+    }
+    Ok((amount, reversed))
+}
 
 // Only canonical lowercase hex is accepted. Compare the decoded tag in ring.
 pub(super) fn verify(key: &hmac::Key, message: &[u8], signature: &str) -> ProviderResult<()> {
@@ -225,8 +273,12 @@ impl PaymentProvider for RazorpayProvider {
         if r.manual_capture {
             body["payment"] = json!({"capture":"manual","capture_options":{"manual_expiry_period":self.expiry,"refund_speed":"normal"}});
         }
+        let data = self.send(Method::POST, "orders", body, None).await?;
+        if !inr(&data, r.amount) || data["receipt"] != r.receipt || data["status"] != "created" {
+            return Err(ProviderError::InvalidResponse);
+        }
         Ok(Order {
-            order_id: entity(&self.send(Method::POST, "orders", body, None).await?)?,
+            order_id: entity(&data)?,
         })
     }
     async fn capture(&self, r: Capture) -> ProviderResult<Payment> {
@@ -269,8 +321,9 @@ impl PaymentProvider for RazorpayProvider {
                 Some(&r.idempotency_key),
             )
             .await?;
-        if data["amount"] != r.amount
+        if !inr(&data, r.amount)
             || data["payment_id"] != r.payment_id
+            || data["receipt"] != r.idempotency_key
             || !matches!(data["status"].as_str(), Some("processed" | "pending"))
         {
             return Err(ProviderError::InvalidResponse);
@@ -285,11 +338,34 @@ impl PaymentProvider for RazorpayProvider {
     }
     async fn create_held_transfer(&self, r: CreateHeldTransfer) -> ProviderResult<Transfer> {
         let data=self.send(Method::POST,&format!("payments/{}/transfers",segment(&r.payment_id)?),
-            json!({"transfers":[{"account":r.account,"amount":r.amount,"currency":"INR","on_hold":true,
+            json!({"transfers":[{"account":segment(&r.account)?,"amount":r.amount,"currency":"INR","on_hold":true,
             "notes":{"payment_id":r.payment_id}}]}),None).await?;
-        Ok(Transfer {
-            transfer_id: entity(&data["items"][0])?,
-        })
+        let [item] = data["items"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        else {
+            return Err(ProviderError::InvalidResponse);
+        };
+        let transfer_id = entity(item)?;
+        // An end date would let Route release the hold without us.
+        if item["source"] != r.payment_id
+            || item["recipient"] != r.account
+            || !inr(item, r.amount)
+            || item["on_hold"] != true
+            || !item["on_hold_until"].is_null()
+        {
+            return Err(ProviderError::InvalidResponse);
+        }
+        // Route processes transfers asynchronously. The caller keeps its pending
+        // record until a signed transfer.processed event confirms the outcome.
+        if matches!(item["status"].as_str(), Some("created" | "pending")) {
+            return Err(ProviderError::Uncertain);
+        }
+        if processed(item, &transfer_id)? != (r.amount, 0) {
+            return Err(ProviderError::InvalidResponse);
+        }
+        Ok(Transfer { transfer_id })
     }
     async fn release_transfer(&self, r: ReleaseTransfer) -> ProviderResult<Transfer> {
         let data = self
@@ -300,7 +376,9 @@ impl PaymentProvider for RazorpayProvider {
                 None,
             )
             .await?;
-        if entity(&data)? != r.transfer_id || data["on_hold"] != false {
+        // Nothing is left to release once a transfer is fully reversed.
+        let (amount, reversed) = processed(&data, &r.transfer_id)?;
+        if data["on_hold"] != false || reversed == amount {
             return Err(ProviderError::InvalidResponse);
         }
         Ok(Transfer {
@@ -312,10 +390,9 @@ impl PaymentProvider for RazorpayProvider {
         // including after a crash between a successful POST and local commit.
         let path = format!("transfers/{}", segment(&r.transfer_id)?);
         let prior = self.send(Method::GET, &path, Value::Null, None).await?;
-        if entity(&prior)? != r.transfer_id {
-            return Err(ProviderError::InvalidResponse);
-        }
-        if prior["amount_reversed"] == r.target {
+        // Nothing has been posted yet, so a bad answer here is not Uncertain.
+        let (amount, reversed) = processed(&prior, &r.transfer_id)?;
+        if reversed == r.target {
             return Ok(Reversal {
                 reversal_id: r.transfer_id,
             });
@@ -325,7 +402,11 @@ impl PaymentProvider for RazorpayProvider {
         if r.reconcile_only {
             return Err(ProviderError::Uncertain);
         }
-        if prior["amount_reversed"] != r.target - r.amount || prior["on_hold"] != true {
+        if r.amount <= 0
+            || r.target > amount
+            || reversed != r.target - r.amount
+            || prior["on_hold"] != true
+        {
             return Err(ProviderError::InvalidResponse);
         }
         let data = self
@@ -342,7 +423,7 @@ impl PaymentProvider for RazorpayProvider {
                 }
                 other => other,
             })?;
-        if data["amount"] != r.amount || data["transfer_id"] != r.transfer_id {
+        if !inr(&data, r.amount) || data["transfer_id"] != r.transfer_id {
             return Err(ProviderError::Uncertain);
         }
         Ok(Reversal {
@@ -354,6 +435,10 @@ impl PaymentProvider for RazorpayProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        collections::VecDeque,
+        sync::{Arc, Mutex},
+    };
 
     // Independently calculated in tests/payments.test.js.
     const CHECKOUT: &str = "a9f7bcdb5629b72b7dfe815a53cf1410097a180af91aa2790eee160a077254be";
@@ -416,6 +501,343 @@ mod tests {
         assert!(p.verify_webhook_signature(b"", &tag).is_err());
     }
 
+    fn order_reply() -> Value {
+        json!({"id":"order_1","amount":10500,"currency":"INR","receipt":"ours","status":"created"})
+    }
+    fn refund_reply() -> Value {
+        json!({"id":"result","amount":100,"currency":"INR","payment_id":"pay","receipt":"ours",
+            "status":"processed"})
+    }
+    fn transfer_reply() -> Value {
+        json!({"id":"trf","source":"pay","recipient":"acc","amount":8500,"currency":"INR",
+            "amount_reversed":0,"on_hold":true,"on_hold_until":null,"status":"processed"})
+    }
+    fn reversal_reply() -> Value {
+        json!({"id":"rev","transfer_id":"trf","amount":200,"currency":"INR"})
+    }
+    fn with(mut reply: Value, key: &str, value: Value) -> Value {
+        reply[key] = value;
+        reply
+    }
+
+    // A loopback server giving queued replies and recording what was asked.
+    struct Stub {
+        p: RazorpayProvider,
+        replies: Arc<Mutex<VecDeque<(u16, Value)>>>,
+        calls: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Stub {
+        fn start() -> Self {
+            use hyper::{
+                Body, Response, Server,
+                service::{make_service_fn, service_fn},
+            };
+            use std::convert::Infallible;
+            let replies = Arc::new(Mutex::new(VecDeque::<(u16, Value)>::new()));
+            let calls = Arc::new(Mutex::new(Vec::<String>::new()));
+            let shared = (replies.clone(), calls.clone());
+            let server =
+                Server::bind(&([127, 0, 0, 1], 0).into()).serve(make_service_fn(move |_| {
+                    let shared = shared.clone();
+                    async move {
+                        Ok::<_, Infallible>(service_fn(move |req: hyper::Request<Body>| {
+                            let (replies, calls) = shared.clone();
+                            async move {
+                                let call = format!("{} {}", req.method(), req.uri().path());
+                                calls.lock().unwrap().push(call);
+                                hyper::body::to_bytes(req.into_body()).await.unwrap();
+                                let next = replies.lock().unwrap().pop_front();
+                                let (status, data) = next.unwrap_or((500, Value::Null));
+                                let res = Response::builder()
+                                    .status(status)
+                                    .body(Body::from(data.to_string()))
+                                    .unwrap();
+                                Ok::<_, Infallible>(res)
+                            }
+                        }))
+                    }
+                }));
+            let mut p = fixture();
+            p.base = format!("http://{}/v1", server.local_addr());
+            tokio::spawn(server);
+            Self { p, replies, calls }
+        }
+        fn reply(&self, status: u16, data: Value) {
+            self.replies.lock().unwrap().push_back((status, data));
+        }
+        fn calls(&self) -> Vec<String> {
+            std::mem::take(&mut *self.calls.lock().unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn staff_recovery_verifies_the_actual_held_transfer() {
+        let s = Stub::start();
+        for (key, value) in [
+            ("source", json!("other")),
+            ("recipient", json!("other")),
+            ("on_hold", json!(false)),
+            ("amount", json!(8501)),
+            ("amount_reversed", json!(5)),
+            ("on_hold_until", json!(9999999)),
+        ] {
+            s.reply(200, with(transfer_reply(), key, value));
+            assert!(s.p.confirm_hold("trf", "pay", "acc", 8500).await.is_err());
+        }
+        s.reply(200, transfer_reply());
+        s.p.confirm_hold("trf", "pay", "acc", 8500).await.unwrap();
+        assert_eq!(s.calls(), vec!["GET /v1/transfers/trf"; 7]);
+    }
+
+    #[tokio::test]
+    async fn orders_must_match_the_request() {
+        let s = Stub::start();
+        let order = || CreateOrder {
+            amount: 10500,
+            receipt: "ours".into(),
+            manual_capture: true,
+        };
+        s.reply(200, order_reply());
+        assert_eq!(s.p.create_order(order()).await.unwrap().order_id, "order_1");
+        s.calls();
+        for (key, bad) in [
+            ("id", Value::Null),
+            ("id", json!("../order")),
+            ("amount", json!(10499)),
+            ("amount", json!("10500")),
+            ("currency", json!("USD")),
+            ("receipt", json!("theirs")),
+            ("receipt", Value::Null),
+            ("status", json!("paid")),
+        ] {
+            s.reply(200, with(order_reply(), key, bad));
+            assert_eq!(
+                s.p.create_order(order()).await,
+                Err(ProviderError::InvalidResponse),
+                "{key}"
+            );
+            assert_eq!(s.calls(), ["POST /v1/orders"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn refunds_must_match_the_request() {
+        let s = Stub::start();
+        let refund = || Refund {
+            payment_id: "pay".into(),
+            amount: 100,
+            idempotency_key: "ours".into(),
+        };
+        for (status, processed) in [("processed", true), ("pending", false)] {
+            s.reply(200, with(refund_reply(), "status", json!(status)));
+            assert_eq!(
+                s.p.refund(refund()).await,
+                Ok(Refunded {
+                    processed,
+                    refund_id: "result".into()
+                })
+            );
+        }
+        s.calls();
+        for (key, bad) in [
+            ("id", Value::Null),
+            ("amount", json!(99)),
+            ("currency", json!("USD")),
+            ("payment_id", json!("other")),
+            ("receipt", json!("theirs")),
+            ("receipt", Value::Null),
+            ("status", json!("failed")),
+            ("status", Value::Null),
+        ] {
+            s.reply(200, with(refund_reply(), key, bad));
+            assert_eq!(
+                s.p.refund(refund()).await,
+                Err(ProviderError::InvalidResponse),
+                "{key}"
+            );
+            assert_eq!(s.calls(), ["POST /v1/payments/pay/refund"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_processed_matching_transfer_is_held() {
+        use ProviderError::*;
+        let s = Stub::start();
+        let transfer = || CreateHeldTransfer {
+            payment_id: "pay".into(),
+            account: "acc".into(),
+            amount: 8500,
+            release_after: 99,
+        };
+        s.reply(200, json!({"items":[transfer_reply()]}));
+        assert_eq!(
+            s.p.create_held_transfer(transfer())
+                .await
+                .unwrap()
+                .transfer_id,
+            "trf"
+        );
+        s.calls();
+        for (key, bad, error) in [
+            ("status", json!("created"), Uncertain),
+            ("status", json!("pending"), Uncertain),
+            ("status", json!("failed"), InvalidResponse),
+            ("status", json!("reversed"), InvalidResponse),
+            ("status", Value::Null, InvalidResponse),
+            ("id", Value::Null, InvalidResponse),
+            ("source", json!("other"), InvalidResponse),
+            ("recipient", json!("other"), InvalidResponse),
+            ("amount", json!(8499), InvalidResponse),
+            ("currency", json!("USD"), InvalidResponse),
+            ("on_hold", json!(false), InvalidResponse),
+            ("on_hold", Value::Null, InvalidResponse),
+            ("on_hold_until", json!(99), InvalidResponse),
+            ("amount_reversed", json!(1), InvalidResponse),
+        ] {
+            s.reply(200, json!({"items":[with(transfer_reply(), key, bad)]}));
+            assert_eq!(
+                s.p.create_held_transfer(transfer()).await,
+                Err(error),
+                "{key}"
+            );
+            // A second POST could pay the coach twice.
+            assert_eq!(s.calls(), ["POST /v1/payments/pay/transfers"]);
+        }
+        for bad in [
+            Value::Null,
+            json!({"items":[]}),
+            json!({"items":[transfer_reply(), transfer_reply()]}),
+            transfer_reply(),
+        ] {
+            s.reply(200, bad);
+            assert_eq!(
+                s.p.create_held_transfer(transfer()).await,
+                Err(InvalidResponse)
+            );
+            assert_eq!(s.calls(), ["POST /v1/payments/pay/transfers"]);
+        }
+        let mut invalid = transfer();
+        invalid.account = "".into();
+        assert_eq!(s.p.create_held_transfer(invalid).await, Err(Rejected));
+        assert!(s.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn releases_must_be_confirmed() {
+        let s = Stub::start();
+        let release = || ReleaseTransfer {
+            transfer_id: "trf".into(),
+        };
+        let released = || with(transfer_reply(), "on_hold", json!(false));
+        let partly = with(released(), "amount_reversed", json!(200));
+        for good in [
+            released(),
+            with(partly, "status", json!("partially_reversed")),
+        ] {
+            s.reply(200, good);
+            assert_eq!(
+                s.p.release_transfer(release()).await.unwrap().transfer_id,
+                "trf"
+            );
+        }
+        s.calls();
+        for (key, bad) in [
+            ("id", json!("other")),
+            ("currency", json!("USD")),
+            ("amount", Value::Null),
+            ("on_hold", json!(true)),
+            ("on_hold", Value::Null),
+            ("status", json!("pending")),
+            ("status", json!("failed")),
+            ("status", json!("partially_reversed")),
+            ("amount_reversed", json!(8500)),
+            ("amount_reversed", json!(8501)),
+        ] {
+            s.reply(200, with(released(), key, bad));
+            assert_eq!(
+                s.p.release_transfer(release()).await,
+                Err(ProviderError::InvalidResponse),
+                "{key}"
+            );
+            assert_eq!(s.calls(), ["PATCH /v1/transfers/trf"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn reversals_never_post_on_bad_evidence_or_twice() {
+        use ProviderError::*;
+        const GET: &str = "GET /v1/transfers/trf";
+        const POST: &str = "POST /v1/transfers/trf/reversals";
+        let s = Stub::start();
+        let reverse = |reconcile_only| ReverseTransfer {
+            reconcile_only,
+            transfer_id: "trf".into(),
+            amount: 200,
+            target: 200,
+        };
+        s.reply(200, transfer_reply());
+        s.reply(200, reversal_reply());
+        assert_eq!(
+            s.p.reverse_transfer(reverse(false))
+                .await
+                .unwrap()
+                .reversal_id,
+            "rev"
+        );
+        assert_eq!(s.calls(), [GET, POST]);
+
+        // A reversal which already reached Route is recognised, not repeated.
+        for reconcile_only in [false, true] {
+            let done = with(transfer_reply(), "amount_reversed", json!(200));
+            s.reply(200, with(done, "status", json!("partially_reversed")));
+            assert!(s.p.reverse_transfer(reverse(reconcile_only)).await.is_ok());
+            assert_eq!(s.calls(), [GET]);
+        }
+        for (key, bad) in [
+            ("id", json!("other")),
+            ("currency", json!("USD")),
+            ("amount", json!(199)),
+            ("amount_reversed", Value::Null),
+            ("amount_reversed", json!(50)),
+            ("on_hold", json!(false)),
+            ("status", json!("pending")),
+            ("status", json!("failed")),
+            ("status", json!("reversed")),
+        ] {
+            s.reply(200, with(transfer_reply(), key, bad));
+            assert_eq!(
+                s.p.reverse_transfer(reverse(false)).await,
+                Err(InvalidResponse),
+                "{key}"
+            );
+            assert_eq!(s.calls(), [GET]);
+        }
+        // After the POST only a definite refusal is certain.
+        for (status, reply, error) in [
+            (200, Value::Null, Uncertain),
+            (200, with(reversal_reply(), "id", Value::Null), Uncertain),
+            (200, with(reversal_reply(), "amount", json!(199)), Uncertain),
+            (
+                200,
+                with(reversal_reply(), "currency", json!("USD")),
+                Uncertain,
+            ),
+            (
+                200,
+                with(reversal_reply(), "transfer_id", json!("other")),
+                Uncertain,
+            ),
+            (503, Value::Null, Uncertain),
+            (400, Value::Null, Rejected),
+        ] {
+            s.reply(200, transfer_reply());
+            s.reply(status, reply);
+            assert_eq!(s.p.reverse_transfer(reverse(false)).await, Err(error));
+            assert_eq!(s.calls(), [GET, POST]);
+        }
+    }
+
     fn stub_response(method: &str, path: &str) -> (u16, Value) {
         match path {
             "/v1/settlements/recon/combined?year=2026&month=4&day=1&count=100&skip=0" => {
@@ -429,23 +851,18 @@ mod tests {
                 json!({"items":[{"entity_id":"rfnd_1","type":"refund","amount":50},
                     {"entity_id":"trf_1","type":"transfer","amount":40},{"type":"adjustment"}]}),
             ),
-            "/v1/payments/pay/refund" => (
-                200,
-                json!({"id":"result","amount":100,"payment_id":"pay","status":"processed"}),
-            ),
+            "/v1/payments/pay/refund" => (200, refund_reply()),
             "/v1/transfers/trf" => (
                 200,
-                json!({"id":"trf","amount_reversed":0,"on_hold":method=="GET"}),
+                with(transfer_reply(), "on_hold", json!(method == "GET")),
             ),
-            "/v1/transfers/trf/reversals" => {
-                (200, json!({"id":"rev","transfer_id":"trf","amount":200}))
-            }
-            "/v1/orders" => (200, json!({"id":"order_1"})),
+            "/v1/transfers/trf/reversals" => (200, reversal_reply()),
+            "/v1/orders" => (200, order_reply()),
             "/v1/payments/pay/capture" => (
                 200,
                 json!({"id":"pay","amount":10500,"currency":"INR","status":"captured"}),
             ),
-            "/v1/payments/pay/transfers" => (200, json!({"items":[{"id":"trf"}]})),
+            "/v1/payments/pay/transfers" => (200, json!({"items":[transfer_reply()]})),
             "/v1/payments/again/capture" => {
                 (400, json!({"error":{"description":"already captured"}}))
             }

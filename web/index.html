@@ -4,20 +4,27 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
     <meta name="theme-color" content="#101116">
-    <title>Aegis · Player profile</title>
+    <title>Aegis · Explore</title>
     <link rel="icon" href="./aegi.webp">
     <link rel="preload" as="font" type="font/woff2" href="./dm-sans.woff2" crossorigin>
     <link rel="stylesheet" href="./tokens.css">
     <link rel="stylesheet" href="./style.css">
     <link rel="stylesheet" href="./dashboard.css">
     <link rel="stylesheet" href="./home.css">
+    <link rel="stylesheet" href="./explore.css">
+    <link rel="stylesheet" href="./signin.css">
+    <link rel="stylesheet" href="./player-profile.css">
+    <link rel="stylesheet" href="./pro-profile.css">
+    <link rel="stylesheet" href="./booking.css">
+    <link rel="stylesheet" href="./my-bookings.css">
     <script type="module" src="./app.js"></script>
   </head>
   <body>
-    <main id="onboarding">
+    <div id="explore" hidden></div>
+    <main id="onboarding" hidden>
       <header>
         <div class="bar">
-          <div class="brand"><img src="./logo.webp" alt="Aegis"></div>
+          <a class="brand" href="./" aria-label="Explore"><img src="./logo.webp" alt="Aegis"></a>
           <span id="step"></span>
         </div>
         <progress id="progress" class="ds-progress" value="1" max="4" aria-label="Profile setup" hidden></progress>
@@ -78,10 +85,12 @@
     <svg width="0" height="0" class="symbols" aria-hidden="true">
       <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/></symbol>
       <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V11m8 9V4m8 16v-6"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="m9 15 6-6m-5-2 2-2a5 5 0 0 1 7 7l-2 2m-3 3-2 2a5 5 0 0 1-7-7l2-2"/></symbol>
       <symbol id="i-book" viewBox="0 0 24 24"><path d="M6 3h13v18H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3Zm-3 15a3 3 0 0 1 3-3h13M8 8h6"/></symbol>
       <symbol id="i-chat" viewBox="0 0 24 24"><path d="M10 3c-4 0-8 3-8 8 0 2 .9 4 2 5l-1 5 5-2q2 1 4 1c6 0 10-4 10-9M16 2q.5 5 5 5-4.5 0-5 5-.5-5-5-5 4.5 0 5-5Z"/></symbol>
       <symbol id="i-bell" viewBox="0 0 24 24"><path d="M5 10a7 7 0 0 1 14 0q0 5 2 7H3q2-2 2-7Zm5 10q2 2 4 0"/></symbol>
       <symbol id="i-edit" viewBox="0 0 24 24"><path d="m4 16 12-12q2-2 4 0t0 4L8 20l-5 1ZM14 6l4 4"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3m-10 0 1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7"/></symbol>
       <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
       <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
       <symbol id="i-spark" viewBox="0 0 24 24"><path d="M10 4Q9 12 2 13q7 1 8 9 1-8 8-9-7-1-8-9Zm9-2v6m-3-3h6"/></symbol>
@@ -96,12 +105,23 @@
       <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
       <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></symbol>
       <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4Z"/></symbol>
+      <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 6h.01M4 12h.01M4 18h.01M9 6h11M9 12h11M9 18h11"/></symbol>
       <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></symbol>
       <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+      <symbol id="i-user-plus" viewBox="0 0 24 24"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M19 8v6m-3-3h6"/></symbol>
       <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/></symbol>
       <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4m7 14 5-5-5-5m5 5H9"/></symbol>
+      <symbol id="i-private-profile" viewBox="0 0 24 24"><circle cx="10" cy="6.5" r="4"/><path d="M11 20H2v-2a6 6 0 0 1 6-6h4"/><rect x="14" y="15" width="8" height="7" rx="1.5"/><path d="M16 15v-2a2 2 0 0 1 4 0v2m-2 3v1"/></symbol>
+      <symbol id="i-player-card" viewBox="0 0 24 24"><rect x="1.5" y="4" width="21" height="16" rx="2.5"/><circle cx="8" cy="10" r="2.2"/><path d="M4.5 16a3.5 3 0 0 1 7 0zM14 10h5m-5 4h3"/></symbol>
+      <symbol id="i-case" viewBox="0 0 24 24"><rect x="2" y="6.5" width="20" height="14.5" rx="2.5"/><path d="M8 6V4a1.5 1.5 0 0 1 1.5-1.5h5A1.5 1.5 0 0 1 16 4v2M2 12h20"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 2 9 3v5c0 5.6-4 10-9 12-5-2-9-6.4-9-12V5z"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 2v13m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/></symbol>
+      <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9 9a3 3 0 1 1 4.5 2.6c-1 .5-1.5 1.2-1.5 2.4m0 3h.01"/></symbol>
       <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9 7 7m10 10 2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></symbol>
       <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+      <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 14-3l3 4M20 15a8.5 8.5 0 0 1-14 3l-3-4"/></symbol>
+      <symbol id="i-calendar-clock" viewBox="0 0 24 24"><path d="M10 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v4M7 2v4m9-4v4M3 9h17"/><circle cx="17" cy="17" r="5"/><path d="M17 14v3l2 1"/></symbol>
       <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9Z"/></symbol>
       <symbol id="i-verified" viewBox="0 0 24 24"><path d="M12 2.5 14.6 4l3-.2 1 2.8 2.3 2-1 2.9 1 2.8-2.3 2-1 2.8-3 .1L12 21.5 9.4 20l-3 .1-1-2.8-2.3-2 1-2.8-1-2.9 2.3-2 1-2.8 3 .2Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
       <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M8 4h8v5a4 4 0 0 1-8 0Zm0 2H4v1a4 4 0 0 0 4 4m8-5h4v1a4 4 0 0 1-4 4m-4 2v4m-4 4h8m-6-4h4v4h-4Z"/></symbol>
@@ -115,7 +135,8 @@
     </svg>
     <section id="home" class="dash" hidden aria-label="Aegis">
       <header class="topline ds-row">
-        <div class="brand"><img src="./logo.webp" alt="Aegis"></div>
+        <a class="brand" href="./" aria-label="Explore"><img src="./logo.webp" alt="Aegis"></a>
+        <a class="training-return" href="./"><svg class="ds-icon" aria-hidden="true"><use href="#i-arrow-left"/></svg>Explore</a>
         <nav aria-label="Main">
           <button data-view="home"><svg class="ds-icon" aria-hidden="true"><use href="#i-home"/></svg>Home</button>
           <button data-view="coaches"><svg class="ds-icon" aria-hidden="true"><use href="#i-gamepad"/></svg>Coaches</button>
@@ -127,15 +148,36 @@
         <button id="profile" class="round" aria-label="My profile" aria-haspopup="dialog" aria-controls="sheet"></button>
       </header>
       <div role="alert" id="notice"></div>
+      <header id="market-nav" hidden>
+        <button type="button" id="back-explore"><svg class="ds-icon" aria-hidden="true"><use href="#i-arrow-left"/></svg> Explore</button>
+        <a href="?training">Training</a>
+      </header>
       <section id="market" aria-label="Coaches" hidden></section>
       <div id="discovery">
         <div id="salute" class="ds-aegi">
-          <img id="buddy" alt="Aegi">
           <div>
-            <h1 tabindex="-1" id="welcome"></h1>
-            <p>What do you want to do today?</p>
+            <h1 tabindex="-1">Training</h1>
+            <p id="welcome"></p>
           </div>
+          <img id="buddy" alt="Aegi">
         </div>
+        <section id="training-plan" aria-labelledby="training-title">
+          <div class="heading">
+            <h2 id="training-title">Today’s plan</h2>
+            <button type="button" id="plan-shortcut"><svg class="ds-icon" aria-hidden="true"><use href="#i-edit"/></svg> Edit plan</button>
+          </div>
+          <div id="training-meta"><span id="training-focus"></span><strong id="training-count"></strong></div>
+          <progress id="training-meter" class="ds-progress" aria-label="Today’s activities"></progress>
+          <div id="training-tasks"></div>
+          <p class="training-private"><svg class="ds-icon" aria-hidden="true"><use href="#i-lock"/></svg>Private training <span id="training-save" role="status"></span></p>
+        </section>
+        <section id="week-strip" class="ds-card">
+          <div class="heading"><h2>This week</h2><button data-view="week"><span id="strip-days"></span><svg class="ds-icon" aria-hidden="true"><use href="#i-chevron-right"/></svg></button></div>
+          <progress id="strip-meter" class="ds-progress" aria-label="Weekly training days"></progress>
+          <p class="ds-row"><svg class="ds-icon" aria-hidden="true"><use href="#i-target"/></svg><span id="strip-training"></span></p>
+          <button data-view="work"><svg class="ds-icon" aria-hidden="true"><use href="#i-book"/></svg><span id="strip-work"></span><svg class="ds-icon" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
+          <button type="button" id="reminder-shortcut"><svg class="ds-icon" aria-hidden="true"><use href="#i-bell"/></svg><span id="reminder-time"></span><svg class="ds-icon" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
+        </section>
         <section id="next-action" class="ds-card" aria-label="Up next">
           <div>
             <span class="eyebrow ds-row"><svg class="ds-icon" aria-hidden="true"><use href="#i-calendar"/></svg><span id="next-label"></span></span>
@@ -145,12 +187,6 @@
           <button class="ds-btn primary" id="next-action-button"><span></span><svg class="ds-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
         </section>
         <div id="goals" role="group" aria-label="Goals"></div>
-        <section id="week-strip" class="ds-card">
-          <div class="heading"><h2>This week</h2><button data-view="week"><span id="strip-days"></span><svg class="ds-icon" aria-hidden="true"><use href="#i-chevron-right"/></svg></button></div>
-          <progress id="strip-meter" class="ds-progress" aria-label="Weekly training days"></progress>
-          <p class="ds-row"><svg class="ds-icon" aria-hidden="true"><use href="#i-target"/></svg><span id="strip-training"></span></p>
-          <button data-view="work"><svg class="ds-icon" aria-hidden="true"><use href="#i-book"/></svg><span id="strip-work"></span><svg class="ds-icon" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
-        </section>
         <section id="new-coaches" hidden>
           <div class="heading"><h2>New coaches</h2><button data-view="coaches">See all <svg class="ds-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></div>
           <div id="previews"></div>

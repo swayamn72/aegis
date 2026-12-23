@@ -11,7 +11,7 @@ const cli=(...args)=>{
   // With least-privilege roles, purge runs as aegis_retention and the rest as aegis_operator.
   const env=args[0]==='purge'&&process.env.AEGIS_TEST_PURGE_URL?
     {...process.env,DATABASE_URL:process.env.AEGIS_TEST_PURGE_URL}:process.env;
-  const out=execFileSync('target/debug/aegis.exe',args,{stdio:'pipe',encoding:'utf8',env});
+  const out=execFileSync(process.env.AEGIS_TEST_BIN ?? 'target/debug/aegis.exe',args,{stdio:'pipe',encoding:'utf8',env});
   const start=out.search(/^[[{]/m);
   return start<0?out:JSON.parse(out.slice(start));
 };
@@ -171,14 +171,36 @@ const restored=(await client()('detail',{coachId})).body;
 assert.equal(restored.reviewCount,1);
 assert.equal(restored.unitsCompleted,2);
 
-// Public no-shows outlive the normal 90-day report cutoff.
-assert.equal((await reporter('report',{targetId:coachId,reason:'no_show'})).status,200);
-const noShow=cli('reports').find(r=>r.target===coachId&&r.reason==='no_show');
-cli('resolve',String(noShow.id),'upheld');
-psql(`UPDATE reports SET resolved_at=${old} WHERE id=${noShow.id}`);
+// Every upheld no-show outlives the normal 90-day report cutoff, public or not.
+const noShows=async()=>(await client()('detail',{coachId})).body.noShows;
+const openNoShow=()=>cli('reports').find(r=>r.target===coachId&&r.reason==='no_show').id;
+// CLI decisions have no attributable reviewer, so they stay private with or without a booking.
+const hidden=[];
+for (const [api,on] of [[reporter,{targetId:coachId}],[reviewer,{requestId:ids.review}]]) {
+  assert.equal((await api('report',{...on,reason:'no_show'})).status,200);
+  const id=openNoShow();
+  assert.equal(cli('resolve',String(id),'upheld').outcome,'upheld');
+  hidden.push(id);
+}
+assert.equal(await noShows(),0);
+// The buyer's report on the retained order, upheld on the web by staff outside the booking, is public.
+assert.equal((await reviewer('report',{requestId:ids.review,reason:'no_show'})).status,200);
+const shown=openNoShow();
+cli('staff-add','PurgeReject');
+assert.equal((await rejected('staff_resolve',{id:shown,outcome:'upheld',note:'Checked the booking'})).status,200);
+assert.equal(await noShows(),1);
+psql(`UPDATE reports SET resolved_at=${old} WHERE id IN (${[...hidden,shown]})`);
+assert.equal(cli('purge','--dry-run').reports,0);
 assert.equal(cli('purge').reports,0);
-assert.equal((await client()('detail',{coachId})).body.noShows,1);
-psql(`UPDATE reports SET resolved_at=${old}-90*86400 WHERE id=${noShow.id}`);
-assert.equal(cli('purge','--dry-run').reports,1);
-assert.equal(cli('purge').reports,1);
+assert.equal(count(`FROM reports WHERE id IN (${[...hidden,shown]})`),3);
+assert.equal(await noShows(),1);
+// Both kinds go after 180 days. The reviewed order stays.
+for (const [group,left] of [[hidden,1],[[shown],0]]) {
+  psql(`UPDATE reports SET resolved_at=${old}-90*86400 WHERE id IN (${group})`);
+  assert.equal(await noShows(),left);
+  assert.equal(cli('purge','--dry-run').reports,group.length);
+  assert.equal(cli('purge').reports,group.length);
+  assert.equal(count(`FROM reports WHERE id IN (${group})`),0);
+}
+assert.equal(count(`FROM coach_requests WHERE id='${ids.review}'`),1);
 console.log('Passed purge: dry run matches, retention windows, open-report hold, review kept, idempotent, report release.');

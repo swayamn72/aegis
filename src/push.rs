@@ -414,10 +414,10 @@ fn compose(kind: &str, other: Option<&str>, status: &str, tag: String) -> Option
     Some(Alert {
         title,
         body,
-        open: if kind.starts_with("team_") {
-            "teammates"
-        } else {
-            "sessions"
+        open: match kind {
+            "team_request" => "teammates",
+            "team_accepted" | "team_message" => "team_chats",
+            _ => "sessions",
         },
         tag,
     })
@@ -987,7 +987,11 @@ mod tests {
         assert!(text("accepted", "cancelled").is_none());
         assert!(text("soon", "cancelled").is_none());
         assert!(text("message", "completed").is_none());
-        assert_eq!(text("team_message", "accepted").unwrap().open, "teammates");
+        assert_eq!(text("team_request", "pending").unwrap().open, "teammates");
+        for kind in ["team_accepted", "team_message"] {
+            assert_eq!(text(kind, "accepted").unwrap().open, "team_chats");
+        }
+        assert_eq!(text("message", "accepted").unwrap().open, "sessions");
         let gone = compose("cancelled", None, "cancelled", String::new()).unwrap();
         assert!(gone.body.contains("the other player"));
         assert!(text("unknown", "accepted").is_none());

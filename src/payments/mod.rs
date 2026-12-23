@@ -118,6 +118,20 @@ pub fn payments_mode() -> Mode {
     }
 }
 
+pub(crate) async fn verify_hold(id: &str, source: &str, destination: &str, amount: i64) -> bool {
+    match PROVIDER
+        .get()
+        .and_then(Option::as_ref)
+        .map(|config| &config.backend)
+    {
+        Some(Backend::Test(provider)) => provider
+            .confirm_hold(id, source, destination, amount)
+            .await
+            .is_ok(),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

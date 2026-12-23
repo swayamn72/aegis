@@ -56,7 +56,7 @@ async function pages(api,action,params,field,cursor='after') {
   return result;
 }
 async function buy(slot) {
-  const {paymentId}=await payer.api('checkout_start',{offerId,slot});
+  const {paymentId}=await payer.api('checkout_start',{checkoutTerms:'2026-12-23',offerId,slot});
   const signed=await payer.api('checkout_fake',{paymentId});
   const {requestId,invoice,state}=await payer.api('checkout_confirm',signed);
   assert.equal(state,'booked');
@@ -68,6 +68,11 @@ async function balances(held,paid,returned) {
   assert.deepEqual(totals.all,totals.recent);
 }
 const first=await buy(late);
+assert.equal((await payer.api('me')).payments,'fake');
+assert.equal((await payer.api('payment_history')).items[0].id,first.paymentId);
+assert.deepEqual((await other.api('payment_history',{player:uid(payer)})).items,[]);
+assert.deepEqual((await seller.api('payment_history')).items,[]);
+await payer.api('payment_history',{before:{at:1,id:'wrong'}},400);
 await balances(25500,0,0);
 for (const who of [payer,seller,staff]) {
   const r=await who.api('receipt',{paymentId:first.paymentId});
@@ -93,6 +98,13 @@ const receipt=await seller.api('receipt',{paymentId:first.paymentId});
 assert.equal(receipt.status,'partly_refunded');
 assert.equal(receipt.refunds[0].amount,15000);
 assert.equal(receipt.refunds[0].status,'processed');
+const [cancelled]=(await payer.api('payment_history')).items;
+assert.equal(cancelled.status,'partly_refunded');
+assert.equal(cancelled.refunded,15000);
+assert.equal(cancelled.pending,0);
+assert.equal(cancelled.number,first.invoice);
+assert.equal(receipt.mode,'fake');
+assert.equal(receipt.checkoutTerms,'2026-12-23');
 const second=await buy(early);
 await balances(25500,12750,12750);
 const history=await pages(seller.api,'earnings',{},'items','before');
@@ -105,7 +117,12 @@ await balances(0,12750,38250);
 const {days}=await staff.api('staff_recon');
 assert.equal(days.length,14);
 const today=days[0].day;
-const check=day=>staff.api('staff_reconcile',{day});
+let checks=0;
+const check=async day=>{
+  const result=await staff.api('staff_reconcile',{day});
+  checks++;
+  return result;
+};
 const live=await check(today);
 // Drill restarts the in-memory provider between suites. Earlier fake rows
 // may be missing at the provider, but none from this suite may be missing.
@@ -115,6 +132,39 @@ const differences=day=>pages(staff.api,'staff_recon',{day},'items');
 assert.ok(!(await differences(today)).some(r=>[first.paymentId,second.paymentId].includes(r.payment_id)));
 assert.ok((await staff.api('staff_recon')).days.some(r=>r.day===today && r.status===live.status));
 
+// The simulator reports on the current day. Move the ledger instead to cover
+// provider rows posted on another date, then restore it before the exports.
+const providerIds=sql(`SELECT provider_payment FROM payments WHERE id='${first.paymentId}'
+  UNION ALL SELECT provider_refund FROM refunds WHERE payment_id='${first.paymentId}' AND status='processed'
+  UNION ALL SELECT provider_transfer FROM transfers WHERE payment_id='${first.paymentId}'`).split(/\r?\n/);
+assert.equal(providerIds.length,3);
+const shift=n=>sql(`UPDATE money_events SET at=at+(${n})*86400
+  WHERE payment_id='${first.paymentId}' AND kind IN ('payment','refund','transfer')`);
+const notes=async day=>(await differences(day)).filter(r=>providerIds.includes(r.provider_id)).map(r=>r.note);
+shift(-2);
+for (const day of [today,days[2].day]) {
+  const result=await check(day);
+  assert.notEqual(result.status,'failed');
+  if (!drill) assert.equal(result.status,'ok');
+  assert.deepEqual(await notes(day),[]);
+}
+// Outside the bounded window both sides stay visible.
+shift(-7);
+for (const [day,note] of [[today,'Missing in Aegis'],[days[9].day,'Missing at provider']]) {
+  assert.equal((await check(day)).status,'mismatch');
+  assert.deepEqual(await notes(day),[note,note,note]);
+}
+shift(9);
+// A second ledger event must not reuse the provider row matched today.
+const copied=sql(`INSERT INTO money_events(env,at,kind,payment_id,source,amount,status)
+  SELECT env,at-3*86400,kind,payment_id,source,amount,status FROM money_events
+  WHERE payment_id='${first.paymentId}' AND kind='payment' RETURNING id`);
+assert.equal((await check(days[3].day)).status,'mismatch');
+assert.deepEqual(await notes(days[3].day),['Duplicate in Aegis']);
+sql(`DELETE FROM money_events WHERE id=${copied}`);
+assert.equal((await check(today)).status,live.status);
+assert.deepEqual(await notes(today),[]);
+
 const current=await pages(staff.api,'staff_export',{month:today.slice(0,7)},'csv');
 const rows=current.join('').split('\r\n').filter(s=>s.includes(first.paymentId));
 assert.equal(rows.length,4);
@@ -123,6 +173,16 @@ for (const kind of ['payment','refund','reversal','payout']) {
 }
 assert.ok(rows.some(s=>s.includes('"315.00","300.00","15.00","45.00","60.00","9.15"')));
 assert.ok(rows.some(s=>s.includes('"127.50","0.00","0.00","0.00","released"')));
+// Export columns summed over a booking must agree with its receipt.
+for (const {paymentId} of [first,second]) {
+  const r=await staff.api('receipt',{paymentId});
+  const lines=current.join('').split('\r\n').filter(s=>s.includes(paymentId)).map(s=>s.slice(1,-1).split('","'));
+  const sum=column=>lines.reduce((n,cells)=>n+Math.round(Number(cells[column])*100),0);
+  assert.deepEqual([7,8,9,10,11,12].map(sum),[r.total,r.price,r.serviceFee,r.sellerFee,r.fee,r.gst]);
+  assert.equal(sum(13),r.refunds.filter(f=>f.status==='processed').reduce((n,f)=>n+f.amount,0));
+  assert.equal(sum(14),r.price-r.sellerFee);
+  assert.equal(sum(14),sum(15)+sum(16));
+}
 
 // A clean historical day is independent of earlier drill fixtures. Add
 // unmatched ledger entries on both sides of midnight, including tied times.
@@ -162,13 +222,18 @@ sql(`INSERT INTO transfers(payment_id,coach,amount,status,provider_transfer,crea
   SELECT id,coach,coach_share,'released','trf_'||id,created,created,created
   FROM payments WHERE left(provider_order,${batch.length})='${batch}'`);
 const all=await pages(seller.api,'earnings',{},'items','before');
+const purchases=await pages(payer.api,'payment_history',{},'items','before');
+assert.equal(purchases.length,104);
+assert.equal(new Set(purchases.map(row=>row.id)).size,104);
+assert.ok(purchases.every((row,i)=>!i || purchases[i-1].at>=row.at));
+assert.ok(purchases.every(row=>row.number && !row.provider_payment && !row.destination));
 assert.equal(all.length,104);
 assert.equal(new Set(all.map(row=>row.paymentId)).size,104);
 assert.ok(all.every((r,i)=>!i || all[i-1].at>=r.at));
 const totals=(await seller.api('earnings')).totals;
 assert.equal(totals.recent.paid,12750);
 assert.equal(totals.all.paid,12750+102*25500);
-assert.equal(sql(`SELECT count(*) FROM staff_actions WHERE staff_id='${admin}' AND action='reconcile'`),'4');
+assert.equal(sql(`SELECT count(*) FROM staff_actions WHERE staff_id='${admin}' AND action='reconcile'`),String(checks));
 assert.equal(Number(sql(`SELECT count(*) FROM staff_actions WHERE staff_id='${admin}' AND action='payments-export'`)),
   current.length+april.length+march.length);
 await payer.api('delete_account',{username:payer.username,password:payer.password});

@@ -1,0 +1,98 @@
+/* Player profile. The shell, header, hero, errors and main button come from signin.css.
+   The extra class outranks those rules in any load order. */
+#market .carbon-profile.carbon-signin.account-form .pp-skip { padding-left: 12px; font-size: 15.5px; font-weight: 600; }
+#market .carbon-profile.carbon-signin.account-form h2 { font-size: 17cqi; }
+#market .carbon-profile.carbon-signin.account-form .si-art .pp-hero { left: 10%; top: 10%; width: 81%; }
+#market .carbon-profile.carbon-signin.account-form form { gap: 24px; }
+#market .carbon-profile.carbon-signin.account-form fieldset { min-width: 0; border: 0; }
+#market .carbon-profile.carbon-signin.account-form .pp-label {
+  display: block; color: var(--si-ivory); font: 700 18px/23px var(--font); letter-spacing: 0;
+}
+
+/* Loading */
+#market .carbon-profile.carbon-signin.account-form .pp-load { display: grid; justify-items: start; gap: 8px; padding-block: 12px; }
+#market .carbon-profile.carbon-signin.account-form .pp-retry { color: var(--si-yellow); font-size: 16px; font-weight: 600; }
+
+/* Mascots */
+#market .carbon-profile.carbon-signin.account-form .pp-mascots {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 10px;
+}
+#market .carbon-profile.carbon-signin.account-form .pp-mascot {
+  position: relative; display: grid; place-items: center; aspect-ratio: 1;
+  border: 1px solid rgb(255 255 255 / .3); border-radius: 12px; background: #151618;
+  transition: border-color var(--fast) var(--ease);
+}
+#market .carbon-profile.carbon-signin.account-form .pp-mascot input {
+  position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer;
+}
+#market .carbon-profile.carbon-signin.account-form .pp-mascot img { display: block; width: 94%; height: auto; }
+#market .carbon-profile.carbon-signin.account-form .pp-check {
+  position: absolute; top: 5px; right: 5px; display: none; place-items: center; width: 17px; height: 17px;
+  border-radius: 50%; background: var(--si-yellow); color: var(--si-ink);
+}
+#market .carbon-profile.carbon-signin.account-form .pp-check .si-icon { width: 12px; height: 12px; stroke-width: 3; }
+#market .carbon-profile.carbon-signin.account-form .pp-mascot:has(:checked) {
+  border-color: var(--si-yellow); box-shadow: inset 0 0 0 .5px var(--si-yellow);
+}
+#market .carbon-profile.carbon-signin.account-form :checked ~ .pp-check { display: grid; }
+#market .carbon-profile.carbon-signin.account-form .pp-mascot:has(:focus-visible) { outline: 2px solid var(--si-yellow); outline-offset: 3px; }
+
+/* Gamer tag and game fields */
+#market .carbon-profile.carbon-signin.account-form .pp-control { position: relative; display: block; }
+#market .carbon-profile.carbon-signin.account-form .pp-tag .pp-control { margin-top: 8px; }
+#market .carbon-profile.carbon-signin.account-form .pp-control :is(input, select) {
+  appearance: none; display: block; width: 100%; height: 51px; margin: 0; padding: 0 34px 0 12px;
+  border: 1px solid var(--si-edge); border-radius: 9px; background: var(--si-field);
+  color: var(--si-ivory); font: 400 16px/1.3 var(--font); text-overflow: ellipsis;
+}
+#market .carbon-profile.carbon-signin.account-form .pp-control input { padding: 0 50px 0 16px; font-size: 17px; }
+#market .carbon-profile.carbon-signin.account-form .pp-control select { cursor: pointer; }
+#market .carbon-profile.carbon-signin.account-form .pp-control select:disabled { color: var(--si-muted); opacity: .6; cursor: default; }
+#market .carbon-profile.carbon-signin.account-form .pp-control :is(input, select):focus { outline: 2px solid var(--si-yellow); outline-offset: 1px; }
+#market .carbon-profile.carbon-signin.account-form .pp-control [aria-invalid] { border-color: var(--error); outline-color: var(--error); }
+#market .carbon-profile.carbon-signin.account-form .pp-control .si-icon {
+  position: absolute; top: 50%; right: 10px; width: 18px; height: 18px; transform: translateY(-50%); pointer-events: none;
+}
+#market .carbon-profile.carbon-signin.account-form .pp-tag .si-icon { right: 16px; width: 21px; height: 21px; color: var(--si-muted); stroke-width: 1.5; }
+
+/* Games */
+#market .carbon-profile.carbon-signin.account-form .pp-games-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#market .carbon-profile.carbon-signin.account-form .pp-add {
+  display: inline-flex; align-items: center; gap: 6px; color: var(--si-yellow); font-size: 15.5px; font-weight: 600;
+}
+#market .carbon-profile.carbon-signin.account-form .pp-add:disabled { opacity: .45; cursor: default; }
+#market .carbon-profile.carbon-signin.account-form .pp-add .si-icon { width: 17px; height: 17px; stroke-width: 2.2; }
+#market .carbon-profile.carbon-signin.account-form .pp-games { display: grid; gap: 10px; }
+#market .carbon-profile.carbon-signin.account-form .pp-game { position: relative; display: flex; flex-wrap: wrap; gap: 0 10px; }
+/* Two equal halves, unless a selected name needs more room; then the pair stacks. */
+#market .carbon-profile.carbon-signin.account-form .pp-cell {
+  flex: 1 1 max(50% - 6px, var(--chars, 0) * .62em + 48px); min-width: 0; max-width: 100%; font-size: 16px;
+}
+#market .carbon-profile.carbon-signin.account-form .pp-cell > span:first-child {
+  display: block; color: var(--si-muted); font-size: 14px; line-height: 28px;
+}
+#market .carbon-profile.carbon-signin.account-form .pp-remove {
+  position: absolute; top: 0; right: 0; display: flex; align-items: center; justify-content: flex-end;
+  width: 44px; height: 28px; min-height: 0; color: var(--si-muted);
+}
+#market .carbon-profile.carbon-signin.account-form .pp-remove .si-icon { width: 16px; height: 16px; }
+#market .carbon-profile.carbon-signin.account-form .pp-remove:focus-visible { outline-offset: -2px; }
+
+#market .carbon-profile.carbon-signin.account-form .pp-note {
+  display: flex; align-items: center; gap: 8px; color: var(--si-muted); font-size: 14px; line-height: 1.4;
+}
+#market .carbon-profile.carbon-signin.account-form .pp-note .si-icon { width: 18px; height: 18px; }
+
+@media (hover: hover) {
+  #market .carbon-profile.carbon-signin.account-form .pp-mascot:not(:has(:checked)):hover { border-color: var(--si-edge); }
+  #market .carbon-profile.carbon-signin.account-form :is(.pp-skip, .pp-remove):hover:enabled { color: var(--si-yellow); }
+  #market .carbon-profile.carbon-signin.account-form :is(.pp-add, .pp-retry):hover:enabled { text-decoration: underline; text-underline-offset: 4px; }
+}
+
+/* Shorter phones */
+@media (max-height: 740px) and (max-width: 559px) {
+  #market .carbon-profile.carbon-signin.account-form form { gap: 13px; }
+}
+@media (min-width: 560px) and (max-width: 959px) and (max-height: 900px) {
+  #market .carbon-profile.carbon-signin.account-form .si-hero { width: min(100%, 37svh); margin-inline: auto; }
+}

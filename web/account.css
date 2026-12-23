@@ -1,0 +1,762 @@
+/* Account can open from Explore or from the training shell. */
+#home.account-open, #home.account-open #market {
+  max-width:none; margin:0; padding:0; background:#08090b;
+}
+#home.account-open > :not(#market), #home.account-open #market .market-bar { display:none; }
+#market .carbon-account.account-form {
+  --ink:#08090b; --ivory:#f5f1e8; --yellow:#ffe81a; --line:#575651; --bar-h:72px;
+  --accent-soft:var(--yellow); --accent:var(--yellow);
+  display:block; width:100%; max-width:none; min-height:100svh; margin:0;
+  border:0; border-radius:0; background:var(--ink); color:var(--ivory);
+  padding:var(--safe-top) max(16px,var(--safe-right)) calc(var(--bar-h) + var(--safe-bottom) + 20px) max(16px,var(--safe-left));
+}
+.carbon-account .ac-wrap { max-width:680px; margin:auto; }
+.carbon-account .ac-top {
+  display:flex; justify-content:space-between; align-items:center; min-height:48px; gap:12px;
+}
+.carbon-account .ac-logo { width:86px; aspect-ratio:3.15; overflow:hidden; flex:none; }
+.carbon-account .ac-logo img { display:block; width:117%; max-width:none; transform:translate(-7%,-33.1%); }
+#market .carbon-account .market-sign-out {
+  display:flex; align-items:center; width:auto; gap:10px; min-height:44px;
+  font-size:16px; font-weight:700; background:none;
+}
+.carbon-account .ac-hero {
+  display:flex; align-items:center; justify-content:space-between; min-height:126px; border-bottom:1px solid var(--line);
+}
+.carbon-account .ac-who { position:relative; z-index:1; padding-block:12px; min-width:0; }
+#market .carbon-account .ac-hero h2 {
+  font:italic 800 clamp(38px,12.5vw,56px)/.98 "Barlow Condensed","Arial Narrow",var(--font);
+  text-transform:uppercase; letter-spacing:0; outline:none;
+}
+.carbon-account .ac-tag { display:flex; align-items:center; gap:6px; margin-top:4px; font-size:22px; line-height:1.15; }
+.carbon-account .ac-verified { display:flex; flex:none; color:var(--yellow); }
+.carbon-account .ac-art { position:relative; flex:0 0 45%; max-width:205px; height:124px; }
+.carbon-account .ac-art::before {
+  content:''; position:absolute; inset:0 -5% 10% 20%;
+  background:repeating-linear-gradient(127deg,#191a1c 0 1px,#0d0e10 2px 4px);
+  clip-path:polygon(45.5% 0,61.3% 0,100% 82%,83.8% 82%,54.5% 20%,18.1% 100%,0 100%);
+}
+.carbon-account .ac-art img { position:absolute; bottom:0; left:0; width:122px; max-width:100%; }
+.carbon-account .ac-group { padding-block:9px; }
+.carbon-account .ac-group + .ac-group { border-top:1px solid var(--line); }
+#market .carbon-account .ac-row {
+  display:grid; grid-template-columns:36px minmax(0,1fr) auto; align-items:center; gap:clamp(10px,4vw,20px);
+  width:100%; min-height:64px; padding:7px 0; text-align:left; line-height:1.2;
+}
+.carbon-account .ac-row > svg:first-child { width:30px; height:30px; justify-self:center; }
+.carbon-account .ac-row > svg:last-child { width:19px; height:19px; stroke-width:2.5; }
+.carbon-account .ac-row[aria-expanded=true] > svg:last-child { transform:rotate(90deg); }
+.carbon-account .ac-copy { display:grid; gap:3px; }
+.carbon-account .ac-copy strong { font-size:18px; font-weight:800; }
+.carbon-account .ac-hint { font-size:14px; font-weight:450; color:#c9c5be; }
+.carbon-account .ac-row:disabled { opacity:1; }
+.carbon-account .ac-row:disabled .ac-track { opacity:.8; }
+.carbon-account :is(.ac-hint,.ac-result):empty { display:none; }
+#market .carbon-account .ac-result:not(:empty) { color:var(--yellow); margin-top:12px; }
+.carbon-account .ac-track { display:flex; width:46px; height:26px; padding:3px; border-radius:20px; background:#484745; }
+.carbon-account .ac-track::before { content:''; width:20px; border-radius:50%; background:var(--ivory); }
+.carbon-account [aria-checked=true] .ac-track { background:var(--yellow); }
+.carbon-account [aria-checked=true] .ac-track::before { margin-left:auto; background:var(--ink); }
+.carbon-account .ac-panel {
+  display:grid; gap:12px; min-width:0; padding:16px; background:#131416; border-radius:12px;
+}
+#market .carbon-account .ac-policies a {
+  display:flex; justify-content:space-between; align-items:center; gap:8px;
+  min-height:44px; text-decoration:none; color:var(--ivory); font-size:16px;
+}
+#market .carbon-account .ac-support-toggle {
+  display:flex; justify-content:space-between; align-items:center; gap:8px; width:100%; min-height:44px;
+  padding:0; background:none; color:var(--ivory); font-size:16px; font-weight:inherit; text-align:left;
+}
+.carbon-account .ac-support-toggle[aria-expanded=true] svg { transform:rotate(90deg); }
+.carbon-account .ac-support { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; min-width:0; }
+#market .carbon-account .ac-support :is(p,small):not([role=alert]) { color:#c9c5be; font-size:14px; line-height:1.4; }
+.carbon-account .ac-decisions { list-style:none; }
+.carbon-account .ac-decisions:empty { display:none; }
+.carbon-account .ac-decisions li {
+  display:grid; gap:4px; min-width:0; padding-block:12px 4px; border-top:1px solid var(--line);
+  scroll-margin-block:12px calc(var(--bar-h) + var(--safe-bottom) + 12px);
+}
+.carbon-account .ac-decisions strong { font-size:16px; line-height:1.3; }
+#market .carbon-account .ac-decisions a { justify-content:flex-start; justify-self:start; color:var(--yellow); font-size:15px; }
+.carbon-account .ac-decisions a svg { width:16px; height:16px; }
+#market .carbon-account .ac-panel .text-link { justify-self:start; text-align:left; }
+#market .carbon-account :is(button,a,input,summary) { scroll-margin-block:12px calc(var(--bar-h) + var(--safe-bottom) + 12px); }
+#market .carbon-account .xp-nav button:focus-visible { outline-offset:-4px; }
+@media (hover:hover) {
+  #market .carbon-account :is(.market-sign-out,.ac-row:enabled,.xp-nav button,.ac-policies a,.ac-support-toggle):hover { color:var(--yellow); }
+}
+@media (min-width:700px) {
+  .carbon-account .ac-top { min-height:64px; }
+  .carbon-account .ac-logo { width:110px; }
+  .carbon-account .ac-art { height:148px; }
+  .carbon-account .ac-art img { width:146px; }
+  .carbon-account .ac-hero { min-height:150px; }
+  #market .carbon-account .ac-row { min-height:72px; }
+  .carbon-account .ac-copy strong { font-size:20px; }
+  .carbon-account .ac-hint { font-size:15px; }
+}
+
+/* The dashboard shares Account's frame and dock. */
+.carbon-account.coach-dashboard .ac-row > svg:last-child { margin-right:0; }
+.coach-dashboard .cd-back {
+  display:flex; gap:10px; align-items:center; font-size:16px; font-weight:700;
+}
+.coach-dashboard .ac-art { flex-basis:35%; }
+#market .coach-dashboard .ac-hero h2 {
+  font-size:clamp(25px,8.1vw,46px); white-space:nowrap;
+}
+.coach-dashboard .cd-identity { margin-top:8px; font-size:17px; line-height:1.3; }
+.coach-dashboard .cd-rating { display:flex; gap:6px; align-items:center; margin-top:4px; font-size:15px; }
+.coach-dashboard .cd-rating svg { width:17px; height:17px; fill:var(--yellow); color:var(--yellow); }
+.coach-dashboard .cd-metric {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:4px;
+  font-size:15px; font-weight:700; line-height:1.15; text-align:left;
+}
+.coach-dashboard .cd-metric strong {
+  grid-column:1/-1; font:italic 800 48px/.95 "Barlow Condensed","Arial Narrow",var(--font);
+  font-variant-numeric:tabular-nums;
+}
+.coach-dashboard .cd-metric svg { width:18px; height:18px; stroke-width:2.4; }
+#market .coach-dashboard .cd-pending {
+  grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:14px;
+  width:100%; min-height:74px; border-bottom:1px solid var(--line); font-size:20px;
+}
+.coach-dashboard .cd-pending strong { grid-column:auto; color:var(--yellow); }
+.coach-dashboard .cd-pending svg { color:var(--yellow); width:24px; height:24px; }
+.coach-dashboard .cd-totals {
+  display:grid; grid-template-columns:1fr 1fr; padding-block:14px; border-bottom:1px solid var(--line);
+}
+.coach-dashboard .cd-totals button:first-child { padding-right:clamp(8px,4vw,24px); }
+.coach-dashboard .cd-totals button + button { border-left:1px solid var(--line); padding-left:clamp(10px,5vw,28px); }
+#market .coach-dashboard .cd-note { padding:12px 0; color:var(--ivory); }
+#market .coach-dashboard .booking-settings { padding:16px; background:#131416; border-radius:12px; }
+#market .coach-dashboard .booking-settings .primary { background:var(--yellow); color:var(--ink); border:0; }
+#market .coach-dashboard .booking-settings label { display:grid; gap:6px; }
+#market .coach-dashboard .booking-settings fieldset label { display:flex; }
+#market .coach-dashboard .booking-settings input[type=number] { width:100%; }
+@media (hover:hover) {
+  .coach-dashboard :is(.cd-back,.cd-metric):hover { color:var(--yellow); }
+}
+@media (max-width:365px) {
+  .coach-dashboard .cd-metric { font-size:13px; }
+  .coach-dashboard .cd-identity { font-size:15px; }
+  #market .coach-dashboard .cd-pending { font-size:18px; gap:10px; }
+}
+@media (min-width:700px) {
+  .coach-dashboard .cd-metric { font-size:18px; }
+  .coach-dashboard .cd-identity { font-size:20px; }
+  .coach-dashboard .cd-rating { font-size:17px; }
+}
+
+/* Incoming booking decisions share the dashboard frame at every width. */
+.booking-requests .ac-hero { border-bottom:0; }
+#market .booking-requests .ac-hero h2 { font-size:clamp(24px,7.9vw,46px); }
+.booking-requests .ac-art { flex-basis:32%; }
+.booking-requests .cd-identity { font-size:16px; }
+.booking-requests .br-filters {
+  display:flex; gap:clamp(12px,8vw,42px); align-items:center; border-bottom:1px solid var(--line);
+}
+#market .booking-requests .br-filters button {
+  color:#c9c5be; font-size:17px; font-weight:800; min-height:48px; padding:0;
+}
+#market .booking-requests .br-filters [aria-pressed=true] {
+  box-shadow:inset 0 -3px var(--yellow); color:var(--ivory);
+}
+#market .booking-requests .br-refresh {
+  width:44px; margin-left:auto; justify-content:flex-end; color:var(--ivory);
+}
+.br-refresh svg { width:22px; height:22px; }
+.booking-requests .br-list { list-style:none; }
+.booking-requests .br-row {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:6px; padding-block:18px 16px;
+  border-bottom:1px solid var(--line); font-size:16px; line-height:1.3;
+  scroll-margin-block:12px calc(var(--bar-h) + var(--safe-bottom) + 12px);
+}
+.br-player,.br-player strong,.br-rating,.br-time,.br-actions,.br-lock,.br-pages {
+  display:flex; align-items:center; gap:8px;
+}
+.br-player { justify-content:space-between; flex-wrap:wrap; }
+.br-player strong { font-size:22px; font-weight:800; min-width:0; line-height:1.25; }
+.br-player strong span { display:flex; color:var(--yellow); }
+.br-rating,.br-time,.br-progress { font-size:15px; color:#c9c5be; }
+.br-rating svg { fill:var(--yellow); color:var(--yellow); }
+.booking-requests :is(.br-rating,.br-time,.br-lock,.br-player) svg { flex:none; width:18px; height:18px; }
+.br-time { font-variant-numeric:tabular-nums; }
+.br-status { font-size:14px; }
+.br-status.pending { color:var(--yellow); }
+.br-actions,.br-pages { flex-wrap:wrap; margin-top:8px; gap:10px; }
+#market .br-actions .text-link {
+  margin-right:auto; color:var(--ivory); gap:6px; padding:0; font-weight:800; font-size:15px;
+}
+.br-actions .text-link svg { width:16px; height:16px; stroke-width:3; }
+#market .br-actions .ds-btn {
+  min-width:96px; padding:8px 12px; border-radius:8px; border:1px solid var(--ivory);
+  background:none; color:var(--ivory); font-size:15px; font-weight:800; gap:6px;
+}
+#market .booking-requests .ds-btn.primary {
+  background:var(--yellow); border-color:var(--yellow); color:var(--ink);
+}
+#market .booking-requests .br-lock { margin-top:12px; color:#c9c5be; font-size:14px; }
+#market .booking-requests .br-notice { padding-block:16px; color:var(--ivory); }
+.booking-requests .br-notice button,.booking-requests .alert-nudge { margin-top:12px; }
+#market .booking-requests .br-details { gap:4px; }
+.booking-requests .br-details .request { border:0; box-shadow:none; background:none; padding-inline:0; }
+@media (hover:hover) {
+  #market .booking-requests :is(.br-filters button,.br-actions .text-link,.br-refresh):hover,
+  #market .br-actions .outline:enabled:hover { color:var(--yellow); border-color:var(--yellow); }
+  #market .booking-requests .ds-btn.primary:enabled:hover { background:#fff170; border-color:#fff170; }
+}
+@media (max-width:370px) {
+  .br-actions { gap:6px; }
+  #market .br-actions .ds-btn { min-width:78px; padding-inline:8px; font-size:14px; }
+  #market .br-actions .text-link { font-size:14px; gap:2px; }
+  .br-player strong { font-size:20px; }
+  .br-rating,.br-time,.booking-requests .cd-identity { font-size:14px; }
+}
+@media (min-width:700px) {
+  .booking-requests .cd-identity { font-size:19px; }
+  .booking-requests .br-row { padding-block:21px; gap:8px; font-size:18px; }
+  .br-player strong { font-size:24px; }
+  .br-rating,.br-time,.br-progress { font-size:16px; }
+  #market .br-actions .ds-btn { min-width:112px; }
+  #market .br-actions :is(.ds-btn,.text-link) { font-size:16px; }
+}
+
+/* Offer list and editor. */
+#market .carbon-account.manage-offers {
+  --bg:var(--ink); --surface:#131416; --raised:#1b1c1f; --border:var(--line);
+  --text:var(--ivory); --text-2:#c9c5be; color-scheme:dark;
+}
+.manage-offers .ac-hero { border-bottom:0; }
+#market .manage-offers .ac-hero h2 { font-size:clamp(26px,9vw,46px); }
+.manage-offers .ac-art { flex-basis:33%; }
+.manage-offers .cd-identity { font-size:16px; }
+#market .carbon-account.manage-offers .ds-btn {
+  min-height:44px; padding:8px 14px; border:1px solid var(--ivory); border-radius:8px;
+  background:none; color:var(--ivory); font-size:15px; font-weight:800; gap:8px;
+}
+#market .carbon-account.manage-offers .ds-btn.primary {
+  background:var(--yellow); border-color:var(--yellow); color:var(--ink);
+}
+.manage-offers :is(.mo-list,.mo-rows,.mo-row) { display:grid; grid-template-columns:minmax(0,1fr); }
+.manage-offers :is(.mo-toolbar,.mo-beta,.mo-heading,.mo-state,.mo-actions,.mo-options,.mo-pages) {
+  display:flex; align-items:center; gap:8px;
+}
+.manage-offers .mo-toolbar {
+  justify-content:space-between; flex-wrap:wrap; padding-bottom:10px; border-bottom:1px solid var(--line);
+}
+.manage-offers .mo-beta { font-size:15px; color:#c9c5be; }
+.manage-offers .mo-beta svg { flex:none; width:20px; height:20px; }
+.manage-offers .mo-add { margin-left:auto; }
+.manage-offers .mo-add svg { width:20px; height:20px; stroke-width:2.5; }
+#market .manage-offers .mo-note { padding-top:12px; color:var(--ivory); }
+#market .manage-offers .mo-note:empty { display:none; }
+.manage-offers .mo-row {
+  gap:3px; padding-block:14px 8px; border-bottom:1px solid var(--line); line-height:1.3;
+  scroll-margin-block:12px calc(var(--bar-h) + var(--safe-bottom) + 12px);
+}
+.manage-offers .mo-heading { align-items:flex-start; justify-content:space-between; gap:12px; }
+#market .manage-offers .mo-heading h3 {
+  flex:1; min-width:0; font-size:19px; font-weight:800; line-height:1.25; overflow-wrap:anywhere;
+}
+.manage-offers .mo-state { flex:none; font-size:14px; line-height:24px; white-space:nowrap; }
+.manage-offers .mo-state::before { content:''; width:8px; height:8px; border-radius:50%; background:#aaa7a1; }
+.manage-offers .mo-state.active::before { background:var(--yellow); }
+.manage-offers .mo-state.paused { color:#c9c5be; }
+.manage-offers .mo-meta { font-size:15px; color:#c9c5be; overflow-wrap:anywhere; }
+.manage-offers .mo-price { font-size:15px; font-weight:700; font-variant-numeric:tabular-nums; }
+.manage-offers .mo-actions { flex-wrap:wrap; margin-top:2px; }
+#market .carbon-account.manage-offers .mo-edit {
+  justify-content:flex-start; min-width:64px; min-height:44px; margin-right:auto; padding:0;
+  border:0; color:var(--ivory); font-size:15px; font-weight:800; gap:8px;
+}
+.manage-offers .mo-edit svg { width:19px; height:19px; }
+#market .carbon-account.manage-offers .mo-toggle { min-width:96px; }
+#market .carbon-account.manage-offers .mo-more {
+  display:inline-flex; align-items:center; justify-content:center;
+  width:44px; min-width:44px; min-height:44px; padding:0; border:0; color:var(--ivory);
+}
+.manage-offers .mo-more svg { width:24px; height:24px; stroke-width:3.5; }
+.manage-offers .mo-options {
+  flex:1 0 100%; flex-wrap:wrap; justify-content:flex-end; min-width:0; padding-block:6px;
+}
+.manage-offers .mo-options p { flex:1 1 180px; }
+#market .carbon-account.manage-offers .mo-options .remove {
+  min-width:44px; min-height:44px; padding:8px 14px; border:1px solid var(--error); border-radius:8px;
+  color:var(--error); font-size:15px; font-weight:800;
+}
+.manage-offers :is(.mo-row,.mo-list) > [role=alert]:not(:empty) { padding-block:8px; }
+.manage-offers .mo-pages { flex-wrap:wrap; justify-content:center; padding-top:16px; }
+#market .manage-offers .mo-empty { padding-block:24px; color:var(--ivory); }
+
+#market .manage-offers .mo-editor { padding-top:4px; }
+#market .manage-offers .mo-editor .coach-form { max-width:none; gap:16px; }
+#market .manage-offers .mo-editor :is(label,legend) { font-size:15px; font-weight:700; color:var(--ivory); }
+#market .carbon-account.manage-offers .mo-editor .ds-input {
+  width:100%; min-height:48px; margin-top:6px; padding:10px 12px; border:1px solid var(--line);
+  border-radius:8px; background:var(--surface); color:var(--ivory); font-size:16px; font-weight:450;
+}
+#market .carbon-account.manage-offers .mo-editor .ds-input:focus {
+  outline:2px solid var(--yellow); outline-offset:0; border-color:transparent;
+}
+#market .manage-offers .mo-editor option { background:#131416; color:var(--ivory); }
+#market .manage-offers .mo-editor input[type=checkbox] { flex:none; accent-color:var(--yellow); }
+#market .manage-offers .mo-editor .earnings { color:var(--yellow); font-size:15px; }
+.manage-offers .mo-editor form > small { grid-column:1/-1; }
+.manage-offers .mo-editor :is(.focus-picks,.active-pick) input[type=checkbox] {
+  width:20px; height:20px; min-height:0; padding:0;
+}
+.manage-offers .mo-editor :is(.focus-picks label,.active-pick) { min-height:44px; }
+#market .manage-offers .mo-editor .active-pick { display:flex; align-items:center; gap:8px; }
+#market .manage-offers .mo-editor [role=alert] { scroll-margin-bottom:calc(var(--bar-h) + var(--safe-bottom) + 16px); }
+#market .carbon-account.manage-offers .mo-editor [type=submit] { min-height:48px; font-size:16px; }
+#market .manage-offers :is(select,textarea) {
+  scroll-margin-block:12px calc(var(--bar-h) + var(--safe-bottom) + 12px);
+}
+@media (hover:hover) {
+  #market .carbon-account.manage-offers :is(.mo-edit,.mo-more,.ds-btn:not(.primary)):enabled:hover {
+    color:var(--yellow); border-color:var(--yellow);
+  }
+  #market .carbon-account.manage-offers .ds-btn.primary:enabled:hover { background:#fff170; border-color:#fff170; }
+}
+@media (max-width:365px) {
+  .manage-offers :is(.cd-identity,.mo-beta,.mo-meta) { font-size:14px; }
+  .manage-offers .mo-heading { gap:8px; }
+}
+@media (min-width:700px) {
+  .manage-offers .cd-identity { font-size:19px; }
+  .manage-offers .mo-beta,.manage-offers :is(.mo-meta,.mo-price) { font-size:16px; }
+  #market .manage-offers .mo-heading h3 { font-size:21px; }
+  .manage-offers .mo-state { font-size:15px; line-height:26px; }
+  #market .carbon-account.manage-offers .mo-toggle { min-width:112px; }
+}
+
+/* Availability: one week, one day's start times, then the saved draft state. */
+#market .carbon-account.availability {
+  --bg:var(--ink); --surface:#131416; --raised:#1b1c1f; --border:var(--line);
+  --text:var(--ivory); --text-2:#c9c5be; color-scheme:dark;
+}
+.availability .ac-hero { border-bottom:0; }
+#market .availability .ac-hero h2 { font-size:clamp(26px,9vw,46px); }
+.availability .ac-art { flex-basis:33%; }
+.availability .cd-identity { font-size:16px; }
+#market .carbon-account.availability .av-form { gap:0; }
+#market .carbon-account.availability p:empty,
+.availability .av-alerts:not(:has(> :not(:empty,[hidden]))) { display:none; }
+.availability .av-alerts { display:grid; gap:8px; padding-bottom:12px; }
+#market .carbon-account.availability :is(.av-alerts p,#coach-bulk-note,#coach-times-note) {
+  color:var(--ivory); font-size:15px; line-height:1.4;
+}
+#market .carbon-account.availability :is(.av-alerts p,#coach-bulk-note,#coach-times-note):is([role=alert],.error) {
+  color:var(--error);
+}
+#market .carbon-account.availability :is(#coach-bulk-note,#coach-times-note):not(:empty) { margin-top:10px; }
+.availability .av-fields { min-width:0; border:0; }
+
+.availability .av-calendar { padding-bottom:8px; border-bottom:1px solid var(--line); }
+.availability .av-month { display:flex; align-items:center; min-height:44px; }
+#market .availability .av-month h3 { flex:1; min-width:0; font-size:21px; font-weight:800; }
+.availability .av-page { display:grid; place-items:center; flex:none; width:44px; height:44px; }
+.availability .av-page:last-child { margin-right:-8px; }
+.availability .av-page svg { width:24px; height:24px; }
+.availability .av-week { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); }
+#market .availability .av-day {
+  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px;
+  min-height:54px; border-radius:8px; color:var(--ivory); line-height:1.15;
+}
+.availability .av-day span { font-size:14px; color:#c9c5be; white-space:nowrap; }
+.availability .av-day strong { font-size:20px; font-weight:800; font-variant-numeric:tabular-nums; }
+.availability .av-day[aria-pressed=true] { background:var(--yellow); }
+.availability .av-day[aria-pressed=true] :is(span,strong) { color:var(--ink); }
+#market .carbon-account.availability .av-day:focus-visible { outline-offset:-3px; }
+#market .carbon-account.availability .av-day[aria-pressed=true]:focus-visible {
+  outline-color:var(--ink); outline-offset:-5px;
+}
+
+#market .carbon-account.availability .ds-btn {
+  min-height:44px; padding:8px 14px; border:1px solid var(--ivory); border-radius:8px;
+  background:none; color:var(--ivory); font-size:15px; font-weight:800; gap:8px;
+}
+#market .carbon-account.availability .ds-btn.primary,
+#market .carbon-account.availability .av-form .av-save {
+  background:var(--yellow); border:1px solid var(--yellow); color:var(--ink);
+}
+.availability .av-tools {
+  display:flex; align-items:center; justify-content:space-between; gap:12px; padding-block:12px 4px;
+}
+#market .availability .av-tools h3 { min-width:0; font-size:20px; font-weight:800; }
+.availability .av-add { flex:none; }
+.availability .av-add svg { width:20px; height:20px; stroke-width:2.5; }
+.availability .av-row {
+  display:flex; align-items:center; gap:8px; min-height:52px; border-bottom:1px solid var(--line);
+}
+.availability .av-row > :first-child {
+  font-size:18px; font-weight:800; white-space:nowrap; font-variant-numeric:tabular-nums;
+}
+.availability .av-new { display:flex; align-items:center; gap:6px; color:var(--yellow); font-size:14px; }
+.availability .av-new::before { content:''; flex:none; width:8px; height:8px; border-radius:50%; background:currentColor; }
+#market .carbon-account.availability :is(.av-edit,.av-remove) {
+  display:inline-flex; align-items:center; justify-content:center; flex:none;
+  min-width:44px; border:0; color:var(--ivory);
+}
+#market .carbon-account.availability .av-edit { margin-left:auto; padding:0 8px; }
+#market .carbon-account.availability .av-remove { width:44px; padding:0; }
+.availability :is(.av-edit,.av-remove) svg { width:20px; height:20px; }
+#market .availability .av-empty { padding-block:20px; color:#c9c5be; font-size:16px; }
+.availability .av-pending {
+  display:flex; align-items:center; gap:8px; padding-top:14px; color:#c9c5be; font-size:15px; line-height:1.3;
+}
+.availability .av-pending svg { flex:none; width:20px; height:20px; }
+#market .carbon-account.availability .av-form .av-save {
+  width:100%; min-height:48px; margin-top:12px; border-radius:8px; font-size:17px; font-weight:800;
+}
+
+/* Editing and the quieter bulk actions share one set of fields. */
+.availability .av-editor {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:12px; min-width:0;
+  margin-block:8px; padding:14px; border-radius:12px; background:var(--surface);
+}
+.availability .av-single { display:grid; gap:12px; min-width:0; }
+.availability :is(.av-editor,.av-single)[hidden], .availability .av-single p:empty { display:none; }
+.availability [inert] { opacity:.6; }
+.availability :is(.av-editor,.av-manage) h4 { margin:0; font-size:16px; font-weight:800; line-height:1.3; }
+.availability :is(.av-pair,.bulk-fields) {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));
+  align-items:end; gap:12px; min-width:0; margin:0;
+}
+.availability .av-pair:has(input[type=datetime-local]) {
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));
+}
+.availability :is(.av-editor,.av-manage) label {
+  display:block; min-width:0; color:var(--ivory); font-weight:700; overflow-wrap:anywhere;
+}
+#market .carbon-account.availability :is(.av-editor,.av-manage) .ds-input {
+  display:block; width:100%; min-width:0; min-height:48px; margin-top:6px; padding:10px 12px;
+  border:1px solid var(--line); border-radius:8px; background:var(--surface); color:var(--ivory);
+  font-size:16px; font-weight:450;
+}
+#market .carbon-account.availability .av-editor .ds-input { background:var(--ink); }
+#market .carbon-account.availability :is(.av-editor,.av-manage) .ds-input:focus {
+  outline:2px solid var(--yellow); outline-offset:0; border-color:transparent;
+}
+#market .carbon-account.availability :is(.av-editor,.av-manage) .ds-input[aria-invalid=true] {
+  border-color:var(--error); outline-color:var(--error);
+}
+.availability .av-actions { display:flex; flex-wrap:wrap; gap:10px; }
+.availability .av-actions > * { flex:1 1 110px; }
+.availability .av-manage { min-width:0; margin-top:8px; }
+.availability .av-manage > :not(summary) + * { margin-top:14px; }
+.availability :is(.av-manage,.bulk-times) > summary { color:#c9c5be; }
+#market .availability :is(.av-manage,.bulk-times) > summary {
+  display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:44px; padding:0;
+  list-style:none; font-size:15px; font-weight:600; line-height:1.3; cursor:pointer;
+}
+.availability :is(.av-manage,.bulk-times) > summary::-webkit-details-marker { display:none; }
+.availability :is(.av-manage,.bulk-times) > summary::after {
+  content:''; flex:none; width:8px; height:8px; margin:0 6px 4px 0;
+  border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(45deg);
+}
+.availability :is(.av-manage,.bulk-times)[open] > summary::after { margin-bottom:-4px; transform:rotate(225deg); }
+#market .carbon-account.availability .bulk-times { min-width:0; padding:0; border:0; border-radius:0; }
+#market .carbon-account.availability .bulk-times .bulk-fields { margin-block:12px; }
+#market .availability :is(.av-editor,.av-manage) :is(p,small) { color:#c9c5be; font-size:14px; line-height:1.4; }
+@media (hover:hover) {
+  .availability :is(.av-page:enabled,.av-day[aria-pressed=false]:enabled,.av-manage summary):hover { color:var(--yellow); }
+  #market .carbon-account.availability .ds-btn:not(.primary,.av-save):enabled:hover {
+    color:var(--yellow); border-color:var(--yellow);
+  }
+  #market .carbon-account.availability :is(.ds-btn.primary,.av-form .av-save):enabled:hover {
+    background:#fff170; border-color:#fff170; color:var(--ink);
+  }
+}
+/* Seven 44px days need 308px, so the strip borrows some of the page margin. */
+@media (max-width:345px) {
+  .availability .av-week { margin-inline:-10px; }
+}
+@media (max-width:365px) {
+  .availability .cd-identity { font-size:14px; }
+  #market .availability .av-month h3 { font-size:18px; }
+  .availability .av-day span { font-size:13px; }
+  .availability .av-row { gap:6px; }
+}
+@media (min-width:700px) {
+  .availability .cd-identity { font-size:19px; }
+  #market .availability .av-month h3 { font-size:24px; }
+  #market .availability .av-day { min-height:62px; }
+  .availability .av-day span { font-size:15px; }
+  .availability .av-day strong { font-size:22px; }
+  #market .availability .av-tools h3 { font-size:22px; }
+  .availability .av-row { min-height:58px; }
+  .availability .av-row > :first-child { font-size:20px; }
+  .availability .av-new { font-size:15px; }
+  .availability .av-pending { font-size:16px; }
+  #market .carbon-account.availability .ds-btn { font-size:16px; }
+}
+
+/* Coach or Pro profile: the form, then the preview before publishing. */
+#market .carbon-account.profile-editor {
+  --bg:var(--ink); --surface:#131416; --raised:#1b1c1f; --border:var(--line);
+  --text:var(--ivory); --text-2:#c9c5be; color-scheme:dark;
+}
+.profile-editor .ac-hero { border-bottom:0; }
+/* Longer titles such as "Check your profile" wrap beside Aegi. */
+#market .profile-editor .ac-hero h2 { font-size:clamp(26px,9vw,46px); white-space:normal; overflow-wrap:normal; }
+.profile-editor .ac-art { flex-basis:33%; }
+.profile-editor .cd-identity { font-size:16px; }
+.profile-editor .pe-status { display:flex; align-items:center; gap:8px; }
+.profile-editor .pe-status.published::before {
+  content:''; flex:none; width:10px; height:10px; border-radius:50%; background:var(--yellow);
+}
+#market .carbon-account.profile-editor .pe-form {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:14px; padding-top:4px;
+}
+.profile-editor .pe-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; min-width:0; }
+.profile-editor .pe-form label { position:relative; display:block; min-width:0; color:var(--ivory); }
+/* Size the row, not the label: the shared account label rule has an ID in its selector. */
+.profile-editor .label-row {
+  display:flex; align-items:baseline; justify-content:space-between; gap:8px;
+  font-size:16px; font-weight:700; line-height:20px;
+}
+.profile-editor .label-row .count {
+  flex:none; color:#c9c5be; font-size:14px; font-weight:450; font-variant-numeric:tabular-nums;
+}
+/* Hints stay available to screen readers through aria-describedby. */
+#market .profile-editor .pe-form label small {
+  position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden;
+  clip-path:inset(50%); white-space:nowrap;
+}
+#market .carbon-account.profile-editor .pe-form .ds-input {
+  display:block; width:100%; min-width:0; min-height:44px; margin-top:6px; padding:10px 12px;
+  border:1px solid #aaa7a1; border-radius:8px; background:var(--surface); color:var(--ivory);
+  font-size:16px; font-weight:450; line-height:1.3;
+}
+#market .carbon-account.profile-editor .pe-form textarea.ds-input {
+  height:auto; min-height:78px; max-height:320px; resize:vertical; field-sizing:content;
+}
+#market .carbon-account.profile-editor .pe-form .ds-input:focus {
+  outline:2px solid var(--yellow); outline-offset:0; border-color:transparent;
+}
+#market .carbon-account.profile-editor .pe-form .ds-input[aria-invalid=true] {
+  border-color:var(--error); outline-color:var(--error);
+}
+#market .profile-editor :is(textarea,[role=alert]) {
+  scroll-margin-block:12px calc(var(--bar-h) + var(--safe-bottom) + 12px);
+}
+
+#market .carbon-account.profile-editor .ds-btn {
+  min-height:48px; padding:8px 12px; border:1px solid var(--ivory); border-radius:8px;
+  background:none; color:var(--ivory); font-size:17px; font-weight:800;
+}
+#market .carbon-account.profile-editor .ds-btn.primary {
+  background:var(--yellow); border-color:var(--yellow); color:var(--ink);
+}
+#market .carbon-account.profile-editor .ds-btn.primary:enabled:hover { background:#fff170; border-color:#fff170; }
+#market .carbon-account.profile-editor .pe-form .pe-availability {
+  display:flex; align-items:center; justify-content:flex-start; gap:16px; width:100%; min-height:52px;
+  padding:4px 0; border:0; border-bottom:1px solid var(--line); border-radius:0; text-align:left;
+}
+.profile-editor .pe-availability svg { flex:none; width:22px; height:22px; }
+.profile-editor .pe-availability svg:last-child { width:20px; height:20px; margin-left:auto; stroke-width:2.5; }
+#market .carbon-account.profile-editor .pe-form .pe-preview { width:100%; }
+.profile-editor .pe-note { display:flex; align-items:flex-start; gap:10px; min-width:0; color:#c9c5be; }
+.profile-editor .pe-note svg { flex:none; width:20px; height:20px; }
+#market .profile-editor .pe-note p { min-width:0; color:inherit; font-size:15px; line-height:20px; }
+#market .profile-editor :is(.pe-warning,.pe-warning p,#coach-times-note,.pe-intro) {
+  color:var(--ivory); font-size:15px; line-height:1.4;
+}
+#market .carbon-account.profile-editor .errors { display:grid; gap:8px; }
+#market .carbon-account.profile-editor [role=alert] { color:var(--error); font-size:15px; line-height:1.4; }
+#market .carbon-account.profile-editor [role=alert] :is(p,li) { color:inherit; font-size:inherit; }
+#market .profile-editor .errors ul { padding-left:20px; }
+#market .carbon-account.profile-editor :is(p,.pe-warning,.errors):empty,
+#market .carbon-account.profile-editor .pe-note:has(p:is(:empty,[hidden])) { display:none; }
+
+.profile-editor .pe-review { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; min-width:0; padding-top:4px; }
+.profile-editor .preview {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); min-width:0; border-top:1px solid var(--line);
+}
+.profile-editor .preview > div { grid-column:1/-1; min-width:0; padding-block:12px; border-bottom:1px solid var(--line); }
+.profile-editor .preview > div:nth-child(1) { grid-column:1; padding-right:14px; }
+.profile-editor .preview > div:nth-child(2) { grid-column:2; }
+.profile-editor .preview dt { color:#c9c5be; font-size:14px; line-height:1.3; }
+#market .profile-editor .preview dd {
+  margin-top:4px; font-size:16px; line-height:1.4; white-space:pre-wrap; overflow-wrap:anywhere;
+}
+.profile-editor .preview ul { display:grid; gap:4px; list-style:none; font-variant-numeric:tabular-nums; }
+.profile-editor .pe-actions { display:flex; flex-wrap:wrap; gap:12px; }
+.profile-editor .pe-conflict { display:grid; gap:12px; min-width:0; padding-bottom:12px; border-bottom:1px solid var(--line); }
+.profile-editor .pe-conflict summary { display:flex; align-items:center; text-decoration:underline; }
+.profile-editor .preview :is(ul,li) { overflow-wrap:anywhere; }
+#market .carbon-account.profile-editor .pe-actions .ds-btn { flex:1 1 120px; }
+@media (hover:hover) {
+  #market .carbon-account.profile-editor .ds-btn:not(.primary):enabled:hover {
+    color:var(--yellow); border-color:var(--yellow);
+  }
+  #market .carbon-account.profile-editor .pe-form .pe-availability:enabled:hover { border-color:var(--line); }
+}
+@media (max-width:345px) {
+  .profile-editor :is(.pe-pair,.preview) { grid-template-columns:minmax(0,1fr); }
+  .profile-editor .preview > div:nth-child(-n+2) { grid-column:1; padding-right:0; }
+  #market .carbon-account.profile-editor .pe-actions .ds-btn { font-size:16px; }
+}
+@media (min-width:700px) {
+  .profile-editor .cd-identity { font-size:19px; }
+  #market .carbon-account.profile-editor .pe-form { gap:18px; }
+  .profile-editor .pe-pair { gap:18px; }
+  .profile-editor .label-row { font-size:17px; line-height:22px; }
+  .profile-editor .label-row .count { font-size:15px; }
+  #market .carbon-account.profile-editor .pe-form .ds-input { min-height:48px; padding-inline:14px; }
+  #market .carbon-account.profile-editor .pe-form textarea.ds-input { min-height:84px; }
+  #market .profile-editor :is(.pe-note p,.pe-warning,.pe-warning p,#coach-times-note,.pe-intro) { font-size:16px; }
+  .profile-editor .preview dt { font-size:15px; }
+  #market .profile-editor .preview dd { font-size:17px; }
+}
+
+/* Verification: the staff badge, then the separate Pro application. */
+#market .carbon-account.verification-page {
+  --surface:#131416; --border:var(--line); --text:var(--ivory); --text-2:#c9c5be; color-scheme:dark;
+}
+.verification-page .ac-hero { border-bottom:0; }
+#market .verification-page .ac-hero h2 { font-size:clamp(34px,11.8vw,46px); }
+.verification-page .ac-art { flex-basis:33%; }
+.verification-page .cd-identity { display:none; }
+.verification-page .vp-section { padding-block:10px 18px; }
+.verification-page .vp-section + .vp-section { padding-top:18px; border-top:1px solid var(--line); }
+/* The status drops below its heading when both cannot fit. */
+.verification-page .vp-row {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:2px 12px;
+}
+#market .verification-page h3 { font-size:20px; font-weight:800; line-height:28px; }
+.verification-page .vp-status {
+  display:flex; align-items:center; gap:8px; color:#c9c5be; font-size:16px; line-height:28px; white-space:nowrap;
+}
+.verification-page .vp-verified { color:var(--ivory); }
+.verification-page .vp-verified svg { width:24px; height:24px; stroke-width:1.75; }
+#market .verification-page p { color:#c9c5be; font-size:16px; line-height:21px; }
+#market .verification-page .vp-section > p { margin-top:4px; text-wrap:pretty; }
+#market .carbon-account.verification-page .vp-form {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:0; margin-top:24px;
+}
+/* Size the text, not the label: the shared account label rule has an ID in its selector. */
+.verification-page .vp-form label span { color:var(--ivory); font-size:16px; font-weight:700; line-height:22px; }
+.verification-page .vp-count { color:#c9c5be; font-size:14px; font-variant-numeric:tabular-nums; }
+.verification-page .vp-count.over { color:var(--error); font-weight:700; }
+#market .carbon-account.verification-page textarea.ds-input {
+  display:block; width:100%; height:auto; min-height:118px; max-height:320px; margin-top:8px; padding:10px 12px;
+  border:1px solid #aaa7a1; border-radius:8px; background:var(--surface); color:var(--ivory);
+  font-size:16px; font-weight:450; line-height:21px; resize:vertical; field-sizing:content;
+}
+#market .carbon-account.verification-page textarea.ds-input:focus {
+  outline:2px solid var(--yellow); outline-offset:0; border-color:transparent;
+}
+#market .carbon-account.verification-page textarea.ds-input[aria-invalid=true] {
+  border-color:var(--error); outline-color:var(--error);
+}
+#market .verification-page :is(textarea,.vp-error,.vp-status) {
+  scroll-margin-block:12px calc(var(--bar-h) + var(--safe-bottom) + 12px);
+}
+#market .carbon-account.verification-page .vp-error { margin-top:8px; color:var(--error); font-size:15px; }
+.verification-page .vp-privacy { display:flex; align-items:flex-start; gap:10px; margin-top:12px; color:#c9c5be; }
+.verification-page .vp-privacy svg { width:18px; height:20px; stroke-width:1.75; }
+#market .verification-page .vp-privacy p { min-width:0; font-size:14px; line-height:20px; }
+#market .carbon-account.verification-page .ds-btn.primary {
+  width:100%; min-height:48px; margin-top:20px; border-color:var(--yellow); border-radius:8px;
+  background:var(--yellow); color:var(--ink); font-size:17px; font-weight:800;
+}
+@media (hover:hover) {
+  #market .carbon-account.verification-page .ds-btn.primary:enabled:hover { background:#fff170; border-color:#fff170; }
+}
+@media (min-width:700px) {
+  .verification-page .vp-section { padding-bottom:24px; }
+  .verification-page .vp-section + .vp-section { padding-top:24px; }
+  #market .verification-page h3 { font-size:22px; }
+  .verification-page .vp-status { font-size:17px; }
+  .verification-page .vp-form label span { font-size:17px; }
+  .verification-page .vp-count { font-size:15px; }
+  #market .verification-page .vp-privacy p { font-size:15px; }
+  #market .carbon-account.verification-page textarea.ds-input { min-height:132px; padding-inline:14px; }
+}
+
+/* Leave room for the list above the dock on landscape phones. */
+@media (max-height:480px) {
+  .carbon-account:is(.manage-offers,.availability,.profile-editor,.verification-page,.ac-detail) .ac-top { min-height:48px; }
+  .carbon-account:is(.manage-offers,.availability,.profile-editor,.verification-page,.ac-detail) .ac-hero { min-height:88px; }
+  .carbon-account:is(.manage-offers,.availability,.profile-editor,.verification-page,.ac-detail) .ac-who { padding-block:4px; }
+  .carbon-account:is(.manage-offers,.availability,.profile-editor,.verification-page,.ac-detail) .ac-art { height:84px; }
+  .carbon-account:is(.manage-offers,.availability,.profile-editor,.verification-page,.ac-detail) .ac-art img { width:82px; }
+}
+
+/* Focused account pages retain the same dock and disclosure buttons. */
+#market .carbon-account :is(.ac-back,.market-sign-out,.ac-panel,.ac-support,.device-confirm)[hidden] { display:none; }
+#market .carbon-account .ac-back { display:flex; gap:9px; align-items:center; min-height:44px; font-size:16px; font-weight:700; }
+#market .ac-detail .ac-wrap > :is(.ac-result,.ac-group:not(.ac-settings)) { display:none; }
+#market .ac-detail .ac-hero h2 { font-size:clamp(30px,8.6vw,46px); text-align:left; overflow-wrap:anywhere; }
+#market .ac-detail .ac-tag { font-size:17px; margin-top:8px; }
+.ac-detail .ac-art { flex-basis:31%; }
+#market .ac-detail .ac-settings {
+  display:flex; flex-direction:column; border-top:0; padding-top:0;
+}
+#market .ac-detail .ac-panel {
+  order:-1; display:grid; grid-template-columns:minmax(0,1fr); padding:18px 0; gap:12px; border:0;
+  border-bottom:1px solid #46464a; background:transparent; border-radius:0; overflow-wrap:anywhere;
+}
+#market .ac-detail .ac-panel [hidden] { display:none; }
+#market .ac-detail .ac-settings > .ac-row[aria-expanded=true] { display:none; }
+#market .ac-detail .ac-panel h3 { font-size:20px; line-height:1.22; letter-spacing:-.02em; }
+#market .ac-detail .ac-panel :is(p,small):not([role=alert]) { line-height:1.45; color:#c9c5be; }
+#market .ac-detail .ac-panel :is(.text-link,summary) { color:var(--yellow); min-height:44px; }
+#market .ac-detail .ac-panel :is(.device-list,.block-list)>div { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; }
+#market .ac-detail .device-list small { flex-basis:100%; }
+#market .ac-detail .device-confirm {
+  display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; border:1px solid var(--line);
+  padding:14px; border-radius:10px; background:#161719;
+}
+#market .device-confirm p { width:100%; }
+#market .ac-detail .device-confirm button { width:auto; }
+#market .ac-detail .ac-panel :is([role=alert],[role=status],.google-account):empty { display:none; }
+#market .ac-detail :is(.ac-private,.ac-route) { display:flex; align-items:flex-start; gap:12px; }
+#market .ac-detail .ac-private { padding:14px; background:#17181b; border-radius:10px; font-size:14px; }
+#market .ac-detail .ac-private svg { width:18px; margin-top:1px; }
+#market .ac-detail .ac-preferences h3 { margin-top:12px; }
+.ac-route { padding-block:14px; border-top:1px solid #454548; }
+.ac-route strong { font-size:17px; }
+.ac-route svg,.ac-private svg { flex:none; }
+.ac-route p,.ac-footnote { font-size:14px; margin-top:5px; }
+.ac-guidance,.ac-policy-list { display:grid; min-width:0; gap:8px; }
+.ac-guidance { margin-bottom:12px; }
+#market .ac-detail .ac-support-toggle { font-weight:750; color:var(--yellow); }
+.ac-policy-list a { border-bottom:1px solid #343539; }
+#market .ac-detail .ac-decisions li { padding:14px 0 4px; }
+@media(min-width:900px) {
+  .carbon-account.ac-detail .ac-wrap { max-width:1024px; }
+  #market .ac-detail .ac-settings {
+    display:grid; grid-template-columns:310px minmax(0,1fr); gap:2px 44px;
+    grid-template-rows:repeat(4,auto) 1fr; align-items:start; padding-top:26px;
+  }
+  #market .ac-detail .ac-settings > .ac-row { grid-column:1; padding:12px; border-radius:10px; }
+  #market .ac-detail .ac-settings > .ac-row[aria-expanded=true] { display:grid; background:#1b1c1e; color:var(--yellow); }
+  #market .ac-detail .ac-settings > .ac-row[aria-expanded=true] svg:last-child { transform:none; }
+  #market .ac-detail .ac-panel { grid-column:2; grid-row:1/6; padding:0 0 20px; border:0; }
+  #market .ac-detail .ac-settings:has(.ac-history) { grid-template-rows:repeat(5,auto) 1fr; }
+  #market .ac-detail .ac-history { grid-row:1/7; }
+  #market .ac-detail .ac-support { gap:14px; }
+}
+#market .ac-transactions { display:grid; gap:12px; list-style:none; padding:0; margin:0; }
+#market .ac-transactions li { display:grid; gap:8px; min-width:0; padding:16px; border:1px solid var(--line); border-radius:14px; background:#161719; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+#market .ac-amount { display:flex; gap:6px 12px; justify-content:space-between; flex-wrap:wrap; align-items:center; }
+#market .ac-amount strong { font-size:18px; }
+#market .ac-amount button { display:flex; align-items:center; gap:4px; }
+#market .ac-amount svg { height:16px; width:16px; }
+#market .ac-state { font-weight:700; color:var(--yellow); }
+@media(max-width:899px) {
+  #market .ac-detail .ac-settings:has(.ac-history:not([hidden])) > .ac-row { display:none; }
+}
+
+#market .ac-detail #ac-safety .sign-out-all {
+  padding:10px 14px; color:#ffaaa0; border-radius:10px; border:1px solid #794846;
+}
+#market .ac-detail .ac-panel summary { color:var(--ivory); font-size:18px; font-weight:700; }
+@media(min-width:900px) {
+  #market .ac-detail .ac-panel :is(p,small):not([role=alert]), #market .ac-detail .ac-hint { font-size:15px; color:#d5d3cd; }
+}

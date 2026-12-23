@@ -1,4 +1,6 @@
-use crate::{JSON, accounts, coaches, limits, live, payments, reports, response, training};
+use crate::{
+    JSON, accounts, coaches, limits, live, payments, player_profile, reports, response, training,
+};
 use hyper::{
     Body, Method, Request, Response, StatusCode,
     header::{COOKIE, RETRY_AFTER, SET_COOKIE},
@@ -245,11 +247,12 @@ async fn action(
     // Share the existing per-IP and per-session write budget.
     let bucket = match op {
         "booking_settings" | "waitlist_join" | "waitlist_leave" | "notices_seen" => "post",
-        "notices" => "read",
+        "notices" | "player_profile" | "support_decisions" => "read",
+        "player_profile_save" | "availability_save" => "post",
         "checkout_start" => "checkout",
         "checkout_confirm" | "checkout_fake" | "payout_request" | "staff_payout" => "post",
-        "checkout_status" | "staff_payouts" | "earnings" | "receipt" | "staff_recon"
-        | "staff_export" => "read",
+        "checkout_status" | "staff_payouts" | "earnings" | "receipt" | "payment_history"
+        | "staff_recon" | "staff_export" => "read",
         "staff_reconcile" => "post",
         "staff_payment" | "staff_dispute_chat" | "staff_pro_review" | "staff_verify"
         | "staff_listing" | "staff_resolve" | "staff_suspend" | "staff_unsuspend" => "post",
@@ -303,7 +306,36 @@ async fn action(
         return Ok(payments::decorate(db, op, None, &body, data).await?);
     }
     if op == "me" {
-        return Ok(json!(actor.map(|(_, user)| user)));
+        let Some((id, user)) = actor else {
+            return Ok(Value::Null);
+        };
+        // Owner-only presentation hints. Do not load a full booking history for a dashboard link.
+        let mut me = json!(user);
+        let (mascot, pro, inbox): (Option<String>, bool, bool) = sqlx::query_as(&format!(
+            "SELECT (SELECT mascot FROM player_profiles WHERE account_id=$1),
+             EXISTS (SELECT 1 FROM coach_profiles WHERE account_id=$1 AND pro_status='approved'),
+             CASE WHEN $3 THEN {} ELSE false END",
+            crate::teammates::INBOX_ACTIVITY
+        ))
+        .bind(id)
+        .bind(now - crate::teammates::EXPIRY)
+        .bind(user.adult)
+        .fetch_one(db)
+        .await
+        .map_err(|_| DB_ERROR)?;
+        if let Some(mascot) = mascot {
+            me["mascot"] = mascot.into();
+        }
+        if pro {
+            me["pro"] = true.into();
+        }
+        if inbox {
+            me["inboxActivity"] = true.into();
+        }
+        if user.adult && payments::payments_mode() != payments::Mode::Off {
+            me["payments"] = payments::mode().into();
+        }
+        return Ok(me);
     }
     if op == "google_start" {
         let _permit = HASHERS
@@ -317,6 +349,10 @@ async fn action(
     if op == "google_finish" {
         let actor = actor.as_ref().map(|(id, _)| (id.as_str(), token));
         return crate::google::finish(db, &body, actor, native, now).await;
+    }
+    if op == "explore_posts" {
+        let viewer = actor.as_ref().map(|(id, _)| id.as_str());
+        return Ok(crate::teammates::explore_posts(db, viewer, &body, now).await?);
     }
     if op == "games" {
         return Ok(crate::teammates::games(db).await?);
@@ -353,6 +389,7 @@ async fn action(
     if payments::payments_mode() != payments::Mode::Off {
         match op {
             "earnings" => return Ok(payments::records::earnings(db, &id, &body, now).await?),
+            "payment_history" => return Ok(payments::records::history(db, &id, &body).await?),
             "receipt" => {
                 return Ok(
                     payments::records::receipt(db, &id, &body, crate::staff::web(headers)).await?,
@@ -380,8 +417,20 @@ async fn action(
         account_limit(&id, now, true)?;
     }
     let name = user.username;
+    if op == "availability_save" {
+        return Ok(coaches::save_availability(db, &id, &name, &body, now).await?);
+    }
     if op == "export" {
         return Ok(accounts::export(db, &id, &body).await?);
+    }
+    if op == "support_decisions" {
+        return Ok(crate::staff::support_decisions(db, &id, &body).await?);
+    }
+    if op == "player_profile" {
+        return Ok(player_profile::get(db, &id, &name).await?);
+    }
+    if op == "player_profile_save" {
+        return Ok(player_profile::save(db, &id, &name, &body).await?);
     }
     if matches!(
         op,

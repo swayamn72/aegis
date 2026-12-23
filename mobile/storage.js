@@ -85,7 +85,7 @@ export async function marketAPI(action,input={}) {
     withSession(bearer=>marketRequest(action,body,bearer),action))
     .catch(()=>{throw new Error('Could not reach the marketplace.');});
   if (action==='logout' && status===401 && !token) return {};
-  if(status!==200) throw new Error(data?.error || 'Could not reach the marketplace.');
+  if(status!==200) throw Object.assign(new Error(data?.error || 'Could not reach the marketplace.'),{status});
   if (typeof data?.token==='string') {
     generation++;
     await setSession(data);

@@ -1,8 +1,25 @@
-.checkout { overflow: auto; overscroll-behavior: contain; }
-.checkout-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); font-variant-numeric: tabular-nums; }
-.checkout-total { border-top: 1px solid var(--border); padding-top: var(--s3); font-size: var(--fs-lg); }
-.checkout a { display: inline-flex; align-items: center; min-height: var(--tap); color: var(--accent-soft); }
-.checkout-live { color: var(--gold); font-size: var(--fs-sm); }
-.checkout-live:empty, .checkout .ds-error:empty { display: none; }
-.checkout .ds-card { background: var(--raised); }
-.checkout button { min-height: var(--tap); }
+/* The frame, palette and buttons come from .pay-sheet in coach-tools.css. */
+#market .checkout :is(.checkout-item, .checkout-bill, .checkout-terms, .checkout-fake) {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0;
+}
+#market .checkout .checkout-item > strong { font-size: 20px; font-weight: 750; line-height: 1.25; }
+#market .checkout .checkout-item > span { color: var(--text-2); font-size: 15px; }
+#market .checkout .checkout-when {
+  display: flex; align-items: flex-start; gap: 9px; margin-top: 4px; color: var(--text); font-size: 15px; line-height: 20px; font-variant-numeric: tabular-nums;
+}
+.checkout-when svg { width: 20px; height: 20px; }
+.checkout-when span { min-width: 0; }
+#market .checkout .checkout-bill { gap: 8px; padding-block: 14px; border-block: 1px solid var(--border); }
+.checkout-row { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; font-variant-numeric: tabular-nums; }
+.checkout-row strong { flex: none; font-weight: 600; }
+.checkout-total { margin-top: 4px; padding-top: 12px; border-top: 1px dashed var(--field); font-size: 22px; font-weight: 750; }
+.checkout-total strong { font-weight: 750; }
+#market .checkout .checkout-terms { gap: 10px; }
+#market .checkout .checkout-terms p { font-size: 14px; line-height: 1.5; }
+#market .checkout .checkout-terms a {
+  display: inline-flex; align-items: center; justify-self: start; min-height: var(--tap);
+  color: var(--text); font-size: 15px; text-decoration: underline; text-underline-offset: 4px;
+}
+#market .checkout .checkout-live { color: var(--gold); font-size: 15px; font-weight: 600; line-height: 1.4; }
+#market .checkout .checkout-fake { gap: 10px; }
+#market .checkout .checkout-fake h3 { font-size: 18px; font-weight: 750; }

@@ -216,9 +216,18 @@ try {
   assert.equal(team.notification.title,'New teammate request');
   assert.equal(team.data.open,'teammates');
   assert.ok(!JSON.stringify(team).includes('secret'));
+  const senderBrowser=browser();
+  await other('push_register',senderBrowser.device);
   await player('team_respond',{id:invite.id,status:'accepted'});
+  const connected=senderBrowser.open((await next(senderBrowser.name)).body);
+  assert.equal(connected.title,'Teammate request accepted');
+  assert.equal(connected.open,'team_chats');
+  await other('push_unregister',{token:senderBrowser.device.token});
   await other('team_post',{id:invite.id,text:'secret hello'});
-  assert.equal(await title(),'New message');
+  const reply=JSON.parse((await next(phone)).body).message;
+  assert.equal(reply.notification.title,'New message');
+  assert.equal(reply.data.open,'team_chats');
+  assert.ok(!JSON.stringify(reply).includes('secret hello'));
 
   // Signing out ends alerts on that device, on phones and in browsers.
   inbox=[];

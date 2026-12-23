@@ -7,7 +7,7 @@ const url=new URL(process.env.DATABASE_URL);
 assert.match(url.pathname,/^\/aegis_check_[a-f0-9]{32}$/);
 const base='http://127.0.0.1:4198';
 const admin=(...args)=>{
-  const out=execFileSync('target/debug/aegis.exe',args,{stdio:'pipe',encoding:'utf8'});
+  const out=execFileSync(process.env.AEGIS_TEST_BIN ?? 'target/debug/aegis.exe',args,{stdio:'pipe',encoding:'utf8'});
   const start=out.search(/^[[{]/m);
   return start<0?out:JSON.parse(out.slice(start));
 };
@@ -114,12 +114,12 @@ const pack=await seller.api('offer',{...offer,kind:'match_pack'});
 await staff('staff_pro_review',{username,decision:'reject',note:'Review '+run});
 assert.equal((await seller.api('mine')).offers.find(x=>x.id===pack.id).active,false);
 for (const verified of [true,false]) {
-  await staff('staff_verify',{username,verified});
+  await staff('staff_verify',{username,verified,note:'Badge review '+run});
   assert.equal((await visible()).verified,verified);
 }
 assert.equal(psql("SELECT count(*) FROM verification_log WHERE account_id='"+coachId+"'"),'2');
 for (const hidden of [true,false]) {
-  await staff('staff_listing',{username,hidden});
+  await staff('staff_listing',{username,hidden,note:'Listing review '+run});
   assert.equal(Boolean(await visible()),!hidden);
 }
 
@@ -186,7 +186,8 @@ for (const id of [pending,reverse.id]) assert.equal(orders.find(r=>r.id===id).st
 assert.equal(orders.find(r=>r.id===accepted).status,'accepted');
 assert.equal(psql("SELECT count(*) FROM reserved_slots WHERE request_id IN ('"+pending+"','"+reverse.id+"')"),'0');
 assert.equal(psql("SELECT count(*) FROM offers WHERE seller='"+coachId+"' AND active"),'0');
-await staff('staff_unsuspend',{username});
+await staff('staff_unsuspend',{username},400);
+await staff('staff_unsuspend',{username,note:'Appeal reviewed '+run});
 await seller.api('login',seller.login);
 await client()('refresh',{refreshToken:mobile.refreshToken},401,native);
 assert.equal((await staff('staff_account',{username})).reason,null);
@@ -199,6 +200,10 @@ psql(`INSERT INTO staff_actions(staff_name,action,detail,at)
   SELECT 'cli','game-show','${run}',${hour} FROM generate_series(1,51)`);
 assert.equal((await pages('staff_log','actions',50)).filter(x=>x.detail===run && x.action==='game-show').length,51);
 const history=await log();
+assert.equal(history.find(x=>x.action==='unsuspend').detail,'Appeal reviewed '+run);
+assert.equal(history.find(x=>x.action==='suspend').detail,suspend.reason);
+assert.equal(history.find(x=>x.action==='unverify').detail,'Badge review '+run);
+assert.equal(history.find(x=>x.action==='approve').detail,'Listing review '+run);
 for (const action of ['staff-add','staff-remove']) assert.ok(history.some(x=>x.action===action && x.staff_name==='cli'));
 for (const action of ['pro-approve','pro-reject','verify','unverify','reject','approve','resolve','suspend','unsuspend']) {
   assert.ok(history.some(x=>x.action===action && x.staff_name===owner.username && x.target_name===username),action);

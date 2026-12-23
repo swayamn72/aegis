@@ -27,11 +27,12 @@ pub(crate) const SUSPENDED: (u16, &str) = (403, "This account is suspended. Cont
 pub(crate) const SIGN_IN: (u16, &str) = (401, "Sign in to continue.");
 const BAD_BIRTH_DATE: (u16, &str) = (400, "Enter a valid date of birth.");
 /// The Terms and Privacy notice version shown at sign-up (web/terms.html, web/privacy.html).
-pub const TERMS_VERSION: &str = "2026-12-21";
+pub const TERMS_VERSION: &str = "2026-12-23";
 pub(crate) const NEED_TERMS: (u16, &str) = (
     400,
     "Agree to the Terms and Privacy notice to create an account.",
 );
+const BAD_EMAIL: (u16, &str) = (400, "Enter a valid email address.");
 const UNDERAGE: (u16, &str) = (403, "Aegis accounts are for players 18 and older.");
 
 #[derive(serde::Serialize)]
@@ -98,13 +99,121 @@ fn name_hash(key: &str) -> Vec<u8> {
     Sha256::digest(key.to_ascii_lowercase()).to_vec()
 }
 
-pub fn attempt_key<'a>(op: &str, name: &'a str, body: &Value) -> std::borrow::Cow<'a, str> {
-    if op == "refresh" {
-        // Use the login IP and name buckets without retaining a token or trusting a supplied name.
-        let digest = token_hash(body["refreshToken"].as_str().unwrap_or_default());
-        return hex::encode(&digest[..10]).into();
+/// The lowercase form of a common ASCII email address, or None if it isn't one.
+fn normalize_email(text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.len() > 254 {
+        return None;
     }
-    name.into()
+    let (local, domain) = text.rsplit_once('@')?;
+    let local_ok = local.len() <= 64
+        && local.split('.').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-/=?^_`{|}~".contains(&b))
+        });
+    let domain_ok = domain.split('.').all(|label| {
+        (1..=63).contains(&label.len())
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    });
+    let (_, tld) = domain.rsplit_once('.')?;
+    let tld_ok = tld.len() >= 2 && tld.as_bytes()[0].is_ascii_alphabetic();
+    (local_ok && domain_ok && tld_ok).then(|| text.to_ascii_lowercase())
+}
+
+/// Lookup digest of a normalized address. The prefix keeps it unlike any other stored hash.
+fn email_hash(normalized: &str) -> Vec<u8> {
+    Sha256::new()
+        .chain_update(b"aegis:email-login:v1\0")
+        .chain_update(normalized)
+        .finalize()
+        .to_vec()
+}
+
+/// The optional sign-up email as a digest. Older clients omit it.
+fn signup_email(body: &Value) -> Result<Option<Vec<u8>>, (u16, &'static str)> {
+    match &body["email"] {
+        Value::Null => Ok(None),
+        email => email
+            .as_str()
+            .and_then(normalize_email)
+            .map(|email| Some(email_hash(&email)))
+            .ok_or(BAD_EMAIL),
+    }
+}
+
+/// What the owner typed to sign in or recover: a username or an email.
+fn identifier(body: &Value) -> &str {
+    let field = |name: &str| body[name].as_str().unwrap_or_default().trim();
+    match field("username") {
+        "" => field("email"),
+        name => name,
+    }
+}
+
+pub fn attempt_key<'a>(op: &str, name: &'a str, body: &Value) -> std::borrow::Cow<'a, str> {
+    match op {
+        "refresh" => {
+            // Use the login IP and name buckets without retaining a token or trusting a supplied name.
+            let digest = token_hash(body["refreshToken"].as_str().unwrap_or_default());
+            hex::encode(&digest[..10]).into()
+        }
+        "login" | "recover" => {
+            let name = identifier(body);
+            // Never keep an address in the limiter. The digest prefix has the shape of a username.
+            match normalize_email(name) {
+                Some(email) => hex::encode(&email_hash(&email)[..10]).into(),
+                None => name.to_owned().into(),
+            }
+        }
+        _ => name.into(),
+    }
+}
+
+/// The account a sign-in name points to, if any, and its throttle bucket.
+struct Target {
+    id: Option<String>,
+    key: String,
+}
+
+/// Usernames cannot contain '@', so the two kinds of name never overlap. Both share the
+/// account's username bucket. Unknown emails get their own bucket and lock the same way.
+/// Later steps use the account id, which is never reused, so a name freed and taken again
+/// in the meantime cannot switch accounts.
+async fn find_target(db: &PgPool, name: &str) -> Result<Option<Target>, (u16, &'static str)> {
+    if valid_username(name) {
+        let key = name.to_ascii_lowercase();
+        let id = sqlx::query_scalar("SELECT id FROM account_users WHERE username_key=$1")
+            .bind(&key)
+            .fetch_optional(db)
+            .await
+            .map_err(|_| FAILED)?;
+        return Ok(Some(Target { id, key }));
+    }
+    let Some(email) = normalize_email(name) else {
+        return Ok(None);
+    };
+    let digest = email_hash(&email);
+    let found: Option<(String, String)> = sqlx::query_as(
+        "SELECT u.id, u.username_key FROM account_emails e JOIN account_users u ON u.id=e.account_id
+         WHERE e.email_hash=$1 AND u.username_key IS NOT NULL",
+    )
+    .bind(&digest)
+    .fetch_optional(db)
+    .await
+    .map_err(|_| FAILED)?;
+    Ok(Some(match found {
+        Some((id, key)) => Target { id: Some(id), key },
+        None => Target {
+            id: None,
+            key: format!("email:{}", hex::encode(digest)),
+        },
+    }))
 }
 
 pub(crate) struct Device {
@@ -138,16 +247,20 @@ pub async fn sign_in(
     native: bool,
     now: i64,
 ) -> Result<Value, ActionError> {
-    let name = body["username"].as_str().unwrap_or_default().trim();
+    let name = identifier(body);
     let password = body["password"].as_str().unwrap_or_default();
     let device = device(native, body, now);
     match op {
         "register" => {
+            // An email never stands in for the public username here.
+            let name = body["username"].as_str().unwrap_or_default();
             let birth = body["birthDate"].as_str().unwrap_or_default();
             if body["acceptTerms"] != Value::Bool(true) {
                 return Err(NEED_TERMS.into());
             }
-            Ok(register(db, name, password, birth, device, None, now).await?)
+            let email = signup_email(body)?;
+            let extra = email.as_deref().map(SignIn::Email);
+            Ok(create_account(db, name, password, birth, device, extra, now).await?)
         }
         "recover" => {
             let code = body["code"].as_str().unwrap_or_default();
@@ -167,6 +280,26 @@ pub(crate) async fn register(
     birth: &str,
     device: Option<Device>,
     google: Option<&[u8]>,
+    now: i64,
+) -> Outcome {
+    let extra = google.map(SignIn::Google);
+    create_account(db, username, password, birth, device, extra, now).await
+}
+
+/// A second way to sign in, set at sign-up. A Google account never gets an email name,
+/// and an email name never links Google.
+enum SignIn<'a> {
+    Google(&'a [u8]),
+    Email(&'a [u8]),
+}
+
+async fn create_account(
+    db: &PgPool,
+    username: &str,
+    password: &str,
+    birth: &str,
+    device: Option<Device>,
+    extra: Option<SignIn<'_>>,
     now: i64,
 ) -> Outcome {
     require_adult(birth, now)?;
@@ -207,24 +340,43 @@ pub(crate) async fn register(
     if added == 0 || held {
         return Err((409, "That username is taken."));
     }
-    if let Some(sub) = google {
-        let linked = sqlx::query(
-            "INSERT INTO account_google (account_id, sub_hash, linked_at, password_unset)
-             VALUES ($1,$2,$3,true) ON CONFLICT DO NOTHING",
-        )
-        .bind(&id)
-        .bind(sub)
-        .bind(now)
-        .execute(&mut *tx)
-        .await
-        .map_err(|_| FAILED)?
-        .rows_affected();
-        if linked == 0 {
-            return Err((
-                409,
-                "This Google account already has an Aegis account. Sign in with Google instead.",
-            ));
+    match extra {
+        Some(SignIn::Google(sub)) => {
+            let linked = sqlx::query(
+                "INSERT INTO account_google (account_id, sub_hash, linked_at, password_unset)
+                 VALUES ($1,$2,$3,true) ON CONFLICT DO NOTHING",
+            )
+            .bind(&id)
+            .bind(sub)
+            .bind(now)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| FAILED)?
+            .rows_affected();
+            if linked == 0 {
+                return Err((
+                    409,
+                    "This Google account already has an Aegis account. Sign in with Google instead.",
+                ));
+            }
         }
+        Some(SignIn::Email(digest)) => {
+            // Waits for a racing sign-up or deletion that holds the same address.
+            let added = sqlx::query(
+                "INSERT INTO account_emails (email_hash, account_id) VALUES ($1,$2)
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(digest)
+            .bind(&id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| FAILED)?
+            .rows_affected();
+            if added == 0 {
+                return Err((409, "That email can't be used. Try another or sign in."));
+            }
+        }
+        None => {}
     }
     let user = user_info(username.to_owned(), false, true);
     let mut data = session(&mut tx, &id, user, device, now).await?;
@@ -248,26 +400,25 @@ pub async fn confirm_age(db: &PgPool, id: &str, birth: &str, now: i64) -> Outcom
 
 async fn login(
     db: &PgPool,
-    username: &str,
+    name: &str,
     password: &str,
     device: Option<Device>,
     now: i64,
 ) -> Result<Value, ActionError> {
-    let username = username.trim();
-    if !valid_username(username) || password.chars().count() > 128 {
+    if password.chars().count() > 128 {
         return Err(WRONG_LOGIN.into());
     }
-    let key = username.to_ascii_lowercase();
+    let Target { id, key } = find_target(db, name).await?.ok_or(WRONG_LOGIN)?;
     // Charge the attempt before hashing so parallel guesses cannot slip past the lock.
     check_attempt(db, &key, now).await?;
 
     let stored: Option<String> =
-        sqlx::query_scalar("SELECT password_hash FROM account_users WHERE username_key=$1")
-            .bind(&key)
+        sqlx::query_scalar("SELECT password_hash FROM account_users WHERE id=$1")
+            .bind(&id)
             .fetch_optional(db)
             .await
             .map_err(|_| FAILED)?;
-    // Unknown usernames still pay for a verify so timing does not reveal which accounts exist.
+    // Unknown names still pay for a verify so timing does not reveal which accounts exist.
     if !verify_password(password, stored.clone()).await? {
         prune_failures(db, now).await?;
         return Err(WRONG_LOGIN.into());
@@ -276,9 +427,9 @@ async fn login(
     let mut tx = db.begin().await.map_err(|_| FAILED)?;
     let (id, name, verified, adult, suspended): (String, String, bool, bool, bool) = sqlx::query_as(
         "SELECT id, username, verified, adult_confirmed_at IS NOT NULL, suspended_at IS NOT NULL FROM account_users
-         WHERE username_key=$1 AND password_hash=$2 FOR UPDATE",
+         WHERE id=$1 AND password_hash=$2 FOR UPDATE",
     )
-    .bind(&key)
+    .bind(id)
     .bind(stored)
     .fetch_optional(&mut *tx)
     .await
@@ -334,19 +485,16 @@ pub(crate) async fn issue_codes(db: &mut PgConnection, id: &str, now: i64) -> Ou
 
 async fn recover(
     db: &PgPool,
-    username: &str,
+    name: &str,
     code: &str,
     password: &str,
     device: Option<Device>,
     now: i64,
 ) -> Result<Value, ActionError> {
-    if !valid_username(username) {
-        return Err(WRONG_CODE.into());
-    }
+    let Target { id, key } = find_target(db, name).await?.ok_or(WRONG_CODE)?;
     if !(10..=128).contains(&password.chars().count()) {
         return Err((400, "Passwords need 10-128 characters.").into());
     }
-    let key = username.to_ascii_lowercase();
     check_attempt(db, &key, now).await?;
     // Identical Argon2 work and lookup for wrong codes, unknown names and held names.
     let hash = hash_password(password).await?;
@@ -355,9 +503,9 @@ async fn recover(
     let account: Option<(String, String, bool, bool, bool)> = sqlx::query_as(
         "SELECT u.id, u.username, u.verified, u.adult_confirmed_at IS NOT NULL, u.suspended_at IS NOT NULL
          FROM account_users u JOIN account_recovery_codes c ON c.account_id=u.id
-         WHERE u.username_key=$1 AND c.code_hash=$2 AND c.used_at IS NULL FOR UPDATE OF u",
+         WHERE u.id=$1 AND c.code_hash=$2 AND c.used_at IS NULL FOR UPDATE OF u",
     )
-    .bind(&key)
+    .bind(id)
     .bind(&digest)
     .fetch_optional(&mut *tx)
     .await
@@ -684,6 +832,8 @@ pub async fn export(db: &PgPool, id: &str, body: &Value) -> Outcome {
                          'created',max(created)) FROM account_recovery_codes WHERE account_id=u.id),
             'coach', (SELECT to_jsonb(p) FROM coach_profiles p WHERE p.account_id=u.id),
             'player_card', (SELECT to_jsonb(c) - 'account_id' FROM player_cards c WHERE c.account_id=u.id),
+            'player_profile', (SELECT jsonb_build_object('mascot',mascot,'games',games)
+                FROM player_profiles WHERE account_id=u.id),
             'usage', (SELECT jsonb_build_object('day',day,'calls',calls,'threads',threads) FROM ai_usage WHERE actor=u.id))
          FROM account_users u WHERE u.id=$1 AND u.username_key IS NOT NULL",
     )
@@ -1255,6 +1405,104 @@ mod tests {
         assert_eq!(name_hash("Ace_01"), name_hash("ace_01"));
         assert_ne!(name_hash("Ace_01"), name_hash("Ace_02"));
         assert!(!valid_username("Deleted account"));
+    }
+
+    #[test]
+    fn emails_are_normalized_and_bounded() {
+        for (text, email) in [
+            (
+                " Ace.Player+game@Example.COM ",
+                "ace.player+game@example.com",
+            ),
+            ("a@b.co", "a@b.co"),
+            ("o'neil_1@mail.xn--p1ai", "o'neil_1@mail.xn--p1ai"),
+        ] {
+            assert_eq!(normalize_email(text).as_deref(), Some(email));
+        }
+        for bad in [
+            "",
+            "Ace_Player",
+            "@example.com",
+            "ace@",
+            "ace@example",
+            "ace@example.c",
+            "ace@example.123",
+            "ace@example.com.",
+            "ace@.example.com",
+            "ace@-example.com",
+            "ace@example-.com",
+            "ace@exa_mple.com",
+            ".ace@example.com",
+            "ace.@example.com",
+            "a..ce@example.com",
+            "a ce@example.com",
+            "ace@one@example.com",
+            "\"ace\"@example.com",
+            "ace\0@example.com",
+            "äce@example.com",
+            "ace@exämple.com",
+        ] {
+            assert_eq!(normalize_email(bad), None, "{bad}");
+        }
+        assert!(normalize_email(&format!("{}@example.com", "a".repeat(64))).is_some());
+        assert!(normalize_email(&format!("{}@example.com", "a".repeat(65))).is_none());
+        // 254 characters pass and 255 do not.
+        let domain = format!("{0}.{0}.{0}.com", "d".repeat(61));
+        let local = "a".repeat(64);
+        assert_eq!(format!("{local}@{domain}").len(), 254);
+        assert!(normalize_email(&format!("{local}@{domain}")).is_some());
+        assert!(normalize_email(&format!("{local}@d{domain}")).is_none());
+    }
+
+    #[test]
+    fn email_digests_are_domain_separated() {
+        let digest = email_hash("ace@example.com");
+        assert_eq!(digest.len(), 32);
+        assert_ne!(digest, token_hash("ace@example.com"));
+        assert_ne!(digest, name_hash("ace@example.com"));
+        assert_ne!(digest, email_hash("bob@example.com"));
+    }
+
+    #[test]
+    fn signup_email_is_optional_but_strict() {
+        assert_eq!(signup_email(&json!({"username":"Ace"})), Ok(None));
+        assert_eq!(signup_email(&json!({"email":null})), Ok(None));
+        for bad in [json!(""), json!("Ace"), json!(1), json!(["a@b.co"])] {
+            assert_eq!(signup_email(&json!({"email":bad})), Err(BAD_EMAIL));
+        }
+        assert_eq!(
+            signup_email(&json!({"email":" ACE@Example.com"})),
+            Ok(Some(email_hash("ace@example.com")))
+        );
+    }
+
+    #[test]
+    fn username_field_wins_over_email_field() {
+        let email = "ace@example.com";
+        assert_eq!(
+            identifier(&json!({"username":" Ace ","email":email})),
+            "Ace"
+        );
+        assert_eq!(identifier(&json!({"username":email})), email);
+        assert_eq!(identifier(&json!({"email":email})), email);
+        assert_eq!(identifier(&json!({"username":" ","email":email})), email);
+        assert_eq!(identifier(&json!({})), "");
+    }
+
+    #[test]
+    fn limiter_keys_never_contain_an_email() {
+        for op in ["login", "recover"] {
+            let key = |body: Value| {
+                let name = body["username"].as_str().unwrap_or_default().trim();
+                attempt_key(op, name, &body).into_owned()
+            };
+            let typed = key(json!({"username":" Ace@Example.com "}));
+            assert_eq!(typed, key(json!({"email":"ace@example.com"})));
+            // limits::check only counts names shaped like a username.
+            assert!(valid_username(&typed));
+            assert_ne!(typed, key(json!({"username":"bob@example.com"})));
+            assert_eq!(key(json!({"username":"Ace"})), "Ace");
+        }
     }
 
     #[test]

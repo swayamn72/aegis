@@ -1,0 +1,175 @@
+/* Sign in, create account and password recovery.
+   The doubled class outranks the shared account form rules in any load order. */
+#market .carbon-signin.account-form {
+  --si-ink: #07080a;
+  --si-ivory: #f4efe4;
+  --si-muted: #aaa8a3;
+  --si-line: rgb(245 241 232 / .4);
+  --si-field: #121315;
+  --si-edge: #77767a;
+  --si-yellow: #ffe81a;
+  --si-side: clamp(16px, 4.85vw, 24px);
+  --si-left: max(var(--si-side), var(--safe-left));
+  --si-right: max(var(--si-side), var(--safe-right));
+  display: flex; flex-direction: column; gap: 0;
+  width: 100%; max-width: none; margin: 0;
+  padding: 0 var(--si-right) calc(var(--nav-space, 0px) + 20px) var(--si-left);
+  overflow-x: clip;
+  border: 0; border-radius: 0;
+  background: var(--si-ink); color: var(--si-ivory);
+}
+#home.browsing #market .carbon-signin.account-form { min-height: 100svh; padding-top: var(--safe-top); }
+#market .carbon-signin.account-form :focus-visible { outline: 2px solid var(--si-yellow); outline-offset: 3px; }
+#market .carbon-signin.account-form button:disabled { opacity: 1; cursor: progress; }
+#market .carbon-signin.account-form .si-icon {
+  width: 26px; height: 26px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+#market .carbon-signin.account-form .si-hidden {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+
+/* Header */
+#market .carbon-signin.account-form .si-top {
+  display: flex; align-items: center; justify-content: space-between; flex: none;
+  height: 64px; border-bottom: 1px solid var(--si-line);
+}
+#market .carbon-signin.account-form .si-logo { width: 100px; margin-left: 4px; aspect-ratio: 3.15; overflow: hidden; }
+#market .carbon-signin.account-form .si-logo img { display: block; width: 117%; transform: translate(-7%, -33.1%); }
+#market .carbon-signin.account-form .si-close { width: 44px; height: 44px; margin-right: -10px; }
+
+/* Hero. Sized from its own width, so the composition stays the same everywhere. */
+#market .carbon-signin.account-form .si-hero { container-type: inline-size; min-width: 0; }
+#market .carbon-signin.account-form .si-stage {
+  position: relative; isolation: isolate; display: flex; align-items: center; height: 59.5cqi;
+}
+#market .carbon-signin.account-form .si-stage::before {
+  content: ""; position: absolute; z-index: -2; inset: 0 -5cqi -4cqi 32%; pointer-events: none;
+  background: repeating-linear-gradient(135deg, rgb(255 255 255 / .045) 0 1px, transparent 1px 6px);
+  mask-image: radial-gradient(closest-side, #000, transparent);
+}
+#market .carbon-signin.account-form h2 {
+  margin: 0; padding-left: 1.6cqi; color: var(--si-ivory); text-align: left; text-transform: uppercase; white-space: nowrap;
+  font: italic 800 15.8cqi/.86 "Barlow Condensed", "Arial Narrow", var(--font); letter-spacing: 0;
+}
+#market .carbon-signin.account-form h2:focus { outline: none; }
+#market .carbon-signin.account-form h2 span { display: block; }
+#market .carbon-signin.account-form[data-mode=recover] h2 { font-size: 14.2cqi; }
+#market .carbon-signin.account-form .si-art {
+  position: absolute; z-index: -1; top: 4cqi; right: -4.6cqi; width: 54cqi; aspect-ratio: 190 / 160; pointer-events: none;
+}
+#market .carbon-signin.account-form .si-mark {
+  position: absolute; inset: 0 0 auto; display: block; width: 100%; height: auto; overflow: visible;
+  fill: #18191b; stroke: rgb(255 255 255 / .13); stroke-width: 1.5;
+  mask-image: linear-gradient(200deg, #000 35%, rgb(0 0 0 / .6));
+}
+#market .carbon-signin.account-form .si-art img { position: absolute; left: 12.6%; top: 13.9%; width: 79.5%; height: auto; }
+
+/* Google */
+#market .carbon-signin.account-form .google-signin { display: block; }
+#market .carbon-signin.account-form .si-google-button {
+  gap: 18px; width: 100%; min-height: 51px; padding: 0 12px;
+  border: 1px solid var(--si-edge); border-radius: 9px; background: #18191b;
+  color: #fff; font-size: 17px; font-weight: 600;
+}
+#market .carbon-signin.account-form .si-google { width: 25px; height: 25px; flex: none; }
+#market .carbon-signin.account-form .google-signin .si-error { margin-top: 10px; text-align: center; }
+#market .carbon-signin.account-form .si-or {
+  display: flex; align-items: center; gap: 14px; height: 61px; color: var(--si-muted); font-size: 16px; line-height: 1;
+}
+#market .carbon-signin.account-form .si-or::before,
+#market .carbon-signin.account-form .si-or::after { content: ""; flex: 1; border-top: 1px solid var(--si-line); }
+
+/* Form */
+#market .carbon-signin.account-form form { display: flex; flex-direction: column; gap: 15px; }
+#market .carbon-signin.account-form .si-field { position: relative; }
+#market .carbon-signin.account-form .si-field label { display: block; }
+#market .carbon-signin.account-form .si-field label .si-icon {
+  position: absolute; z-index: 1; left: 16px; top: 50%; transform: translateY(-50%); pointer-events: none;
+}
+#market .carbon-signin.account-form :is(.si-field, .si-birth) input:not([type=checkbox]) {
+  display: block; width: 100%; height: 51px; min-height: 0; margin: 0; padding: 0 16px 0 58px;
+  border: 1px solid var(--si-edge); border-radius: 9px; background: var(--si-field);
+  color: var(--si-ivory); font: 400 17px/1.3 var(--font); text-overflow: ellipsis;
+}
+#market .carbon-signin.account-form .si-field.secret input:not([type=checkbox]) { padding-right: 56px; }
+#market .carbon-signin.account-form .si-birth input:not([type=checkbox]) { margin-top: 8px; padding-left: 16px; }
+#market .carbon-signin.account-form :is(.si-field, .si-birth) input:not([type=checkbox]):focus {
+  outline: 2px solid var(--si-yellow); outline-offset: 1px; border-color: var(--si-edge);
+}
+#market .carbon-signin.account-form :is(.si-field, .si-birth) input[aria-invalid]:not([type=checkbox]) { border-color: var(--error); outline-color: var(--error); }
+#market .carbon-signin.account-form input::placeholder { color: var(--si-muted); opacity: 1; }
+#market .carbon-signin.account-form input:autofill {
+  -webkit-text-fill-color: var(--si-ivory); caret-color: var(--si-ivory); box-shadow: inset 0 0 0 60px #1b1c1f;
+}
+#market .carbon-signin.account-form input::-ms-reveal { display: none; }
+#market .carbon-signin.account-form .si-reveal { position: absolute; right: 6px; top: 50%; width: 44px; height: 44px; margin-top: -22px; }
+#market .carbon-signin.account-form .si-reveal .si-icon { width: 23px; height: 23px; }
+#market .carbon-signin.account-form .si-reveal:focus-visible { outline-offset: -4px; }
+#market .carbon-signin.account-form .si-forgot {
+  align-self: flex-end; margin: -13px 0 -5px; color: var(--si-yellow); font-size: 15.5px; font-weight: 600;
+}
+#market .carbon-signin.account-form :is(#si-hint, #birth-hint) { color: var(--si-muted); font-size: 14px; line-height: 1.45; text-align: left; }
+#market .carbon-signin.account-form .si-birth { display: grid; gap: 8px; }
+#market .carbon-signin.account-form .si-birth > label { font-weight: 600; }
+#market .carbon-signin.account-form .terms-consent {
+  display: flex; align-items: flex-start; gap: 12px; margin-top: 4px; padding-block: 6px;
+  color: var(--si-ivory); font-weight: 400; line-height: 1.45; cursor: pointer;
+}
+#market .carbon-signin.account-form .terms-consent input {
+  width: 22px; height: 22px; min-height: 0; margin: 0; padding: 0; flex: none; accent-color: var(--si-yellow);
+}
+#market .carbon-signin.account-form .terms-consent input[aria-invalid] { outline: 2px solid var(--error); outline-offset: 2px; }
+#market .carbon-signin.account-form .terms-consent a { color: var(--si-yellow); }
+#market .carbon-signin.account-form .si-error { color: #ff8b85; line-height: 1.4; }
+#market .carbon-signin.account-form .primary {
+  width: 100%; min-height: 52px; padding: 0 16px; border: 0; border-radius: 9px;
+  background: var(--si-ivory); color: #050506; font-size: 21px; font-weight: 750; letter-spacing: -.01em;
+  transition: background var(--fast) var(--ease), transform var(--fast) var(--ease);
+}
+#market .carbon-signin.account-form .primary:active:enabled { transform: scale(.985); }
+#market .carbon-signin.account-form .primary:disabled { background: #cbc7be; }
+
+/* Below the form */
+#market .carbon-signin.account-form .si-switch {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 0 8px;
+  padding: 10px 0 24px; color: var(--si-ivory); font-size: 15.5px;
+}
+#market .carbon-signin.account-form .si-switch button { color: var(--si-yellow); font-size: inherit; font-weight: 600; }
+#market .carbon-signin.account-form .si-guest { display: flex; justify-content: center; padding-top: 13px; border-top: 1px solid var(--si-line); }
+#market .carbon-signin.account-form .si-guest button { gap: 8px; color: var(--si-ivory); font-size: 16px; font-weight: 600; }
+#market .carbon-signin.account-form .si-guest .si-icon { width: 17px; height: 17px; stroke-width: 2.2; }
+
+@media (hover: hover) {
+  #market .carbon-signin.account-form .si-google-button:hover:enabled { border-color: var(--si-ivory); background: #202124; }
+  #market .carbon-signin.account-form .primary:hover:enabled { background: #fff; }
+  #market .carbon-signin.account-form :is(.si-close, .si-reveal, .si-guest button):hover:enabled { color: var(--si-yellow); }
+  #market .carbon-signin.account-form :is(.si-forgot, .si-switch button):hover:enabled { text-decoration: underline; text-underline-offset: 4px; }
+}
+
+/* Keep the main actions together on shorter phones. */
+@media (max-height: 740px) and (max-width: 559px) {
+  #market .carbon-signin.account-form .si-top { height: 54px; }
+  #market .carbon-signin.account-form .si-hero { width: min(100%, 37svh); margin-inline: auto; }
+  #market .carbon-signin.account-form .si-or { height: 45px; }
+  #market .carbon-signin.account-form .si-switch { padding-block: 4px 8px; }
+  #market .carbon-signin.account-form .si-guest { padding-top: 4px; }
+}
+
+/* Tablets keep the phone layout in a comfortable column. */
+@media (min-width: 560px) {
+  #market .carbon-signin.account-form { --si-side: max(24px, calc(50vw - 230px)); }
+}
+
+/* Desktop puts the hero beside the form. */
+@media (min-width: 960px) {
+  #market .carbon-signin.account-form { --si-side: max(40px, calc(50vw - 550px)); }
+  #market .carbon-signin.account-form .si-top { height: 84px; }
+  #market .carbon-signin.account-form .si-logo { width: 120px; margin-left: 0; }
+  #market .carbon-signin.account-form .si-body {
+    display: grid; grid-template-columns: minmax(0, 1fr) 468px; align-items: center; flex: 1;
+    column-gap: 56px; padding-block: 36px 16px;
+  }
+  #market .carbon-signin.account-form .si-panel { min-width: 0; padding-left: 56px; border-left: 1px solid rgb(245 241 232 / .2); }
+}

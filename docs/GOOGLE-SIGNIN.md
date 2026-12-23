@@ -12,7 +12,8 @@ an existing account, and confirm account deletion or new recovery codes with Goo
 3. Create an OAuth client of type **Web application**. Use this one client for the website
    and the phone apps, because the server completes the sign-in for both.
 4. Add the authorised redirect URI `https://<your domain>/auth/google/callback`.
-   For testing on this computer also add `http://localhost:4173/auth/google/callback`.
+   For the Carbon preview register `http://localhost:4188/auth/google/callback` exactly.
+   The default server uses port 4173, which needs its own redirect URI if you use it.
 5. Set these on the server. Never commit the secret.
 
 | Variable | Value |
@@ -22,9 +23,32 @@ an existing account, and confirm account deletion or new recovery codes with Goo
 | `AEGIS_GOOGLE_CLIENT_SECRET` | the client secret |
 | `AEGIS_PUBLIC_URL` | the site origin, for example `https://aegis.example`, no trailing slash |
 
-For a local test with real Google, set `AEGIS_PUBLIC_URL=http://localhost:4173` with
-`AEGIS_LOCAL_HTTP=1` and open the site at `http://localhost:4173`, not `127.0.0.1`.
-Apply migration 0024 and rerun `scripts/db-roles.sql` before switching it on.
+## Local Carbon preview
+
+In Google Auth Platform, add your test account under Audience if you are testing with
+an external audience. Download the Web application client JSON and save it privately
+outside the repository, for example in `%LOCALAPPDATA%\Aegis\google-client.json`.
+Keep the file and the secret out of chat, version control and the browser bundle.
+
+After building with `cargo build --locked`, use the following commands from the Aegis
+folder. The first checks the client type and registered callback locally. Stop the old
+preview before running the second. The script uses the seeded development database
+and keeps payments off. If several previews exist, specify `-DatabaseName`.
+
+```powershell
+.\scripts\start-carbon.ps1 -GoogleClientFile "$env:LOCALAPPDATA\Aegis\google-client.json" -CheckOnly
+.\scripts\start-carbon.ps1 -GoogleClientFile "$env:LOCALAPPDATA\Aegis\google-client.json"
+```
+
+Open [Sign in](http://localhost:4188/#signin) in your normal browser. Keep using
+`localhost` throughout. The tab needs access to the same session storage after
+the redirect. Only the `openid` scope is requested. Existing players should sign
+in with their password first and link Google in Account to keep the same profile.
+
+For general setup see [Google's consent screen guide](https://developers.google.com/workspace/guides/configure-oauth-consent)
+and [web server OAuth guide](https://developers.google.com/identity/protocols/oauth2/web-server).
+For a role-separated deployment, run the current migrations and reapply the grants
+pass in `scripts/db-roles.sql`.
 
 ## How it works
 

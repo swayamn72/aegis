@@ -69,6 +69,9 @@ async fn refund(
     processed: bool,
     at: i64,
 ) -> Result<Option<String>> {
+    if mode() == "test" && e["currency"] != "INR" {
+        return Err(BAD);
+    }
     let provider = field(e, "id")?;
     let Some(id) = sqlx::query_scalar::<_, String>(
         "SELECT id FROM payments WHERE provider_payment=$1 AND checkout_env=$2 FOR UPDATE",
@@ -132,6 +135,9 @@ async fn transfer(
     at: i64,
 ) -> Result<Option<String>> {
     let provider = field(e, "id")?;
+    if mode() == "test" && (e["currency"] != "INR" || (processed && e["status"] != "processed")) {
+        return Err(BAD);
+    }
     let Some((id,known))=sqlx::query_as::<_,(String,bool)>("SELECT p.id,t.provider_transfer IS NOT NULL
         FROM payments p JOIN transfers t ON t.payment_id=p.id
         WHERE p.checkout_env=$1 AND (p.provider_payment=$2 OR p.id=(SELECT payment_id FROM transfers WHERE provider_transfer=$3))
@@ -141,7 +147,11 @@ async fn transfer(
         .bind(mode()).bind(e["source"].as_str()).bind(provider).bind(e["recipient"].as_str())
         .bind(e["amount"].as_i64()).fetch_optional(&mut *conn).await.map_err(db_error)?
         else{return Ok(None);};
-    if !processed || e["on_hold"] == false {
+    if !processed
+        || e["on_hold"] == false
+        || !e["on_hold_until"].is_null()
+        || (mode() == "test" && e["amount_reversed"] != 0)
+    {
         sqlx::query("UPDATE payments SET needs_recovery=true,updated=$2 WHERE id=$1")
             .bind(&id)
             .bind(at)

@@ -44,21 +44,23 @@ async function profile(goal,handle) {
   p.setDefaultTimeout(8000);
   p.on('pageerror',e=>errors.push(handle+' '+e.message));
   p.on('dialog',d=>{errors.push('dialog: '+d.message());d.dismiss();});
-  await p.goto(base);
+  await p.goto(base+'/?training');
   for (const value of [goal,'focused','evening']) { await p.click(`input[value=${value}]`); await p.click('#submit'); }
   await p.fill('#handle',handle);
   await p.click('#submit');
   await p.locator('nav [data-view=coaches]').waitFor();
   await p.click('nav [data-view=coaches]');
   await button(p,'Sign in').first().click();
-  await button(p,'Create an account').click();
+  await button(p,'Create account').click();
   await p.fill('input[name=username]',handle);
+  await p.fill('input[name=email]',handle+'@example.test');
   await p.fill('input[name=password]',randomUUID());
   await p.fill('input[name=birthDate]','1995-05-05');
   await p.check('input[name=acceptTerms]');
   await p.getByRole('button',{name:'Create account'}).click();
   await p.getByLabel('I saved them').check();
   await p.locator('.account-form').getByRole('button',{name:'Continue',exact:true}).click();
+  await button(p,'Skip for now').click();
   await p.locator('.market-bar').getByText('@'+handle,{exact:true}).waitFor();
   return p;
 }
@@ -76,8 +78,8 @@ async function registrationLimit() {
 
 async function application(c,slot) {
   const open=async()=>{
-    await button(c.locator('.dir-top'),'Seller tools').click();
-    await button(c.locator('.seller-tabs'),'Profile').click();
+    await button(c.locator('.dir-top'),'Coach dashboard').click();
+    await button(c.locator('.coach-dashboard'),'Create coach profile').click();
   };
   const key='aegis.coach.'+coach.toLowerCase();
   const fields={game,language:game,specialty:'Aim practice'};
@@ -95,7 +97,7 @@ async function application(c,slot) {
   await c.fill('#coach-achievement','Regional finalist');
 
   const time=s=>new Date(s*1000).toISOString().slice(0,16);
-  await button(c.locator('.seller-tabs'),'Availability').click();
+  await button(c.locator('.profile-editor .pe-form'),'Edit availability').click();
   await c.fill('#coach-slot-0',time(slot));
   await c.click('#coach-add-slot');
   await c.fill('#coach-slot-1',time(slot+7200));
@@ -105,7 +107,7 @@ async function application(c,slot) {
   await c.fill('input[name=title]','Solo session');
   await c.selectOption('select[name=game]','other');
   await c.fill('input[name=price]','400');
-  await c.getByText('You receive ₹340 after 15% commission').waitFor();
+  await c.getByText('This price is saved. Players book for free during beta.').waitFor();
   await c.getByRole('button',{name:'Save offer'}).click();
   await c.getByRole('heading',{name:'Solo session'}).waitFor();
   assert.equal(await c.evaluate(key=>localStorage.getItem(key),key),null,'submitted draft must be removed');
@@ -113,6 +115,10 @@ async function application(c,slot) {
 }
 
 async function directory(p) {
+  if (await p.locator('.carbon-chat').count()) {
+    await button(p,'Back to bookings').click();
+    await button(p.locator('.carbon-my-bookings'),'Back').click();
+  }
   await button(p.locator('.market-bar'),'Coaches').click();
   await button(p,'Filters').click();
   await p.locator('dialog[open] input[list=dir-language]').fill(game);
@@ -124,18 +130,39 @@ async function book(p,slot) {
   const card=p.locator('.dir-card').filter({hasText:coach});
   const coachId=await card.getAttribute('data-coach');
   await card.click();
-  await button(p,'Book a session').click();
+  await button(p.locator('.carbon-coach'),'Choose a time').click();
   assert.equal(await p.locator('.dir-total strong').textContent(),'₹420');
   await p.locator(`input[name=dir-slot][value="${slot}"]`).check();
   await button(p,'Request booking').click();
-  await p.getByRole('heading',{name:'Booking request sent!'}).waitFor();
+  await p.getByRole('heading',{name:'Request sent',exact:true}).waitFor();
+  const sent=p.locator('#home.sent-open .carbon-sent');
+  // This coach isn't verified, and this browser is in UTC.
+  assert.ok((await sent.locator('.rs-ticket h3').textContent()).includes(coach));
+  assert.equal(await sent.locator('use[href="#i-verified"]').count(),0);
+  assert.equal(await sent.locator('time.rs-slot').getAttribute('datetime'),new Date(slot*1000).toISOString());
+  const time=new Date(slot*1000).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZone:'UTC'})+' UTC';
+  assert.equal((await sent.locator('.rs-slot > span').last().textContent()).replace(/\s+/g,' ').trim(),time.replace(/\s+/g,' '));
+  await button(sent,'Explore more coaches').click();
+  await p.getByRole('heading',{name:'Find your coach',exact:true}).waitFor();
+  assert.equal(await p.locator('#home.sent-open').count(),0);
   return coachId;
 }
 
-async function openChat(p) {
+// The accepted booking is first under Upcoming, so it is already expanded.
+async function upcoming(p,id) {
+  await p.getByRole('heading',{name:'My bookings',exact:true}).waitFor();
+  const card=p.locator('#home.bookings-open .carbon-my-bookings .mb-list > #coach-request-'+id);
+  await card.locator('.mb-toggle[aria-expanded=true]').waitFor();
+  assert.equal(await card.getAttribute('data-status'),'accepted');
+  assert.equal(await p.locator('.mb-tab[aria-pressed=true]').getAttribute('data-tab'),'upcoming');
+  assert.equal(await p.locator('.mb-list .mb-panel').count(),1);
+  return card;
+}
+
+async function openChat(p,id) {
   await button(p.locator('.market-bar'),'Coaches').click();
   await button(p,'My bookings').click();
-  await button(p,'Open session chat').click();
+  await button(await upcoming(p,id),'Open session chat').click();
   await p.getByRole('log').getByText('No messages yet. Say hello and plan your session.').waitFor();
 }
 
@@ -147,7 +174,7 @@ async function report(p,id) {
     await menu.getByRole('combobox').selectOption('harassment');
     await menu.getByLabel(/^Note/).fill(note);
     await button(menu,'Review report').click();
-    assert.equal(await menu.locator('#safety-question').textContent(),`Report ${coach} for Harassment?\n${note}`);
+    assert.equal(await menu.locator('.safety-review p').textContent(),`Report ${coach} for Harassment?\n${note}`);
     await button(menu,'Send report').click();
     await menu.getByText(result,{exact:true}).waitFor();
   }
@@ -191,10 +218,12 @@ async function block(p,c,id,coachId,slot) {
   assert.equal((await api(c.request,'mine')).requests.length,1);
   await snap(p,'hidden-coach');
   await button(p.locator('.market-bar'),'Account').click();
+  await button(p,'Security & privacy').click();
   await p.locator('.account-safety summary').click();
   await p.locator('.block-list').getByText('@'+coach,{exact:true}).waitFor();
 
-  await openChat(p);
+  await button(p.locator('.carbon-account .xp-nav'),'Bookings').click();
+  await button(await upcoming(p,id),'Open session chat').click();
   await menu.locator('summary').click();
   await button(menu,'Unblock '+coach).click();
   await button(menu,'Unblock').click();
@@ -218,25 +247,31 @@ try {
   const slot=Math.ceil(Date.now()/3600000)*3600+86400;
   await application(c,slot);
   const coachId=await book(p,slot);
-  await button(c,'Requests').click();
+  await button(c.locator('.manage-offers'),'Dashboard').click();
+  await button(c.locator('.coach-dashboard'),'Pending requests').click();
   await c.getByRole('button',{name:'Accept Solo session for '+player}).click();
-  await c.locator('.request .accepted').waitFor();
+  await c.getByText('No pending requests.').waitFor();
+  await button(c.locator('.br-filters'),'Active').click();
   await button(c,'Open session chat').click();
-  await openChat(p);
   const {requests}=await api(p.request,'mine');
   const accepted=requests.find(r=>r.status==='accepted'&&r.coach===coach&&r.slot===slot);
   assert.ok(accepted);
+  assert.equal(accepted.title,'Solo session');
+  await openChat(p,accepted.id);
   await report(p,accepted.id);
   await button(p,'Back to bookings').click();
-  await button(p,'View booking').click();
-  await button(p,'Report a problem').click();
+  const booking=await upcoming(p,accepted.id);
+  assert.equal(await booking.locator('.mb-name use[href="#i-verified"]').count(),0,'this coach is not verified');
+  await button(booking,'Report a problem').click();
   await p.getByRole('radio',{name:'Very late'}).check();
   const note='<b>Missed start</b>';
   await p.locator('.problem-form textarea').fill(note);
   await button(p,'Send report').click();
   await p.getByText('Reported. Staff will review it.',{exact:true}).waitFor();
+  await upcoming(p,accepted.id);
   await button(c,'Back to bookings').click();
-  await button(c,'View booking').click();
+  // Chat opened on the dashboard. Back restores this specific booking's details.
+  await c.locator('.booking-requests #coach-request-'+accepted.id+' .order-body').waitFor();
   await c.getByText(player+' reported a problem: Very late',{exact:true}).waitFor();
   await c.getByText(note,{exact:true}).waitFor();
   await c.locator('.order-problem textarea').fill('Joined after reconnecting');

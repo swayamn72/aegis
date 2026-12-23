@@ -1,5 +1,6 @@
 import {enter} from './motion.js';
-import { draftStorage, loadProfile, saveProfile } from './storage.js';
+import { mountExplore } from './explore.js';
+import { draftStorage, loadProfile, saveProfile, marketAPI } from './storage.js';
 import { icon, goalArt } from './home.js';
 import { openHome } from './dashboard.js';
 
@@ -239,6 +240,7 @@ function training() {
 }
 
 document.addEventListener('aegis-account', event => {
+  if ($('home').classList.contains('browsing')) return;
   event.detail.reload = openHome(saved, showProfile, async () => {
     const profile = readProfile(await loadProfile());
     if (!profile) {
@@ -371,5 +373,92 @@ async function start() {
   }
 }
 
+// Exploring and booking do not require a local training profile.
+function browse() {
+  const state = {game: ''};
+  const home = $('home'), market = $('market'), explore = $('explore');
+  let leave, destination, scroll = 0;
+  home.classList.add('browsing');
+  market.setAttribute('aria-label', 'Marketplace');
+  $('market-nav').hidden = false;
+
+  function showExplore() {
+    leave?.();
+    home.hidden = true;
+    explore.hidden = false;
+    document.title = 'Aegis · Explore';
+    leave = mountExplore(explore, {api: marketAPI, go, state});
+    window.scrollTo(0, scroll);
+  }
+  function back() {
+    if (history.state?.market && destination) history.back();
+    else showExplore();
+  }
+  function go(action, {coach, post} = {}) {
+    scroll = window.scrollY;
+    const recruit = ['teammates', 'create', 'apply'].includes(action);
+    destination = {
+      start: recruit ? 'teammates' : action,
+      initialGame: post?.slug || state.game,
+      initialKind: action === 'monthly' ? 'monthly_plan' : coach && action === 'coaches' ? 'session' : '',
+      initialCoach: coach,
+      teams: {
+        initialTab: 'posts',
+        createPost: action === 'create', applyTo: post,
+      },
+    };
+    // An alert can arrive with the marketplace open. One entry keeps Back going to Explore.
+    history[history.state?.market ? 'replaceState' : 'pushState']({market: true}, '',
+      action === 'signin' ? '#signin' : '#marketplace');
+    showMarket(destination);
+  }
+  async function showMarket(options) {
+    leave?.();
+    explore.hidden = true;
+    home.hidden = market.hidden = false;
+    const panel = document.createElement('div');
+    panel.textContent = 'Opening marketplace…';
+    market.replaceChildren(panel);
+    leave = () => panel.remove();
+    document.title = 'Aegis · Marketplace';
+    window.scrollTo(0, 0);
+    try {
+      const {mountMarket} = await import('./market.js');
+      if (!panel.isConnected) return;
+      leave = mountMarket(panel, blank, {...options, onExplore: back});
+    } catch {
+      panel.textContent = 'Could not open the marketplace. Return to Explore and try again.';
+    }
+  }
+  $('back-explore').onclick = back;
+  window.addEventListener('popstate', event => {
+    if (event.state?.market && destination) showMarket(destination);
+    // Let a nested editor handle Back before unmounting its marketplace view.
+    else if (market.dispatchEvent(new Event('market-back', {cancelable: true}))) showExplore();
+  });
+  document.addEventListener('aegis-back', event => {
+    if (home.hidden || event.defaultPrevented) return;
+    event.preventDefault();
+    back();
+  });
+  document.addEventListener('aegis-google', () => showMarket({start: 'google'}));
+  document.addEventListener('aegis-open', event => go(event.detail));
+  let start;
+  try {
+    start = sessionStorage.getItem('aegis.google.ticket') ? 'google' : sessionStorage.getItem('aegis.open');
+    sessionStorage.removeItem('aegis.open');
+  } catch { /* Guest browsing also works without session storage. */ }
+  if (location.hash === '#signin') start ||= 'signin';
+  if (['#marketplace', '#signin'].includes(location.hash)) {
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+  if (start) go(start);
+  else showExplore();
+}
+
 $('retry').addEventListener('click', start);
-start();
+if (new URLSearchParams(location.search).has('training')) {
+  $('onboarding').hidden = false;
+  document.title = 'Aegis · Player profile';
+  start();
+} else browse();

@@ -22,7 +22,8 @@ const a=client(), b=client(), outsider=client();
 const ours=list=>list.filter(p=>/^Team/.test(p.tag));
 const password=randomUUID();
 assert.deepEqual((await a('games')).games.map(g=>g.name),
-  ['Tactical FPS','Battle royale','MOBA','Fighting','Sports','Racing','Card battler','Other']);
+  ['VALORANT','BGMI','Counter-Strike 2','Mobile Legends','Free Fire MAX',
+    'Tactical FPS','Battle royale','MOBA','Fighting','Sports','Racing','Card battler','Other']);
 await a('team_card_get',{},401);
 await a('team_profile',{tag:'TeamNova'},401);
 for (const [api,username] of [[a,'TeamSky'],[b,'TeamNova'],[outsider,'TeamMira']]) {
@@ -51,7 +52,9 @@ assert.deepEqual((await a('team_card_get')).card,sky);
 assert.deepEqual((await b('team_profile',target)).profile,profile);
 await a('team_profile',target,404);
 const [first]=ours((await a('team_matches')).matches);
-assert.equal(first.score,100);
+// Same role with no regional or language preferences earns only the four shared traits.
+assert.equal(first.score,65);
+assert.deepEqual(first.points,{rank:25,time:25,role:0,vibe:10,voice:5,language:0,region:0});
 assert.equal(first.tag,'TeamNova');
 assert.equal(first.account_id,undefined);
 assert.deepEqual(first.reasons,['Same game','Mornings','Afternoons','Evenings','Late','Voice','Focused','Similar rank']);
@@ -90,6 +93,8 @@ const filter={kind:'need_player',game:'moba'};
 const post={...filter,roles:['support','flex'],rankBand:'high',times:5,note:'Sky needs two!'};
 await a('team_post_create',{...post,roles:[]},400);
 const firstPost=await a('team_post_create',post);
+const guest=client();
+assert.ok(!(await guest('explore_posts')).posts.some(p=>p.id===firstPost.id));
 // Compete for the last slot. Only one insert can commit.
 const attempts=await Promise.all([1,2].map(()=>a('team_post_create',{...post,kind:'need_team'},[200,409])));
 assert.equal(attempts.filter(p=>p.id).length,1);

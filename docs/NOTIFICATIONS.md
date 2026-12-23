@@ -6,6 +6,20 @@ teammate requests, open slots, and a reminder about an hour before a session. Ea
 turns them on per device, from the bell on Home, after sending a booking request, or on the
 coach requests page. Alerts name the other person but never include message text.
 
+### Where an alert opens
+
+| Event | `open` value | Destination |
+|---|---|---|
+| New teammate request | `teammates` | Inbox → Incoming |
+| Request accepted or teammate message | `team_chats` | Inbox → Chats |
+| Booking and other marketplace events | `sessions` | Bookings |
+
+The destination contains no person or conversation ID. Older team alerts all carried `teammates`, so they open Incoming. Recruit still opens the board. Opening a chat list leaves messages unread until the player opens the conversation. The browser worker focuses an existing app tab or opens an app link. Policy pages cannot handle taps.
+
+Explore reads the signed-in account’s activity flag. Recruit uses the lists it already loaded. A dot on Inbox indicates pending requests or unread chats in the visible list. A focused browser receives a refresh signal for team alerts. The dot also refreshes on return to a visible tab. Neither refresh opens a conversation. An offline refresh leaves the last known state in place.
+
+Run `push` through the disposable test harness for local substitutes, `entry-routes` and `entry-controls` in Edge, `inbox-activity` for the flag and `node --test tests/alert-navigation.test.js` for the worker. Test foreground, background and cold starts on authorized devices before release.
+
 ## Turning it on (owner)
 
 Apply migration 0025, rerun `scripts/db-roles.sql`, then set `AEGIS_PUSH=on` and at least one

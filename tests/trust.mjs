@@ -7,7 +7,7 @@ const url=new URL(process.env.DATABASE_URL);
 assert.match(url.pathname,/^\/aegis_check_[a-f0-9]{32}$/);
 const base='http://127.0.0.1:4198';
 const admin=(...args)=>{
-  const out=execFileSync('target/debug/aegis.exe',args,{stdio:'pipe',encoding:'utf8'});
+  const out=execFileSync(process.env.AEGIS_TEST_BIN ?? 'target/debug/aegis.exe',args,{stdio:'pipe',encoding:'utf8'});
   const start=out.search(/^[[{]/m);
   return start<0?out:JSON.parse(out.slice(start));
 };
@@ -151,7 +151,7 @@ assert.equal(open.response,'I was there');
 assert.equal(open.order.title,'Trust practice');
 assert.equal(open.paidCoachReport,false);
 await mod.api('staff_resolve',{id:issue.id},400);
-await mod.api('staff_resolve',{id:issue.id,outcome:'dismissed'});
+await mod.api('staff_resolve',{id:issue.id,outcome:'dismissed',note:'Reviewed the reply'});
 assert.equal((await profile()).noShows,0);
 await problem(player,id,'no_show','New evidence');
 const upheld=(await order(seller,id)).problem.id;

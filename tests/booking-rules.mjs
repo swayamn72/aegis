@@ -35,6 +35,7 @@ const seller=await account('Book');
 const players=[];
 for (let i=0;i<7;i++) players.push(await account('Player'+i));
 const [a,b,c,d,e,f,g]=players;
+assert.equal((await a.api('browse')).payments,'fake','the directory must not advertise free sessions during checkout');
 const day=86400;
 const today=Math.floor((Date.now()/1000+19800)/day);
 const monday=(today+9-(today+5)%7)*day-19800; // Monday at least two days ahead.
@@ -48,13 +49,21 @@ const offerId=(await seller.api('offer',offer)).id;
 await seller.api('payout_request');
 sql(`UPDATE payout_accounts SET kyc='active',provider_account='acc_${run}ABC123' WHERE account_id='${coachId}'`);
 const settings=input=>seller.api('booking_settings',input);
-const start=(who,i,code)=>who.api('checkout_start',{offerId,slot:slots[i]},code);
+const start=(who,i,code)=>who.api('checkout_start',{checkoutTerms:'2026-12-23',offerId,slot:slots[i]},code);
 const sign=(who,{paymentId})=>who.api('checkout_fake',{paymentId});
 const pay=async(who,i)=>who.api('checkout_confirm',await sign(who,await start(who,i)));
 const detail=who=>who.api('detail',{coachId});
 const respond=(order,status,code)=>seller.api('respond',{id:order.requestId,status},code);
 const state=id=>sql(`SELECT r.status,p.status FROM coach_requests r JOIN payments p ON p.request_id=r.id WHERE r.id='${id}'`);
 const holds=id=>sql(`SELECT count(*) FROM reserved_slots WHERE request_id='${id}'`);
+const idOf=who=>sql(`SELECT id FROM account_users WHERE username='${who.username}'`);
+// Exactly one hold each for the coach and the player, at the booked time.
+const assertPair=(order,who,i)=>assert.equal(sql(`SELECT count(*),count(DISTINCT account_id)
+  FILTER (WHERE slot=${slots[i]} AND account_id IN ('${coachId}','${idOf(who)}'))
+  FROM reserved_slots WHERE request_id='${order.requestId}'`),'2|2');
+const uncaptured=({paymentId})=>assert.equal(sql(`SELECT status,request_id IS NULL,capture_review,
+  (SELECT count(*) FROM transfers WHERE payment_id=p.id),(SELECT count(*) FROM fee_invoices WHERE payment_id=p.id)
+  FROM payments p WHERE id='${paymentId}'`),'voided|t|f|0|0');
 const mine=async(who,order)=>(await who.api('mine')).requests.find(r=>r.id===order.requestId);
 const cancelled=async(who,order)=>who.api('unit',{id:order.requestId,op:'cancel'});
 await seller.api('booking_settings',{booking_mode:'x'},400);
@@ -66,7 +75,11 @@ assert.equal((await detail(a)).bookingMode,'approve_first');
 await a.api('waitlist_join',coach,409);
 await seller.api('waitlist_join',coach,400);
 
+// B opens checkout first, but A pays first. Opening alone holds nothing.
+const early=await start(b,0);
 const first=await start(a,0);
+assert.equal(sql(`SELECT count(*) FROM reserved_slots WHERE account_id='${coachId}'`),'0');
+assert.ok((await detail(c)).slots.includes(slots[0]));
 assert.equal(first.request,true);
 assert.equal(first.mode,'approve_first');
 const signature=await sign(a,first);
@@ -75,7 +88,15 @@ assert.equal(pending.state,'pending');
 assert.equal((await a.api('checkout_confirm',signature)).requestId,pending.requestId);
 assert.equal((await mine(a,pending)).reserved,31500);
 assert.equal(state(pending.requestId),'pending|authorised');
-assert.equal(holds(pending.requestId),'0');
+assertPair(pending,a,0);
+assert.equal((await mine(seller,pending)).status,'pending');
+assert.ok(!(await detail(c)).slots.includes(slots[0]));
+assert.equal((await start(c,0,409)).error,'That time is already booked.');
+assert.equal((await b.api('checkout_status',{paymentId:early.paymentId})).taken,true);
+const earlySignature=await sign(b,early);
+for (let i=0;i<2;i++) assert.equal((await b.api('checkout_confirm',earlySignature)).state,'slot_taken');
+uncaptured(early);
+assertPair(pending,a,0);
 assert.equal(sql(`SELECT retry_at IS NULL FROM payments WHERE id='${first.paymentId}'`),'t');
 assert.equal(sql(`SELECT count(*) FROM transfers WHERE payment_id='${first.paymentId}'`),'0');
 // A direct transition without an acceptance must fail, even for the owner.
@@ -88,11 +109,9 @@ sql(`DO $$ BEGIN
   END;
 END; $$;`);
 await start(a,1,409);
-const other=await pay(b,0);
 await respond(pending,'accepted');
-assert.equal(state(other.requestId),'declined|voided');
 assert.equal(state(pending.requestId),'accepted|captured');
-assert.equal(holds(pending.requestId),'2');
+assertPair(pending,a,0);
 assert.match(sql(`SELECT t.status,i.number FROM transfers t JOIN fee_invoices i USING(payment_id)
   WHERE t.payment_id='${first.paymentId}'`),/^held\|AEG\//);
 await respond(pending,'accepted',409);
@@ -101,24 +120,45 @@ assert.equal(state(pending.requestId),'cancelled|partly_refunded');
 assert.equal(holds(pending.requestId),'0');
 assert.equal((await mine(a,pending)).refundAmount,30000);
 
-const decline=await pay(b,1);
+// Both checkouts are open and signed before the two payments race for one time.
+const rivals=[b,c];
+const rivalOrders=await Promise.all(rivals.map(who=>start(who,1)));
+const rivalSigned=await Promise.all(rivals.map((who,i)=>sign(who,rivalOrders[i])));
+const raced=await Promise.all(rivals.map((who,i)=>who.api('checkout_confirm',rivalSigned[i])));
+assert.deepEqual(raced.map(r=>r.state).sort(),['pending','slot_taken']);
+const won=raced.findIndex(r=>r.state==='pending');
+const decline=raced[won];
+assertPair(decline,rivals[won],1);
+uncaptured(rivalOrders[1-won]);
+assert.equal(sql(`SELECT count(*) FROM reserved_slots WHERE during && int8range(${slots[1]},${slots[1]+3600})`),'2');
+assert.equal(sql(`SELECT count(*) FROM coach_requests WHERE coach_id='${coachId}' AND slot=${slots[1]}`),'1');
 await respond(decline,'declined');
 assert.equal(state(decline.requestId),'declined|voided');
 assert.equal(holds(decline.requestId),'0');
-assert.ok((await mine(b,decline)).returnBy>Date.now()/1000+10*day);
-const withdrawn=await pay(c,1);
-await c.api('respond',{id:withdrawn.requestId,status:'cancelled'});
+assert.ok((await mine(rivals[won],decline)).returnBy>Date.now()/1000+10*day);
+// Each payment for a released time below also proves that it can be reused.
+const withdrawn=await pay(rivals[1-won],1);
+assertPair(withdrawn,rivals[1-won],1);
+// Free cancellation must not bypass the payment void path for an authorisation.
+await rivals[1-won].api('block',{requestId:withdrawn.requestId});
+assert.equal(state(withdrawn.requestId),'pending|authorised');
+assertPair(withdrawn,rivals[1-won],1);
+await rivals[1-won].api('respond',{id:withdrawn.requestId,status:'cancelled'});
 assert.equal(state(withdrawn.requestId),'cancelled|voided');
+assert.equal(holds(withdrawn.requestId),'0');
+await rivals[1-won].api('unblock',{requestId:withdrawn.requestId});
 
 const removed=await pay(c,2);
 await seller.api('apply',{...profile,slots:slots.filter(s=>s!==slots[2])});
 assert.equal((await respond(removed,'accepted',409)).error,'This time is no longer free.');
 assert.equal(state(removed.requestId),'declined|voided');
+assert.equal(holds(removed.requestId),'0');
 await seller.api('apply',profile);
 const disabled=await pay(c,2);
 sql(`UPDATE payout_accounts SET kyc='suspended' WHERE account_id='${coachId}'`);
 await respond(disabled,'accepted',409);
 assert.equal(state(disabled.requestId),'declined|voided');
+assert.equal(holds(disabled.requestId),'0');
 sql(`UPDATE payout_accounts SET kyc='active' WHERE account_id='${coachId}'`);
 
 const timeout=await pay(d,1);
@@ -127,19 +167,28 @@ sql(`UPDATE coach_requests SET created=created-86401 WHERE id='${timeout.request
 const deadline=Date.now()+75000;
 while (Date.now()<deadline && state(timeout.requestId)==='pending|authorised') await wait(1200);
 assert.equal(state(timeout.requestId),'expired|voided');
+assert.equal(holds(timeout.requestId),'0');
 const lazy=await pay(d,1);
+assertPair(lazy,d,1);
 sql(`UPDATE coach_requests SET created=created-86401 WHERE id='${lazy.requestId}'`);
 assert.equal((await mine(d,lazy)).status,'expired');
 assert.equal(state(lazy.requestId),'expired|voided');
+assert.equal(holds(lazy.requestId),'0');
 
-const displaced=await pay(e,2);
+// A pending hold blocks an overlapping instant checkout instead of being displaced.
+const moved=await pay(e,2);
 slots[2]+=1800;
 await seller.api('apply',profile);
 await settings({booking_mode:'instant'});
+assert.ok(!(await detail(f)).slots.includes(slots[2]));
+assert.equal((await start(f,2,409)).error,'That time is already booked.');
+assert.equal(state(moved.requestId),'pending|authorised');
+assert.equal((await respond(moved,'accepted',409)).error,'This time is no longer free.');
+assert.equal(state(moved.requestId),'declined|voided');
+assert.equal(holds(moved.requestId),'0');
 const instant=await pay(f,2);
 assert.equal(instant.state,'booked');
-assert.equal(state(displaced.requestId),'declined|voided');
-assert.equal((await respond(displaced,'accepted',409)).error,'This time is no longer free.');
+assertPair(instant,f,2);
 await cancelled(f,instant);
 
 await settings({max_per_day:1,max_per_week:1});
@@ -160,7 +209,6 @@ assert.deepEqual(full.slots,[]);
 assert.ok(full.fullSlots.includes(slots[7]));
 assert.equal((await d.api('browse',{language:run})).coaches[0].fullyBooked,true);
 
-const idOf=who=>sql(`SELECT id FROM account_users WHERE username='${who.username}'`);
 // Seed only the player's count, without 30 signups or clock changes.
 const limitPlayer=idOf(g);
 sql(`WITH others AS (INSERT INTO account_users(id,username)
@@ -199,28 +247,49 @@ await d.api('delete_account',{username:d.username,password:d.password});
 for (const [table,key] of [['waitlist','player'],['notices','account']]) {
   assert.equal(sql(`SELECT count(*) FROM ${table} WHERE ${key}='${deleted}'`),'0');
 }
+// A paid pending request takes the last place for both the day and the week.
 await settings({booking_mode:'approve_first'});
 const waiting=await pay(e,5);
 await settings({booking_mode:'instant'});
-const winner=await pay(g,6);
-assert.equal((await respond(waiting,'accepted',409)).error,'This time is no longer free.');
-assert.equal(state(waiting.requestId),'declined|voided');
+assert.equal((await detail(g)).fullyBooked,true);
+for (const [i,period] of [[6,'day'],[8,'week']]) {
+  const loss=await pay(g,i);
+  assert.equal(loss.state,'slot_taken');
+  assert.equal(loss.message,'@'+seller.username+' is fully booked for that '+period+'.');
+}
+// Declining releases the place and tells the next player on the waitlist.
+assert.equal((await f.api('notices')).unseen,0);
+await respond(waiting,'declined');
+assert.equal(holds(waiting.requestId),'0');
+assert.equal((await f.api('notices')).unseen,1);
+await settings({booking_mode:'approve_first'});
+const approved=await pay(e,5);
+assert.equal((await detail(e)).waitlisted,true);
+// Its own place must not block acceptance at a limit of one.
+await respond(approved,'accepted');
+assert.equal(state(approved.requestId),'accepted|captured');
+assertPair(approved,e,5);
+assert.equal((await detail(e)).waitlisted,false);
 // Rejoin an unnotified player while capacity is still full.
 await b.api('waitlist_leave',coach);
 await b.api('waitlist_join',coach);
-await settings({max_per_day:null,max_per_week:null});
+await settings({booking_mode:'instant',max_per_day:null,max_per_week:null});
 assert.equal((await b.api('notices')).notices.length,2);
 assert.equal((await f.api('notices')).unseen,1);
-assert.equal((await pay(e,5)).state,'booked');
-assert.equal((await detail(e)).waitlisted,false);
-assert.equal(winner.state,'booked');
+assert.equal((await pay(g,6)).state,'booked');
 
 const review=(await seller.api('offer',{...offer,kind:'gameplay_review',turnaround_days:2})).id;
 // Paid cancellations end the order instead of leaving an unscheduled unit.
 assert.equal(sql(`SELECT count(*) FROM coach_requests WHERE coach_id='${coachId}' AND slot IS NULL AND status='accepted'`),'0');
-await settings({max_active_orders:1});
-const reviewOrder=async who=>who.api('checkout_confirm',await sign(who,await who.api('checkout_start',{offerId:review})));
-assert.equal((await reviewOrder(f)).state,'booked');
+await settings({booking_mode:'approve_first',max_active_orders:1});
+const reviewOrder=async who=>who.api('checkout_confirm',await sign(who,await who.api('checkout_start',{checkoutTerms:'2026-12-23',offerId:review})));
+// Orders without a time hold nothing and count only once accepted.
+const unslotted=await reviewOrder(f);
+assert.equal(unslotted.state,'pending');
+assert.equal(holds(unslotted.requestId),'0');
+assert.equal((await detail(c)).ordersFull,false);
+await respond(unslotted,'accepted');
+assert.equal(state(unslotted.requestId),'accepted|captured');
 assert.equal((await detail(c)).ordersFull,true);
 assert.equal((await reviewOrder(c)).state,'slot_taken');
 await seller.api('apply',{...profile,slots:[]});
@@ -231,4 +300,4 @@ await seller.api('apply',profile);
 assert.equal((await c.api('notices')).notices.length,before+1);
 await seller.api('delete_account',{username:seller.username,password:seller.password});
 for (const table of ['waitlist','notices']) assert.equal(sql(`SELECT count(*) FROM ${table} WHERE coach='${coachId}'`),'0');
-console.log('Passed approval, capture, void, timeouts, overlapping claims, capacity races, waitlist, notices, export and closure.');
+console.log('Passed first payment wins, exclusive pending holds, approval, capture, void, timeouts, capacity races, waitlist, notices, export and closure.');

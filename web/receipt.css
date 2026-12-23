@@ -1,8 +1,18 @@
-.receipt { max-height:88vh; overflow:auto; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
-.receipt header,.receipt-line { display:flex; justify-content:space-between; gap:var(--s3); align-items:baseline; }
-.receipt header { align-items:center; margin-bottom:var(--s5); }
-.receipt-line span { color:var(--text-2); white-space:pre-wrap; }
-.receipt-line strong { min-width:0; text-align:right; }
-.receipt-total { border-top:1px solid var(--border); padding-top:var(--s3); font-size:var(--fs-lg); }
-.receipt .ds-muted { margin-block:var(--s4); }
-.receipt textarea { min-height:8em; }
+/* The frame, palette and buttons come from .pay-sheet in coach-tools.css. */
+#market .receipt { font-variant-numeric:tabular-nums; }
+#market .receipt .receipt-content { display:grid; grid-template-columns:minmax(0,1fr); min-width:0; }
+#market .receipt .receipt-summary {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:2px 12px; padding-bottom:14px;
+}
+#market .receipt .receipt-summary > span:first-child { grid-column:1/-1; color:var(--text-2); font-size:14px; }
+#market .receipt .receipt-summary strong { font:italic 800 42px/1 "Barlow Condensed","Arial Narrow",var(--font); }
+#market .receipt .ds-badge { padding:5px 10px; border:1px solid var(--field); color:var(--text); font-size:13px; }
+.receipt-line {
+  display:flex; align-items:baseline; justify-content:space-between; gap:16px;
+  padding-block:9px; border-top:1px solid var(--border); font-size:15px; line-height:1.4;
+}
+.receipt-line span { min-width:0; color:var(--text-2); white-space:pre-wrap; }
+.receipt-line strong { min-width:0; font-weight:600; text-align:right; }
+.receipt-total { border-top:1px dashed var(--field); font-size:18px; }
+.receipt-total :is(span,strong) { color:var(--text); font-weight:750; }
+#market .receipt textarea { min-height:8em; max-height:30svh; font-size:14px; line-height:1.45; }

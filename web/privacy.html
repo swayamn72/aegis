@@ -13,12 +13,12 @@
       <header><a class="brand" href="./">Aegis</a><a href="./">Back to the app</a></header>
       <nav aria-label="Legal pages"><a href="terms.html">Terms</a><a href="privacy.html" aria-current="page">Privacy</a><a href="rules.html">Community rules</a><a href="refunds.html">Refunds & disputes</a><a href="grievance.html">Grievances</a></nav>
       <h1>Privacy notice</h1>
-      <p class="meta">Version 2026-12-21 · Last updated 21 December 2026</p>
+      <p class="meta">Version 2026-12-23 · Last updated 23 December 2026</p>
       <section class="summary">
         <h2>The short version</h2>
         <ul>
           <li>We collect what is needed to run your account, training, bookings, chats and safety features. We don’t sell your data or show ads.</li>
-          <li>Your public coach profile, offers and revealed reviews are visible to everyone. Your teammate card is visible only if you turn it on.</li>
+          <li>Your public coach profile, offers and revealed reviews are visible to everyone. When you choose to publish a tryout on Explore, everyone can see it until you close it or it expires, even if your teammate card is hidden.</li>
           <li>Ask Aegi replies locally on your device by default. If you turn on cloud replies, your messages are sent to Anthropic’s Claude API to generate an answer.</li>
           <li>You can download your data or delete your account at any time from Account settings.</li>
           <li>Questions, corrections or complaints: <a href="mailto:swayamsn123@gmail.com">swayamsn123@gmail.com</a>.</li>
@@ -32,20 +32,22 @@
       <table>
         <thead><tr><th>Data</th><th>What it includes</th></tr></thead>
         <tbody>
-          <tr><td>Account</td><td>Username, a hash of your password (never the password itself), a record that you confirmed you are 18+, which version of these terms you agreed to and when, and when you joined. <strong>We don’t store your date of birth.</strong></td></tr>
+          <tr><td>Account</td><td>Username, a hash of your email address if you sign up with one, a hash of your password (never the password itself), a record that you confirmed you are 18+, which version of these terms you agreed to and when, and when you joined. <strong>We don’t store your date of birth.</strong></td></tr>
           <tr><td>Google sign-in (optional)</td><td>If you choose “Continue with Google”, Google tells us only an account ID. We store a hash of it and when you linked it. We don’t ask Google for your name, email address, photo or contacts. Google learns that you signed in to Aegis and handles that under its own privacy policy.</td></tr>
           <tr><td>Sign-in and devices</td><td>Hashes of session and refresh tokens, a device label (for example “Android phone”), and hashes of your recovery codes.</td></tr>
           <tr><td>Alerts (optional)</td><td>If you turn on booking and message alerts, the address your browser or phone gives us for sending them, and the type of device.</td></tr>
           <tr><td>Training</td><td>Your goals, pace, plans, progress, homework and Ask Aegi history, so they follow you across devices when you sign in.</td></tr>
-          <tr><td>Seller profile and offers</td><td>Game, languages, specialty, bio, achievements, availability, prices and offers. Proof for pro or verification review (for example rank screenshots or links) is private to you and our staff.</td></tr>
+          <tr><td>Player profile (optional)</td><td>Your mascot, games and the ranks you select. These stay private to your account. You choose separately whether to publish a recruitment post or teammate card.</td></tr>
+          <tr><td>Seller profile and offers</td><td>Game, languages, specialty, bio, achievements, availability, prices and offers. Text and links you submit as Pro proof are private to you and review staff. Staff grant the account verification badge separately.</td></tr>
           <tr><td>Bookings</td><td>Who booked whom, times, prices and fees shown, status, recording links you share for gameplay reviews, and written feedback.</td></tr>
-          <tr><td>Messages</td><td>Booking chats and teammate chats, visible only to the two people in the conversation. Staff may read them only when a report is being reviewed.</td></tr>
-          <tr><td>Teammate card</td><td>Game, role, rank band, play times, vibe, voice preference, optional achievements and social links.</td></tr>
+          <tr><td>Messages</td><td>Booking and teammate chats are for the two participants. The report queue does not show chat transcripts. If paid bookings become available, staff can open the last 100 booking messages for an active bank dispute. That access is logged.</td></tr>
+          <tr><td>Recruitment</td><td>Tryout posts include your username, post type, game, roles, rank band, play times and any headline, schedule or recruitment message you add. Only you and the recipient can see an application message.</td></tr>
+          <tr><td>Teammate card</td><td>Game, role, rank band, play times, vibe, voice preference, optional achievements and social links. You can also choose a preferred teammate role, team language and game server region. These choices help rank recommendations. Other players see compatibility points, which can reveal shared preferences. We do not use your device location for matching.</td></tr>
           <tr><td>Reviews, reports and blocks</td><td>Ratings and comments, reports you make or that are made about you, responses, staff outcomes and who you have blocked.</td></tr>
           <tr><td>Technical</td><td>Your IP address is used briefly in memory to limit abuse (for example too many sign-in attempts). It is not stored in our database.</td></tr>
         </tbody>
       </table>
-      <p>We don’t ask for your real name, phone number, email address, location, contacts or payment details.</p>
+      <p>You can use your email address to sign in. We store a hash for matching and don’t keep the address itself. Your email stays off your public profile. Use your saved recovery codes to reset your password. We don’t ask for your real name, phone number, location, contacts or payment details.</p>
 
       <h2>3. Why we use it</h2>
       <ul>
@@ -57,9 +59,10 @@
 
       <h2>4. Who can see it</h2>
       <ul>
-        <li><strong>Everyone</strong>: your public seller profile, offers, “sessions completed”, upheld no-shows from the last 180 days, and revealed reviews about you as a coach. Teammate cards are shown to other players only while “Show me to other players” is on.</li>
-        <li><strong>The other person in a booking</strong>: your username, the order, your messages, your review once revealed, and any report you make about that order, including its reason and note. Sellers see a player’s average rating and number of reviews, not the comments.</li>
-        <li><strong>Our staff</strong>: what they need to handle approvals and reports. Every staff action is logged.</li>
+        <li><strong>Everyone</strong>: your public seller profile, offers, “sessions completed”, booking no-shows reported by the buyer and upheld by an independent staff member in the last 180 days, and revealed reviews about you as a coach. Public tryouts appear on Explore for up to 14 days. Other posts are limited to signed-in players while your teammate card is visible. Players you connected with through your card may still see it while an invite or chat is open.</li>
+        <li><strong>The other person in a booking</strong> sees your username, the order and messages. If you open a booking problem, they see its reason and note and can reply once. Both sides can see the outcome. A separate report about a profile or chat stays private from the person reported. Sellers see a player’s average rating and number of reviews once revealed.</li>
+        <li><strong>Our staff</strong> can review applications, reports, replies and relevant booking details. In the free beta, staff who are a party to a report cannot see it in the review queue, account history or staff log. Staff decisions are logged.</li>
+        <li><strong>You</strong> can find past decisions under Account → Help &amp; policies → Decisions and appeals. This history shows the outcome, a brief explanation when available, the date and a reference. It excludes private staff notes, proof and other people’s identities. See <a href="grievance.html">how to appeal</a>.</li>
         <li><strong>Service providers</strong> that run Aegis for us, bound to use the data only for that: our hosting and database provider and, only if you turn on cloud replies in Ask Aegi, Anthropic (Claude API), which processes your messages and a short summary of your training plan to generate replies. Anthropic is based in the United States.</li>
         <li><strong>Alert services</strong>, only if you turn on alerts: your browser’s push service (for example Google, Mozilla, Apple or Microsoft), or Google Firebase and Apple for the phone apps. They deliver short alerts such as “New message” with the other person’s username. Alerts never include what a message says. Browser alerts are encrypted so the push service can’t read them. These companies may process them outside India.</li>
         <li><strong>Authorities</strong>, when Indian law requires it.</li>
@@ -78,8 +81,8 @@
           <tr><td>Teammate chats</td><td>Up to 365 days of inactivity.</td></tr>
           <tr><td>Payment records</td><td>8 years for tax and accounting law. We remove your username and account link when you delete your account.</td></tr>
           <tr><td>Recruitment posts and invites</td><td>30 days after they expire.</td></tr>
-          <tr><td>Reports</td><td>90 days after resolution, or 180 days for upheld no-shows shown on a profile.</td></tr>
-          <tr><td>Rejected seller applications</td><td>30 days.</td></tr>
+          <tr><td>Reports</td><td>90 days after resolution, or 180 days for upheld no-shows, whether or not they appear on a profile.</td></tr>
+          <tr><td>Rejected seller profiles</td><td>30 days. Declining a Pro application alone does not start this period. Proof stays with the profile until replaced or removed with the profile.</td></tr>
           <tr><td>Training data linked to a browser or device</td><td>Deleted after 365 days without use.</td></tr>
           <tr><td>Badge changes and staff audit log</td><td>12 months (badge log) and 2 years (staff actions).</td></tr>
           <tr><td>Google sign-in link</td><td>Until you remove it or delete your account. Unfinished Google sign-ins expire after 10 minutes and are then cleared.</td></tr>

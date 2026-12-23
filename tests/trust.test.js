@@ -22,6 +22,6 @@ test('five named radio options highlight through the one checked star',()=>{
 });
 
 test('only upholding a report needs confirmation',()=>{
-  assert.match(confirmation('Upheld','Sky'),/@Sky.*180 days/);
+  assert.match(confirmation('Upheld','Sky'),/@Sky\? A seller no-show reported by the buyer on a booking .*180 days/);
   assert.equal(confirmation('Dismissed','Sky'),'');
 });

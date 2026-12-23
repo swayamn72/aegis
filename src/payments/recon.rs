@@ -3,7 +3,17 @@ use super::records::{BAD, DAY, IST, Result, audit, india_day};
 use super::{Backend, provider::*};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
+
+// Settlement can trail capture by working days. This spans a weekend and
+// a holiday, and bounds a check to eleven daily reports.
+const NEARBY_DAYS: i64 = 5;
+
+// Kind and provider ID.
+type Key = (String, String);
 
 #[derive(sqlx::FromRow)]
 struct Entry {
@@ -13,12 +23,22 @@ struct Entry {
     amount: i64,
 }
 
-fn compare(
-    ours: Vec<Entry>,
-    theirs: Vec<Settlement>,
-) -> std::result::Result<Vec<Value>, ProviderError> {
+impl Entry {
+    fn key(&self) -> Option<Key> {
+        Some((self.kind.clone(), self.provider_id.clone()?))
+    }
+}
+
+// Records on the days around the checked one, for its unresolved keys only.
+#[derive(Default)]
+struct Nearby {
+    ledger: BTreeMap<Key, Vec<Entry>>,
+    reports: BTreeMap<Key, Vec<i64>>,
+}
+
+fn index(rows: Vec<Settlement>) -> ProviderResult<BTreeMap<Key, i64>> {
     let mut by_id = BTreeMap::new();
-    for row in theirs {
+    for row in rows {
         if by_id
             .insert((row.kind.to_owned(), row.id), row.amount)
             .is_some()
@@ -26,32 +46,96 @@ fn compare(
             return Err(ProviderError::InvalidResponse);
         }
     }
+    Ok(by_id)
+}
+
+// Keys present on only one side of the checked day.
+fn unresolved(ours: &[Entry], theirs: &BTreeMap<Key, i64>) -> BTreeSet<Key> {
+    let mine: BTreeSet<Key> = ours.iter().filter_map(Entry::key).collect();
+    let other: BTreeSet<Key> = theirs.keys().cloned().collect();
+    mine.symmetric_difference(&other).cloned().collect()
+}
+
+// Provider rows unknown to the nearby ledger are missing whatever other reports
+// say. Rows matched there still need those reports to expose a duplicate.
+fn needs_reports(
+    keys: &BTreeSet<Key>,
+    theirs: &BTreeMap<Key, i64>,
+    ledger: &BTreeMap<Key, Vec<Entry>>,
+) -> bool {
+    keys.iter()
+        .any(|key| !theirs.contains_key(key) || ledger.contains_key(key))
+}
+
+fn compare(
+    ours: Vec<Entry>,
+    mut theirs: BTreeMap<Key, i64>,
+    nearby: &Nearby,
+) -> ProviderResult<Vec<Value>> {
     let mut items = Vec::new();
+    let mut seen = BTreeSet::new();
     for entry in ours {
-        let amount = entry
-            .provider_id
-            .as_ref()
-            .and_then(|id| by_id.remove(&(entry.kind.clone(), id.clone())));
-        if amount == Some(entry.amount) {
-            continue;
+        let mut found = Vec::new();
+        let mut repeated = false;
+        if let Some(key) = entry.key() {
+            found.extend(theirs.remove(&key));
+            found.extend(nearby.reports.get(&key).into_iter().flatten().copied());
+            repeated = nearby.ledger.contains_key(&key) || !seen.insert(key);
         }
-        let note = if amount.is_none() {
-            "Missing at provider"
-        } else {
-            "Amount differs"
+        let note = match found.as_slice() {
+            _ if repeated => "Duplicate in Aegis",
+            [] => "Missing at provider",
+            [amount] if *amount == entry.amount => continue,
+            [_] => "Amount differs",
+            _ => "Duplicate at provider",
         };
         items.push(
             json!({"kind":entry.kind,"payment_id":entry.payment_id,"provider_id":entry.provider_id,
-            "ours":entry.amount,"theirs":amount,"note":note}),
+            "ours":entry.amount,"theirs":found.first(),"note":note}),
         );
     }
-    for ((kind, id), amount) in by_id {
+    for (key, amount) in theirs {
+        let events = nearby
+            .ledger
+            .get(&key)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let note = match events {
+            [] => "Missing in Aegis",
+            [_, _, ..] => "Duplicate in Aegis",
+            [_] if nearby.reports.contains_key(&key) => "Duplicate at provider",
+            [event] if event.amount == amount => continue,
+            [_] => "Amount differs",
+        };
         if items.len() == MAX_SETTLEMENTS {
             return Err(ProviderError::Limit);
         }
-        items.push(json!({"kind":kind,"provider_id":id,"theirs":amount,"note":"Missing in Aegis"}));
+        let event = events.first();
+        items.push(
+            json!({"kind":key.0,"provider_id":key.1,"payment_id":event.map(|e| &e.payment_id),
+            "ours":event.map(|e| e.amount),"theirs":amount,"note":note}),
+        );
     }
     Ok(items)
+}
+
+// Any unreadable or truncated report fails the whole check. A partial
+// search could otherwise pass a duplicate or invent a missing entry.
+async fn reports(
+    provider: &impl PaymentProvider,
+    days: Vec<SettlementDay>,
+    keys: &BTreeSet<Key>,
+) -> ProviderResult<BTreeMap<Key, Vec<i64>>> {
+    let mut found: BTreeMap<Key, Vec<i64>> = BTreeMap::new();
+    for day in days {
+        for row in provider.settlements(day).await? {
+            let key = (row.kind.to_owned(), row.id);
+            if keys.contains(&key) {
+                found.entry(key).or_default().push(row.amount);
+            }
+        }
+    }
+    Ok(found)
 }
 
 fn day_label(v: &Value) -> Result<&str> {
@@ -82,6 +166,119 @@ async fn ledger(db: &PgPool, start: i64) -> Result<Vec<Entry>> {
         LEFT JOIN transfers t ON e.kind='transfer' AND t.id=e.source
         ORDER BY e.at,e.id")
         .bind(mode()).bind(start).bind(start+DAY).fetch_all(db).await.map_err(db_error)
+}
+
+// Look up by provider ID so the cost follows the unresolved entries, not the
+// size of the surrounding days. The checked day itself is already compared.
+async fn nearby_ledger(db: &PgPool, start: i64, keys: &BTreeSet<Key>) -> Result<Vec<Entry>> {
+    let (kinds, ids): (Vec<String>, Vec<String>) = keys.iter().cloned().unzip();
+    sqlx::query_as(
+        "SELECT e.kind,e.payment_id,k.id AS provider_id,coalesce(p.total,f.amount,t.amount) AS amount
+        FROM unnest($2::text[],$3::text[]) AS k(kind,id)
+        LEFT JOIN payments p ON k.kind='payment' AND p.provider_payment=k.id
+        LEFT JOIN refunds f ON k.kind='refund' AND f.provider_refund=k.id
+        LEFT JOIN transfers t ON k.kind='transfer' AND t.provider_transfer=k.id
+        JOIN money_events e ON e.payment_id=coalesce(p.id,f.payment_id,t.payment_id)
+            AND e.kind=k.kind AND e.source=coalesce(p.id,f.id,t.id)
+        WHERE e.env=$1 AND e.at>=$4 AND e.at<$5 AND NOT (e.at>=$6 AND e.at<$7)
+        LIMIT 10000",
+    )
+    .bind(mode())
+    .bind(kinds)
+    .bind(ids)
+    .bind(start - NEARBY_DAYS * DAY)
+    .bind(start + (NEARBY_DAYS + 1) * DAY)
+    .bind(start)
+    .bind(start + DAY)
+    .fetch_all(db)
+    .await
+    .map_err(db_error)
+}
+
+async fn nearby_days(db: &PgPool, label: &str, stamp: i64) -> Result<Vec<SettlementDay>> {
+    let days: Vec<(i32, i32, i32, i64)> = sqlx::query_as(
+        "SELECT
+        extract(year FROM d)::int,extract(month FROM d)::int,extract(day FROM d)::int,
+        extract(epoch FROM (d::timestamp AT TIME ZONE 'Asia/Kolkata'))::bigint
+        FROM (SELECT $1::text::date+i AS d FROM generate_series(-$2::int,$2::int) i WHERE i<>0) v",
+    )
+    .bind(label)
+    .bind(NEARBY_DAYS as i32)
+    .fetch_all(db)
+    .await
+    .map_err(db_error)?;
+    Ok(days
+        .into_iter()
+        .filter(|(.., start)| *start <= stamp)
+        .map(|(year, month, day, start)| SettlementDay {
+            year,
+            month,
+            day,
+            start,
+        })
+        .collect())
+}
+
+// The outer error is ours. The inner one is recorded as a failed check.
+async fn examine(
+    db: &PgPool,
+    label: &str,
+    stamp: i64,
+    date: SettlementDay,
+    ours: Vec<Entry>,
+    counts: &mut Value,
+) -> Result<ProviderResult<Vec<Value>>> {
+    if ours.len() >= MAX_SETTLEMENTS {
+        return Ok(Err(ProviderError::Limit));
+    }
+    let backend = &config()?.backend;
+    // One deadline covers every report read by this check.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(45);
+    let report = tokio::time::timeout_at(deadline, async {
+        match backend {
+            Backend::Fake(p) => p.settlements(date).await,
+            Backend::Test(p) => p.settlements(date).await,
+        }
+    })
+    .await
+    .unwrap_or(Err(ProviderError::Unavailable))
+    .and_then(|rows| {
+        counts["theirs"] = json!(rows.len());
+        index(rows)
+    });
+    let theirs = match report {
+        Ok(theirs) => theirs,
+        Err(e) => return Ok(Err(e)),
+    };
+    let keys = unresolved(&ours, &theirs);
+    let mut nearby = Nearby::default();
+    if !keys.is_empty() {
+        let events = nearby_ledger(db, date.start, &keys).await?;
+        if events.len() >= 2 * MAX_SETTLEMENTS {
+            return Ok(Err(ProviderError::Limit));
+        }
+        for event in events {
+            if let Some(key) = event.key() {
+                nearby.ledger.entry(key).or_default().push(event);
+            }
+        }
+    }
+    if needs_reports(&keys, &theirs, &nearby.ledger) {
+        let days = nearby_days(db, label, stamp).await?;
+        let found = tokio::time::timeout_at(deadline, async {
+            match backend {
+                Backend::Fake(p) => reports(p, days, &keys).await,
+                Backend::Test(p) => reports(&**p, days, &keys).await,
+            }
+        })
+        .await
+        .unwrap_or(Err(ProviderError::Unavailable));
+        match found {
+            Ok(found) => nearby.reports = found,
+            Err(e) => return Ok(Err(e)),
+        }
+    }
+    Ok(compare(ours, theirs, &nearby))
 }
 
 async fn run(db: &PgPool, me: Option<&str>, label: &str) -> Result<Value> {
@@ -134,24 +331,7 @@ async fn run(db: &PgPool, me: Option<&str>, label: &str) -> Result<Value> {
     };
     let ours = ledger(db, start).await?;
     let mut counts = json!({"ours":ours.len().min(MAX_SETTLEMENTS)});
-    let outcome = if ours.len() >= MAX_SETTLEMENTS {
-        Err(ProviderError::Limit)
-    } else {
-        let backend = &config()?.backend;
-        tokio::time::timeout(Duration::from_secs(45), async {
-            match backend {
-                Backend::Fake(p) => p.settlements(date).await,
-                Backend::Test(p) => p.settlements(date).await,
-            }
-        })
-        .await
-        .unwrap_or(Err(ProviderError::Unavailable))
-        .and_then(|theirs| {
-            counts["theirs"] = json!(theirs.len());
-            compare(ours, theirs)
-        })
-    };
-    let (status, items) = match outcome {
+    let (status, items) = match examine(db, label, stamp, date, ours, &mut counts).await? {
         Ok(items) => {
             counts["mismatches"] = json!(items.len());
             (if items.is_empty() { "ok" } else { "mismatch" }, items)
@@ -280,8 +460,108 @@ mod tests {
         assert_eq!(scheduled_day(midnight + DAY - 1), Some(midnight - DAY));
         assert_eq!(scheduled_day(midnight + DAY), None);
     }
+    fn entry(amount: i64) -> Entry {
+        Entry {
+            kind: "payment".into(),
+            payment_id: "local".into(),
+            provider_id: Some("one".into()),
+            amount,
+        }
+    }
+    fn key() -> Key {
+        ("payment".into(), "one".into())
+    }
+    fn nearby(ledger: &[i64], reports: &[i64]) -> Nearby {
+        let mut nearby = Nearby::default();
+        if !ledger.is_empty() {
+            let events = ledger.iter().map(|n| entry(*n)).collect();
+            nearby.ledger.insert(key(), events);
+        }
+        if !reports.is_empty() {
+            nearby.reports.insert(key(), reports.to_vec());
+        }
+        nearby
+    }
+    #[test]
+    fn nearby_dates_match_without_hiding_differences() {
+        let check = |ours: &[i64], theirs: Option<i64>, ledger: &[i64], reports: &[i64]| {
+            let ours = ours.iter().map(|n| entry(*n)).collect();
+            let theirs = theirs.map(|n| (key(), n)).into_iter().collect();
+            let items = compare(ours, theirs, &nearby(ledger, reports)).unwrap();
+            assert!(items.len() <= 1);
+            items
+                .first()
+                .map(|v| v["note"].as_str().unwrap().to_owned())
+                .unwrap_or_default()
+        };
+        // The checked day holds the ledger entry.
+        assert_eq!(check(&[23], None, &[], &[23]), "");
+        assert_eq!(check(&[23], None, &[], &[]), "Missing at provider");
+        assert_eq!(check(&[23], None, &[], &[99]), "Amount differs");
+        assert_eq!(check(&[23], None, &[], &[23, 23]), "Duplicate at provider");
+        assert_eq!(check(&[23], None, &[23], &[23]), "Duplicate in Aegis");
+        assert_eq!(check(&[23, 23], Some(23), &[], &[]), "Duplicate in Aegis");
+        // The checked day holds the provider row.
+        assert_eq!(check(&[], Some(23), &[23], &[]), "");
+        assert_eq!(check(&[], Some(23), &[], &[]), "Missing in Aegis");
+        assert_eq!(check(&[], Some(99), &[23], &[]), "Amount differs");
+        assert_eq!(check(&[], Some(23), &[23], &[23]), "Duplicate at provider");
+        assert_eq!(check(&[], Some(23), &[23, 23], &[]), "Duplicate in Aegis");
+        // The same ID under another kind is a different record.
+        let refund = BTreeMap::from([(("refund".to_owned(), "one".to_owned()), 23)]);
+        let items = compare(vec![entry(23)], refund, &Nearby::default()).unwrap();
+        assert_eq!(items.len(), 2);
+    }
+    #[test]
+    fn other_reports_are_read_only_when_they_can_matter() {
+        let needed = |ours: Vec<Entry>, theirs: Option<i64>, ledger: &[i64]| {
+            let theirs = theirs.map(|n| (key(), n)).into_iter().collect();
+            let keys = unresolved(&ours, &theirs);
+            needs_reports(&keys, &theirs, &nearby(ledger, &[]).ledger)
+        };
+        assert!(!needed(vec![], None, &[]));
+        assert!(!needed(vec![entry(23)], Some(23), &[]));
+        assert!(!needed(vec![entry(23)], Some(99), &[]));
+        assert!(!needed(vec![], Some(23), &[]));
+        assert!(needed(vec![], Some(23), &[23]));
+        assert!(needed(vec![entry(23)], None, &[]));
+        let mut unsent = entry(23);
+        unsent.provider_id = None;
+        assert!(!needed(vec![unsent], None, &[]));
+    }
+    #[tokio::test]
+    async fn nearby_reports_collect_copies_and_fail_closed() {
+        let p = FakeProvider::default();
+        let day = |offset: i64| SettlementDay {
+            year: 0,
+            month: 0,
+            day: 0,
+            start: (234 + offset) * DAY - IST,
+        };
+        let row = |id: String| Settlement {
+            kind: "payment",
+            id,
+            amount: 23,
+        };
+        let keys = BTreeSet::from([key()]);
+        p.inject(day(1), row("other".into()));
+        p.inject(day(2), row("one".into()));
+        let days = || vec![day(-1), day(1), day(2), day(3)];
+        let found = reports(&p, days(), &keys).await.unwrap();
+        assert_eq!(found, BTreeMap::from([(key(), vec![23])]));
+        p.inject(day(-1), row("one".into()));
+        let found = reports(&p, days(), &keys).await.unwrap();
+        assert_eq!(found[&key()], [23, 23]);
+        for n in 0..MAX_SETTLEMENTS {
+            p.inject(day(3), row(n.to_string()));
+        }
+        assert_eq!(reports(&p, days(), &keys).await, Err(ProviderError::Limit));
+    }
     #[tokio::test]
     async fn diff_and_simulator() {
+        let compare = |ours: Vec<Entry>, theirs: Vec<Settlement>| {
+            index(theirs).and_then(|theirs| super::compare(ours, theirs, &Nearby::default()))
+        };
         let p = FakeProvider::default();
         let day = SettlementDay {
             year: 0,

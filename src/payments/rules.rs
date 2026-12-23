@@ -64,10 +64,14 @@ impl Capacity {
 
 // Each probe stops at the largest configurable limit. No query per card
 // or per time. The null slot probes active unscheduled orders once per coach.
+// A paid request holds its time while pending, so it counts like a booking.
+// `accepting` is the request being approved or rescheduled, which must not count
+// against itself. It is empty for every other caller and matches no ID.
 async fn loads(
     conn: &mut PgConnection,
     targets: &[(&str, Option<i64>)],
     now: i64,
+    accepting: &str,
 ) -> Result<Vec<Capacity>, Fail> {
     let (coaches, slots): (Vec<_>, Vec<_>) = targets.iter().copied().unzip();
     let (days, weeks): (Vec<_>, Vec<_>) = slots
@@ -76,8 +80,11 @@ async fn loads(
         .unzip();
     let count = |start: &str, width: i64, limit: i32| {
         format!("(SELECT count(*) FROM (
-        (SELECT 1 FROM coach_requests WHERE coach_id=t.coach AND status IN ('accepted','completed')
+        (SELECT 1 FROM coach_requests WHERE coach_id=t.coach AND status IN ('accepted','completed') AND id<>$7
           AND slot>=t.{start} AND slot<t.{start}+{width} LIMIT {limit})
+        UNION ALL
+        (SELECT 1 FROM coach_requests WHERE coach_id=t.coach AND paid_request AND status='pending'
+          AND slot>=t.{start} AND slot<t.{start}+{width} AND id<>$7 LIMIT {limit})
         UNION ALL
         (SELECT 1 FROM payments WHERE $5 AND coach=t.coach AND status='captured' AND request_id IS NULL
           AND slot>=t.{start} AND slot<t.{start}+{width} LIMIT {limit})
@@ -103,6 +110,7 @@ async fn loads(
         .bind(weeks)
         .bind(payments_mode() != Mode::Off)
         .bind(now)
+        .bind(accepting)
         .fetch_all(conn)
         .await
         .map_err(|_| DB)
@@ -114,7 +122,18 @@ pub async fn check(
     slot: Option<i64>,
     now: i64,
 ) -> Result<(), Fail> {
-    let load = loads(conn, &[(coach, slot)], now)
+    check_accepting(conn, coach, slot, now, "").await
+}
+
+/// Capacity for approving or rescheduling request `id`, without counting that request.
+pub async fn check_accepting(
+    conn: &mut PgConnection,
+    coach: &str,
+    slot: Option<i64>,
+    now: i64,
+    id: &str,
+) -> Result<(), Fail> {
+    let load = loads(conn, &[(coach, slot)], now, id)
         .await?
         .pop()
         .ok_or((409, "This coach isn't available."))?;
@@ -133,6 +152,7 @@ pub struct Availability {
     pub unslotted: bool,
     pub horizon: Option<i64>,
     pub limited: bool,
+    held: Vec<i64>,
     #[sqlx(skip)]
     pub full_slots: Vec<i64>,
     #[sqlx(skip)]
@@ -143,6 +163,27 @@ impl Availability {
     pub fn fully_booked(&self) -> bool {
         self.slots.is_empty() && (!self.unslotted || self.orders_full)
     }
+
+    /// Moves every open time on this slot's day to the full list.
+    fn fill_day(&mut self, slot: i64) {
+        let day = boundaries(slot).0;
+        let start = self.slots.partition_point(|&s| s < day);
+        let end = self.slots.partition_point(|&s| s < day + DAY);
+        self.full_slots.extend(self.slots.drain(start..end));
+    }
+}
+
+/// `held` is sorted, so only the first hold ending after this start can overlap.
+fn free(slot: i64, held: &[i64]) -> bool {
+    let next = held.partition_point(|&h| h <= slot - 3600);
+    held.get(next).is_none_or(|&h| h >= slot + 3600)
+}
+
+/// One sorted start per day. Times on the same day share their day and week counts.
+fn per_day(slots: &[i64]) -> Vec<i64> {
+    let mut days = slots.to_vec();
+    days.dedup_by_key(|s| boundaries(*s).0);
+    days
 }
 
 pub async fn availability(
@@ -154,14 +195,15 @@ pub async fn availability(
     let rows:Vec<Availability>=sqlx::query_as("SELECT p.account_id AS id,p.booking_mode,
         p.max_per_day IS NOT NULL OR p.max_per_week IS NOT NULL OR p.max_active_orders IS NOT NULL AS limited,
         EXISTS(SELECT 1 FROM waitlist WHERE coach=p.account_id AND player=$2 AND expires>$3) AS waitlisted,
-        ARRAY(SELECT s FROM unnest(p.slots) s WHERE s>$3 AND NOT EXISTS (
-            SELECT 1 FROM reserved_slots r WHERE r.account_id=p.account_id
-            AND r.during && int8range(s,s+3600)) ORDER BY s LIMIT 12) AS slots,
+        ARRAY(SELECT s FROM unnest(p.slots) s WHERE s>$3 ORDER BY s) AS slots,
+        ARRAY(SELECT r.slot FROM reserved_slots r WHERE r.account_id=p.account_id
+            AND r.during && int8range($3,NULL) ORDER BY r.slot) AS held,
         f.unslotted,f.horizon
         FROM coach_profiles p CROSS JOIN LATERAL (
           SELECT coalesce(bool_or(no_slot),false) AS unslotted,
             $3::bigint+max(valid_days) FILTER (WHERE NOT no_slot)*86400 AS horizon
-          FROM (SELECT o.valid_days,CASE WHEN $4 THEN o.kind<>'session' ELSE o.kind='gameplay_review' END AS no_slot
+          FROM (SELECT o.valid_days,CASE WHEN $4 THEN NOT (o.kind='session' OR (o.kind='match_pack' AND o.units=1))
+                ELSE o.kind='gameplay_review' END AS no_slot
             FROM offers o JOIN games g ON g.slug=o.game AND g.active
             WHERE o.seller=p.account_id AND o.active AND (o.kind<>'match_pack' OR p.pro_status='approved') LIMIT 12) choices
         ) f WHERE p.account_id=ANY($1) AND p.status='approved' LIMIT 50")
@@ -169,60 +211,38 @@ pub async fn availability(
         .fetch_all(&mut *conn).await.map_err(|_|DB)?;
     let mut results = HashMap::new();
     for mut r in rows {
-        r.slots.retain(|s| Some(*s) < r.horizon);
+        r.slots
+            .retain(|s| Some(*s) < r.horizon && free(*s, &r.held));
         results.insert(r.id.clone(), r);
     }
     let mut targets = vec![];
     for r in results.values().filter(|r| r.limited) {
-        targets.extend(r.slots.iter().map(|&s| (r.id.as_str(), Some(s))));
+        targets.extend(
+            per_day(&r.slots)
+                .into_iter()
+                .map(|s| (r.id.as_str(), Some(s))),
+        );
         if r.unslotted {
             targets.push((r.id.as_str(), None));
         }
     }
     if !targets.is_empty() {
-        for c in loads(conn, &targets, now).await? {
+        for c in loads(conn, &targets, now, "").await? {
             if c.full().is_some()
                 && let Some(row) = results.get_mut(&c.coach)
             {
                 if let Some(s) = c.slot {
-                    row.slots.retain(|&v| v != s);
-                    row.full_slots.push(s);
+                    row.fill_day(s);
                 } else {
                     row.orders_full = true;
                 }
             }
         }
+        for row in results.values_mut() {
+            row.full_slots.sort_unstable();
+        }
     }
     Ok(results)
-}
-
-// A pending paid request may overlap an existing request, never a hold.
-// Bound each half-open hour to 100 pending starts under the profile lock.
-// Any new one-hour hold can then intersect at most 200 pending requests.
-pub async fn pending_space(conn: &mut PgConnection, coach: &str, slot: i64) -> Result<(), Fail> {
-    let full:bool=sqlx::query_scalar("SELECT count(*)=100 FROM (SELECT 1 FROM coach_requests
-        WHERE coach_id=$1 AND paid_request AND status='pending' AND slot>$2 AND slot<$3 LIMIT 100) pending")
-        .bind(coach).bind(slot-3600).bind(slot+3600).fetch_one(conn).await.map_err(|_|DB)?;
-    if full {
-        return Err((409, "This time is no longer free."));
-    }
-    Ok(())
-}
-
-pub async fn displace(conn: &mut PgConnection, coach: &str, slot: i64) -> Result<(), Fail> {
-    sqlx::query(
-        "UPDATE coach_requests SET status='declined',revision=revision+1 WHERE id IN (
-        SELECT r.id FROM payments p JOIN coach_requests r ON r.id=p.request_id
-        WHERE r.coach_id=$1 AND r.paid_request AND r.status='pending' AND p.checkout_env IS NOT NULL
-        AND r.slot>$2 AND r.slot<$3 ORDER BY r.created,r.id LIMIT 200 FOR UPDATE OF p,r)",
-    )
-    .bind(coach)
-    .bind(slot - 3600)
-    .bind(slot + 3600)
-    .execute(conn)
-    .await
-    .map_err(|_| DB)?;
-    Ok(())
 }
 
 #[cfg(test)]
@@ -234,6 +254,55 @@ mod tests {
         assert_eq!(boundaries(monday - 60), (monday - DAY, monday - 7 * DAY));
         assert_eq!(boundaries(monday), (monday, monday));
         assert_eq!(boundaries(monday + DAY), (monday + DAY, monday));
+    }
+    #[test]
+    fn holds_block_only_overlapping_hours() {
+        let held = [10 * 3600, 14 * 3600];
+        for (slot, open) in [
+            (9 * 3600, true),
+            (9 * 3600 + 60, false),
+            (10 * 3600, false),
+            (11 * 3600 - 60, false),
+            (11 * 3600, true),
+            (13 * 3600, true),
+            (13 * 3600 + 60, false),
+            (15 * 3600, true),
+        ] {
+            assert_eq!(free(slot, &held), open, "{slot}");
+        }
+        assert!(free(0, &[]));
+    }
+    #[test]
+    fn a_full_day_leaves_every_other_day_open() {
+        // Ten times a day for 90 days, 14:00 to 23:00 in India.
+        let monday = 4 * DAY - IST;
+        let slots: Vec<i64> = (0..90)
+            .flat_map(|d| (14..24).map(move |h| monday + d * DAY + h * 3600))
+            .collect();
+        let days = per_day(&slots);
+        assert_eq!(days.len(), 90);
+        assert!(days.iter().eq(slots.iter().step_by(10)));
+        let mut a = Availability {
+            id: "coach".into(),
+            slots: slots.clone(),
+            waitlisted: false,
+            booking_mode: "instant".into(),
+            unslotted: false,
+            horizon: None,
+            limited: true,
+            held: vec![],
+            full_slots: vec![],
+            orders_full: false,
+        };
+        a.fill_day(days[1]);
+        assert_eq!(a.full_slots, slots[10..20]);
+        assert_eq!(a.slots, [&slots[..10], &slots[20..]].concat());
+        assert!(!a.fully_booked());
+        for day in days {
+            a.fill_day(day);
+        }
+        assert_eq!(a.full_slots.len(), 900);
+        assert!(a.fully_booked());
     }
     #[test]
     fn limits_are_independent_and_inclusive() {

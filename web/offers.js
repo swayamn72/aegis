@@ -47,6 +47,11 @@ export const kindIcons = {
   gameplay_review:'book', match_pack:'gamepad',
 };
 
+// Pro approval is independent of verification and profile publication.
+export function coachTitle(pro,section='dashboard') {
+  return (pro===true?'Pro ':'Coach ')+section;
+}
+
 export function icon(name) {
   if (!document.createElementNS) return document.createElement('span');
   const ns='http://www.w3.org/2000/svg';
@@ -80,10 +85,16 @@ export function timezone(date) {
 }
 
 const day=new Intl.DateTimeFormat(undefined,{weekday:'long',month:'short',day:'numeric'});
+const inWindow=(slot,now,end)=>Number.isInteger(slot) && slot>now && slot<end;
+// The server returns starts in order. A profile needs only the first one, not a calendar.
+export function firstOpening(slots,validDays=Infinity,now=Date.now()/1000) {
+  const end=now+validDays*86400;
+  return slots.find(slot=>inWindow(slot,now,end))??null;
+}
 export function slotDays(slots,validDays,now=Date.now()/1000) {
-  const days=new Map();
+  const days=new Map(), end=now+validDays*86400;
   for (const slot of slots) {
-    if (!Number.isInteger(slot) || slot<=now || slot>=now+validDays*86400) continue;
+    if (!inWindow(slot,now,end)) continue;
     const key=day.format(slot*1000);
     if (!days.has(key)) days.set(key,[]);
     days.get(key).push(slot);
@@ -100,13 +111,14 @@ export function indiaDate(seconds) {
 }
 
 export function releaseText(amount,seconds) {
-  return 'Not charged. '+money(amount/100)+' will be returned by '+indiaDate(seconds)+'.';
+  return 'Payment not collected. If your bank or payment app shows '+money(amount/100)+' as debited or held, expect it back by '+indiaDate(seconds)+'.';
 }
 
 export function payoutText(item) {
   const returned='Returned '+money(item.returned/100);
   if (item.status==='reversed') return returned;
   const state={
+    review:'Payout under review',pending:'Confirming transfer',
     dispute:'Frozen: bank dispute',report:'Frozen: report open',
     released:'Paid out '+indiaDate(item.updated),
   }[item.status] || 'On hold until '+indiaDate(item.releaseAfter);
@@ -128,8 +140,9 @@ export function paymentNote(order) {
   if (order.refundStatus==='denied') return 'Refund denied by staff.';
   if (order.refundStatus==='processed') return 'Refunded '+money(order.refundAmount/100);
   if (order.refundStatus) return 'Refund '+money(order.refundAmount/100)+' · processing · usually 5–7 working days';
-  if (order.reserved && order.status==='pending') return money(order.reserved/100)+' reserved · not charged yet';
-  if (order.returnBy) return 'Not charged · returns by '+indiaDate(order.returnBy);
+  if (order.reserved && order.status==='pending') return money(order.reserved/100)+' reserved · '+(order.incoming?
+    'collected only if you accept':'not collected yet · cancel free before the coach accepts, with no service fee');
+  if (order.returnBy) return 'Payment not collected · any debit or hold should clear by '+indiaDate(order.returnBy);
   return '';
 }
 
@@ -143,6 +156,13 @@ export function cancelPrompt(order) {
   const terms=partial?'units not delivered':quote.reason==='player_cancel_late'?
     '50%, less than 24 hours before the start':'everything except the '+money(order.player_fee)+' service fee';
   return "Cancel booking? You'll get back "+amount+' ('+terms+').';
+}
+
+// Whether the player picks a start time while booking. Paid multi-match packs and
+// plans are scheduled after checkout. Gameplay reviews never need a time.
+export function needsTime(offer,paid) {
+  if (!paid) return offer.kind!=='gameplay_review';
+  return offer.kind==='session' || (offer.kind==='match_pack' && offer.units===1);
 }
 
 export function bookingTimes(open,full=[]) {

@@ -42,6 +42,13 @@ function modal(title, template) {
   sheet.scrollTop = 0;
   return body;
 }
+const heading = () => $('home').querySelector(':scope > :not([hidden]) h1');
+// A slow save may finish after its sheet was dismissed. Leave any newer sheet open.
+function closeSheet(from) {
+  if (!from.isConnected) return;
+  sheet.close();
+  if (document.activeElement===document.body) heading()?.focus({preventScroll:true});
+}
 function edit(title, template, submit) {
   const form = modal(title,template).querySelector('form');
   form.onsubmit = async event => {
@@ -49,7 +56,10 @@ function edit(title, template, submit) {
     const button = form.querySelector('button');
     button.disabled = true;
     $('sheet-error').textContent = '';
-    try { await submit(form.elements); }
+    try {
+      await submit(form.elements);
+      closeSheet(form);
+    }
     catch (error) { warn(error); }
     finally { button.disabled = false; }
   };
@@ -65,12 +75,18 @@ async function commit(change) {
   }
   const copy = JSON.parse(JSON.stringify(state));
   change(copy);
-  saving = true;
+  $('training-save').textContent='Saving…';
   try {
-    await saveTraining(copy);
+    saving = saveTraining(copy);
+    await saving;
     state = copy;
+    $('training-save').textContent='Saved';
     $('notice').textContent = '';
     draw();
+  } catch (error) {
+    $('training-save').textContent='Change not saved';
+    if (error instanceof TypeError) throw new Error('Could not connect. Your previous plan is intact. Reconnect and retry.');
+    throw error;
   } finally { saving = false; }
 }
 function mark() {
@@ -89,7 +105,8 @@ function checked(text, done, handler) {
 async function toggle(row, change) {
   try {
     const parent = row.parentElement;
-    const selector = row.dataset.task ? '[data-task="'+row.dataset.task+'"]' : '.task';
+    const selector = row.dataset.task ? '[data-task="'+row.dataset.task+'"]' :
+      row.dataset.homeTask ? '[data-home-task="'+row.dataset.homeTask+'"]' : '.task';
     const reached=()=>{const {weekCount,settings}=snapshot(state);return weekCount>=settings.days;};
     const before=reached();
     await commit(change);
@@ -98,8 +115,10 @@ async function toggle(row, change) {
       current.classList.add('just-done');
       if (!before && reached()) {
         success();
-        $('week-guide').scrollIntoView({block:'nearest'});
-        cheer($('week-guide').querySelector('img'));
+        if (view==='week') {
+          $('week-guide').scrollIntoView({block:'nearest'});
+          cheer($('week-guide').querySelector('img'));
+        } else if (view==='home') cheer($('buddy'));
       } else tap();
     }
     if (document.activeElement===document.body) current?.focus({preventScroll:true});
@@ -200,21 +219,23 @@ function showWork(item) {
     },'ds-btn primary');
     body.append(node('p','Send this code privately. Anyone with it can read the assignment.'),code,copy);
   } else {
-    body.append(action(item.done ? 'Mark incomplete':'Mark as done',async () => {
+    const change = action(item.done ? 'Mark incomplete':'Mark as done',async () => {
       try {
         const done=!item.done;
         await commit(s=>{s.homework.find(h=>h.id===item.id).done=done;});
         if (done) tap();
-        sheet.close();
+        closeSheet(change);
       } catch(error) { warn(error); }
-    },'ds-btn primary'));
+    },'ds-btn primary');
+    body.append(change);
   }
   const remove = action('Remove assignment', () => {
     remove.textContent='Confirm removal';
-    remove.onclick=async () => {
+    remove.onclick=async event => {
+      if (event.detail>1) return; // A double-click must not confirm its own prompt.
       try {
         await commit(s=>{s.homework=s.homework.filter(h=>h.id!==item.id);});
-        sheet.close();
+        closeSheet(remove);
       } catch (error) { warn(error); }
     };
   },'remove');
@@ -257,7 +278,7 @@ function drawWork({homework}) {
 function chooseGoal(value) {
   if (value==='coach') return go('coaches');
   if (value==='teach') return go('coaches',{start:'apply'});
-  if (value==='teammates') return go('coaches',{start:'teammates'});
+  if (value==='teammates') return go('coaches',{start:'teammates',teams:{onMatchBack:()=>go('home')}});
   if (value==='pro') return go('coaches',{start:'pro'});
 }
 
@@ -284,6 +305,19 @@ function showNext(data) {
 
 function drawHome(data) {
   greet();
+  const {tasks,settings}=data;
+  const count=tasks.filter(task=>task.done).length;
+  $('training-focus').textContent=focuses[settings.focus]+' · '+settings.minutes+' min';
+  $('training-count').textContent=count+' of '+tasks.length+' done';
+  $('training-meter').max=tasks.length;
+  $('training-meter').value=count;
+  $('training-tasks').replaceChildren(...tasks.map(task=>{
+    const row=checked(task.title,task.done,()=>toggle(row,s=>toggleTask(s,task.id)));
+    row.dataset.homeTask=task.id;
+    row.append(node('small',task.minutes+' min'));
+    return row;
+  }));
+  $('reminder-time').textContent='Reminders · '+(state.reminder?clockLabel(state.reminder):'Off');
   showNext(data);
   weekMeter('strip-meter',data);
   const {done,remaining,open,completed}=weekSummary(state,data);
@@ -315,7 +349,7 @@ function draw() {
   document.querySelectorAll('.topline nav [data-view]').forEach(button=>{
     if (button.dataset.view===view) {
       button.setAttribute('aria-current','page');
-      document.title='Aegis · '+button.textContent.trim();
+      document.title='Aegis · '+(view==='home'?'Training':button.textContent.trim());
     } else button.removeAttribute('aria-current');
   });
   $('discovery').hidden=view!=='home';
@@ -388,7 +422,7 @@ function go(to,options) {
   // The marketplace animates its own first screen once it has loaded.
   enter(['discovery','week-panel','work-panel','ask'].map($).filter(el=>!el.hidden));
   if (to==='home') wave($('buddy'));
-  $('home').querySelector(':scope > :not([hidden]) h1')?.focus({preventScroll:true});
+  heading()?.focus({preventScroll:true});
   window.scrollTo(0,0);
 }
 
@@ -418,29 +452,26 @@ function editWeek() {
       if (s.week.goal!==f.goal.value.trim()) s.week.done=false;
       s.week.goal=f.goal.value.trim();
     });
-    sheet.close();
   });
   fields.days.value=state.settings.days;
   fields.goal.value=state.week.goal;
 }
 $('edit-week').onclick=editWeek;
-$('edit-plan').onclick=()=>{
+$('plan-shortcut').onclick=$('edit-plan').onclick=()=>{
   const fields=edit('Edit training plan','plan-form',async f=>{
     await commit(s=>changePlan(s,{start:f.start.value,minutes:f.minutes.valueAsNumber,focus:f.focus.value},f.once.checked));
-    sheet.close();
   });
   const settings=snapshot(state).settings;
   for (const name of ['start','minutes','focus']) fields.namedItem(name).value=settings[name];
   fields.once.checked=Object.keys(state.today.changes).length>0;
 };
-$('alerts').onclick=()=>{
+$('reminder-shortcut').onclick=$('alerts').onclick=()=>{
   const fields=edit('Notifications','reminder-form',async f=>{
     const value=f.enabled.checked ? f.time.value : null;
     const previous=state.reminder;
     try {
       await setReminder(value,true);
       await commit(s=>{s.reminder=value;});
-      sheet.close();
     } catch(error) {
       await setReminder(previous).catch(()=>{});
       throw error;
@@ -474,8 +505,11 @@ async function showAlertSwitch() {
 }
 
 function openAlert(target) {
-  const start=target==='teammates'?'teammates':'sessions';
-  if (state && !$('home').hidden) {
+  // Alerts about teammates open the Inbox. Recruit has its own start.
+  const start=target==='teammates'?'inbox':target==='team_chats'?'chats':'sessions';
+  if ($('home').classList.contains('browsing')) {
+    document.dispatchEvent(new CustomEvent('aegis-open',{detail:start}));
+  } else if (state && !$('home').hidden) {
     if (sheet.open) sheet.close();
     go('coaches',{start});
   } else sessionStorage.setItem('aegis.open',start);
@@ -485,14 +519,14 @@ function importWork() {
   edit('Add coach homework','import-form',async fields=>{
     const item=decodeAssignment(fields.code.value);
     const body=modal('Preview homework');
+    const accept=action('Accept assignment',async ()=>{
+      try {
+        await commit(s=>addHomework(s,item,false));
+        closeSheet(accept);
+      } catch(error) {warn(error);}
+    },'ds-btn primary');
     body.append(node('h3',item.title),node('p',due(item)),node('p',item.notes,'notes'),
-      node('p','Coach tags are unverified. Accept only codes you trust.'),
-      action('Accept assignment',async ()=>{
-        try {
-          await commit(s=>addHomework(s,item,false));
-          sheet.close();
-        } catch(error) {warn(error);}
-      },'ds-btn primary'));
+      node('p','Coach tags are unverified. Accept only codes you trust.'),accept);
   });
 }
 $('import-work').onclick=importWork;
@@ -501,7 +535,7 @@ $('create-work').onclick=()=>{
     const item=createAssignment({coach:profile.handle,title:f.namedItem('title').value,
       due:f.due.value,minutes:f.minutes.valueAsNumber,notes:f.notes.value});
     await commit(s=>addHomework(s,item,true));
-    showWork({...item,created:true});
+    if (f.notes.isConnected) showWork({...item,created:true});
   });
   fields.due.min=dayKey();
   fields.due.value=dayKey();
@@ -551,10 +585,14 @@ export async function openHome(saved, onProfile, reloadProfile) {
   openProfile=()=>{leaveHome?.();leaveMarket?.();onProfile();};
   $('profile').onclick=()=>state ? profileMenu() : openProfile();
   try {
+    // Load only after a pending save settles, or its older copy would replace the loaded plan.
+    if (saving) await Promise.resolve(saving).catch(()=>{});
     if (reloadProfile && !await reloadProfile()) return;
     const doc=await loadTraining();
     cloud=doc.cloud;
     state=openTraining(doc.data,profile);
+    $('training-save').textContent=window.Capacitor?.isNativePlatform?.()?'On this device':
+      doc.data?'Saved progress':'New plan';
     $('notice').textContent='';
     $('home').removeAttribute('aria-busy');
     $('home').classList.remove('failed');

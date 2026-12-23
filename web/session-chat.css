@@ -41,3 +41,164 @@
 .safety-review p { width:100%; }
 #market .safety .safety-result:not(:empty) { margin-top:var(--s2); color:var(--text); }
 @media (max-width:767px) { .session-chat .hint { display:none; } }
+
+/* Carbon layout for booking and teammate chat. Needs .carbon-chat on the chat and .chat-open on #home. */
+#home.chat-open,
+#home.chat-open #market { max-width:none; min-height:0; margin:0; padding:0; background:#050607; }
+#home.chat-open :is(.topline,#market-nav,.market-bar) { display:none; }
+
+#market .carbon-chat {
+  --bg:#050607;
+  --surface:#161719;
+  --raised:#25262a;
+  --border:#3b3c40;
+  --field:#77767a;
+  --text:#f4efe4;
+  --text-2:#a09fa3;
+  --accent:var(--text);
+  --accent-soft:var(--text);
+  --gold:var(--text-2);
+  --error:#ff8b85;
+  --sc-yellow:#ffe81a;
+  --sc-left:max(16px,var(--safe-left));
+  --sc-right:max(16px,var(--safe-right));
+  position:relative; display:flex; flex-direction:column; gap:0;
+  width:100%; max-width:700px; height:100vh; height:100dvh; min-width:0; margin:0 auto;
+  padding:var(--safe-top) 0 var(--safe-bottom);
+  background:var(--bg); color:var(--text); font:400 15px/1.4 var(--font);
+}
+#market .carbon-chat :focus-visible { outline:2px solid var(--sc-yellow); outline-offset:2px; }
+#market .carbon-chat :is(.hidden,.hint,.status:is([data-state=live],[data-state=connecting])) {
+  position:absolute; display:block; width:1px; height:1px; margin:0; padding:0;
+  overflow:hidden; clip-path:inset(50%); white-space:nowrap;
+}
+
+/* Header. Font size 0 hides button text but keeps it as the accessible name. */
+#market .carbon-chat .sc-header {
+  position:relative; z-index:2; display:grid; grid-template-columns:44px minmax(0,1fr) 44px; column-gap:6px; align-items:start; flex:none;
+  padding:8px max(6px,var(--safe-right)) 8px max(6px,var(--safe-left)); border-bottom:1px solid rgb(245 241 232 / .16);
+}
+#market .carbon-chat .back {
+  display:grid; grid-column:1; place-items:center; width:44px; height:44px; padding:0; overflow:hidden;
+  border-radius:9px; color:var(--text); font-size:0;
+}
+#market .carbon-chat .back svg { width:24px; height:24px; stroke-width:1.8; }
+#market .carbon-chat .sc-who { grid-column:2; align-self:center; min-width:0; }
+#market .carbon-chat .sc-who h2 { font-size:18px; font-weight:700; line-height:22px; overflow-wrap:anywhere; }
+#market .carbon-chat .sc-who h2:focus { outline:none; }
+#market .carbon-chat .sc-who h2 svg { width:17px; height:17px; margin-left:5px; vertical-align:-3px; fill:var(--text); stroke:var(--bg); }
+#market .carbon-chat .detail { color:var(--text-2); font-size:13px; line-height:18px; }
+
+/* The open menu becomes a panel. Its summary stays put, so the same spot closes it. */
+#market .carbon-chat .safety { grid-column:3; width:44px; }
+#market .carbon-chat .safety summary {
+  display:flex; align-items:center; justify-content:flex-end; gap:0; width:100%; height:44px; padding:0 10px;
+  border-radius:9px; color:var(--text); font-size:0; list-style:none;
+}
+#market .carbon-chat .safety summary svg { width:24px; height:24px; stroke-width:3.4; }
+#market .carbon-chat .safety summary:focus-visible { outline-offset:-3px; }
+#market .carbon-chat .safety[open] {
+  grid-column:auto;
+  position:absolute; top:8px; right:max(6px,var(--safe-right)); width:min(340px,calc(100% - 12px));
+  max-height:calc(100dvh - var(--safe-top) - var(--safe-bottom) - 16px); overflow:hidden auto; overscroll-behavior:contain;
+  border-radius:14px; background:var(--surface); box-shadow:0 0 0 1px var(--border),0 16px 40px rgb(0 0 0 / .6);
+}
+#market .carbon-chat .safety[open] summary { position:sticky; top:0; z-index:1; background:var(--surface); }
+#market .carbon-chat .safety > :not(summary) { max-width:calc(100% - 32px); margin:0 16px 14px; }
+#market .carbon-chat .safety form { gap:12px; }
+#market .carbon-chat .safety p { overflow-wrap:anywhere; }
+#market .carbon-chat .safety .ds-input { font-size:16px; }
+#market .carbon-chat .safety .ds-btn { white-space:normal; overflow-wrap:anywhere; border-color:var(--field); border-radius:9px; background:transparent; }
+#market .carbon-chat .safety .ds-btn.primary { border-color:var(--text); background:var(--text); color:#050506; }
+#market .carbon-chat .safety .ds-btn.primary:hover:enabled { border-color:#fff; background:#fff; }
+
+/* Connection problems and read-only history */
+#market .carbon-chat .status { justify-content:center; flex:none; padding:8px var(--sc-right) 0 var(--sc-left); color:var(--text-2); font-size:13px; line-height:18px; }
+#market .carbon-chat .status::before { flex:none; width:6px; height:6px; }
+
+/* Messages. Only this area scrolls. */
+#market .carbon-chat .log {
+  flex:1 1 0; gap:16px; height:auto; min-height:0; min-width:0; overflow:hidden auto;
+  padding:24px var(--sc-right) 20px var(--sc-left); border:0; scrollbar-width:thin; scrollbar-color:var(--border) transparent;
+}
+#market .carbon-chat .log:focus-visible { outline-offset:-3px; }
+#market .carbon-chat .message {
+  position:relative; display:grid; grid-template:"avatar bubble" auto ". time" auto / 30px minmax(0,1fr); gap:5px 8px;
+  flex:none; min-width:0; max-width:min(88%,520px);
+}
+#market .carbon-chat .message.mine { grid-template:"bubble avatar" auto "time ." auto / minmax(0,1fr) 30px; }
+#market .carbon-chat .sc-avatar {
+  display:grid; grid-area:avatar; place-items:center; align-self:end; width:30px; height:30px; overflow:hidden;
+  border-radius:50%; background:var(--raised); color:var(--text); font-size:11px; font-weight:700; line-height:1;
+}
+#market .carbon-chat .sc-avatar img { display:block; width:100%; height:100%; object-fit:contain; }
+/* A teammate with a hidden card shows an initial. */
+#market .teammates .sc-avatar { font-size:18px; }
+#market .carbon-chat .bubble {
+  grid-area:bubble; min-width:0; max-width:100%; padding:8px 13px; border-radius:14px; background:var(--surface);
+  color:var(--text); font-size:15px; line-height:21px;
+}
+#market .carbon-chat .mine .bubble { border-radius:14px; background:var(--raised); }
+#market .carbon-chat .meta { grid-area:time; padding-inline:2px; color:var(--text-2); font-size:12px; line-height:16px; font-variant-numeric:tabular-nums; }
+#market .carbon-chat .empty { color:var(--text-2); font-size:15px; }
+
+/* Footer */
+#market .carbon-chat .error { flex:none; padding:6px var(--sc-right) 2px var(--sc-left); overflow-wrap:anywhere; }
+#market .carbon-chat .composer {
+  position:relative; bottom:auto; align-items:flex-end; gap:0; margin:6px var(--sc-right) 14px var(--sc-left); padding:2px;
+  border-radius:24px; background:var(--raised);
+}
+#market .carbon-chat .composer:has(textarea:focus-visible) { outline:2px solid var(--field); }
+#market .carbon-chat .composer textarea {
+  flex:1; width:auto; min-width:0; height:44px; min-height:44px; max-height:min(132px,30dvh); padding:11px 6px 11px 16px;
+  border:0; outline:none; border-radius:22px; background:transparent; color:var(--text); font-size:16px; line-height:22px; resize:none;
+}
+#market .carbon-chat .composer textarea::placeholder { overflow:hidden; color:var(--text-2); text-overflow:ellipsis; white-space:nowrap; }
+@supports (field-sizing:content) {
+  #market .carbon-chat .composer textarea { field-sizing:content; height:auto; }
+}
+/* A 32px circle inside a 44px touch target. */
+#market .carbon-chat .send.ds-btn.primary,
+#market .carbon-chat .send.ds-btn.primary:hover:enabled {
+  flex:none; width:44px; min-width:44px; height:44px; padding:0; overflow:hidden; border:6px solid transparent; border-radius:50%;
+  background:var(--sc-yellow) padding-box; color:#050506; font-size:0;
+}
+#market .carbon-chat .send svg { width:20px; height:20px; stroke-width:2; transform:rotate(-90deg); }
+#market .carbon-chat .send { gap:0; }
+#market .carbon-chat .error:empty { display:none; }
+#market .carbon-chat [hidden] { display:none; }
+#market .carbon-chat .sc-notice { flex:none; padding:10px var(--sc-right) 16px var(--sc-left); text-align:center; overflow-wrap:anywhere; }
+
+@media (hover:hover) {
+  #market .carbon-chat :is(.back,.safety summary):hover { color:var(--sc-yellow); }
+  #market .carbon-chat .send.ds-btn.primary:hover:enabled { background-color:#fff06a; }
+}
+@media (max-width:359px) {
+  #market .carbon-chat { --sc-left:max(12px,var(--safe-left)); --sc-right:max(12px,var(--safe-right)); }
+  #market .carbon-chat .message { max-width:94%; }
+}
+/* Landscape phones and open keyboards */
+@media (max-height:480px) {
+  #market .carbon-chat .sc-header { padding-block:2px; }
+  #market .carbon-chat .safety[open] { top:2px; max-height:calc(100dvh - var(--safe-top) - var(--safe-bottom) - 8px); }
+  #market .carbon-chat .log { gap:12px; padding-block:12px; }
+  #market .carbon-chat .composer { margin-block:4px 6px; }
+  #market .carbon-chat .composer textarea { max-height:66px; }
+}
+
+#market .safety :is(form,.safety-review,.safety-block,.safety-exit)[hidden] { display:none; }
+#market .safety form { gap:14px; }
+#market .safety :is(form, .safety-review) { overflow-wrap:anywhere; }
+#market .safety label { font:650 15px/1.4 var(--font); }
+#market .safety :is(textarea,select) { min-width:0; font:400 16px/1.45 var(--font); border-radius:9px; }
+#market .safety .safety-privacy { display:flex; gap:9px; align-items:start; font-size:14px; line-height:1.45; color:var(--text-2); }
+.safety-privacy svg { margin-top:2px; flex:none; width:17px; height:17px; }
+#market .safety .safety-review p { font-size:16px; line-height:1.5; }
+#market .safety .safety-result:not(:empty) { padding-block:12px; font-weight:650; }
+#market .report-sheet .safety .safety-block { margin-top:14px; border:1px solid var(--border); }
+#market .report-sheet .safety .safety-review { display:grid; gap:10px; }
+#market .report-sheet .safety .safety-review[hidden] { display:none; }
+#market .report-sheet .safety .primary { background:#ffe81a; color:#08090b; border:0; }
+
+#market .safety label { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; }
+#market .safety-count { justify-self:end; color:#c6c5bf; font-size:13px; font-weight:500; font-variant-numeric:tabular-nums; }

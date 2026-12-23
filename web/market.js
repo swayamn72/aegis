@@ -1,12 +1,15 @@
 import {marketAPI as api, socketURL, coachDrafts, openExternalSignIn, canDownload} from './storage.js';
 import {mountDirectory} from './coaches.js';
+import {mountSignIn} from './signin.js';
+import {mountAccount} from './account.js';
+import {mountPlayerProfile} from './player-profile.js';
 import {mountApplication,mountRequests} from './coach-tools.js';
-import {mountSessionChat,chatBubble} from './session-chat.js';
+import {mountSessionChat,mountChatHistory} from './session-chat.js';
 import {icon,noticeDot,checkNotices} from './offers.js';
 import {enter} from './motion.js';
 import {renewAlerts} from './push.js';
 
-for (const name of ['coaches','coach-tools','session-chat']) {
+for (const name of ['coaches','coach-tools','session-chat','account']) {
   const link=document.createElement('link');
   link.rel='stylesheet';
   link.href='./'+name+'.css';
@@ -24,7 +27,8 @@ async function downloadData(username,status,part) {
     status.textContent='Preparing download · page '+(part.pages+1);
     const page=await api('export',{username,after:part.after});
     if (!status.isConnected) return;
-    if (!part.pages) part.header=JSON.stringify({account:page.account,recovery:page.recovery,coach:page.coach,player_card:page.player_card,usage:page.usage}).slice(0,-1);
+    if (!part.pages) part.header=JSON.stringify({account:page.account,recovery:page.recovery,coach:page.coach,
+      player_profile:page.player_profile,player_card:page.player_card,usage:page.usage}).slice(0,-1);
     for (const [key,chunks] of Object.entries(parts)) {
       if (!page[key]?.length) continue;
       const chunk=new Blob([chunks.length?',':'',JSON.stringify(page[key]).slice(1,-1)]);
@@ -106,6 +110,7 @@ function accountErrors(form) {
     const fields=field?[field]:[
       /birth|18 and older/i.test(message) && form.elements.birthDate,
       /username/i.test(message) && form.elements.username,
+      /email/i.test(message) && (form.elements.email || form.elements.username),
       /code/i.test(message) && form.elements.code,
       /password/i.test(message) && form.elements.password,
     ].filter(Boolean);
@@ -121,23 +126,23 @@ function accountErrors(form) {
     event.preventDefault();
     const field=event.target;
     if (field!==form.querySelector(':invalid')) return;
-    const hint=field.name==='username'?'Use 3–20 letters, numbers or underscores.':'Type DELETE to confirm.';
-    show(field.validity.patternMismatch?hint:field.validationMessage,field);
+    let hint=field.validationMessage;
+    if (field.validity.patternMismatch && field.name==='username') hint='Use 3–20 letters, numbers or underscores.';
+    if (field.pattern==='DELETE') hint='Type DELETE to confirm.';
+    show(hint,field);
   },true);
   return show;
 }
 
-export function mountMarket(root,profile,{start}={}) {
+export function mountMarket(root,profile,{start,initialGame,initialKind,initialCoach,teams,onExplore}={}) {
   let user=null, leave, closed=false, googleOnly=false, opened=false;
   root.dataset.directory??=start==='pro'?'pro':'coach';
   const bar=document.createElement('div');
   bar.className='market-bar';
   let panel=document.createElement('div');
-  panel.className='ds-skeleton market-loading';
-  panel.textContent='Opening marketplace…';
   root.replaceChildren(bar,panel);
   root.addEventListener('notices-read',event=>noticeDot(event.detail));
-  function show(mount,request) {
+  function show(mount,request,transition) {
     if (closed) return;
     leave?.();
     checkNotices(api,user);
@@ -145,7 +150,7 @@ export function mountMarket(root,profile,{start}={}) {
     const fresh=document.createElement('div');
     panel.replaceWith(fresh);
     panel=fresh;
-    enter(panel,!opened?'fade':mount===mountDirectory?'back':'forward');
+    enter(panel,transition || (!opened?'fade':mount===mountDirectory?'back':'forward'));
     opened=true;
     window.scrollTo(0,0);
     bar.replaceChildren();
@@ -178,16 +183,18 @@ export function mountMarket(root,profile,{start}={}) {
     sign.onclick=async ()=>{
       if (!user) return openAccount();
       sign.disabled=true;
-      try { await api('logout');user=null;await accountChanged();openDirectory(); }
+      try { await api('logout');user=null;await accountChanged();afterSignIn(); }
       catch (error) {
         sign.replaceChildren('Retry sign out');
         sign.setAttribute('aria-label','Retry sign out');
         sign.disabled=false;
-        let alert=bar.querySelector('[role=alert]');
+        const host=sign.parentElement;
+        if (!host) return;
+        let alert=host.querySelector('[role=alert]');
         if (!alert) {
           alert=document.createElement('p');
           alert.setAttribute('role','alert');
-          bar.append(alert);
+          host.append(alert);
         }
         alert.textContent=error.message;
       }
@@ -198,12 +205,43 @@ export function mountMarket(root,profile,{start}={}) {
       return confirmAge(panel,()=>show(mount,request));
     }
     const cleanup=mount(panel,{api,user,mascot:profile.mascot,openDirectory,openApplication,openRequests,openAccount,
-      openChat:r=>show(chat,r),socketURL,request});
+      nav:accountNav(),
+      openChat:r=>show(chat,r),openHistory:r=>show(history,r),socketURL,request,initialGame,initialKind,onExplore,
+      openDetail:detail=>show(mountDirectory,{detail},'forward'),
+      initialDetail:mount===mountDirectory?request?.detail:undefined,
+      initialCoach:mount===mountDirectory?request?.coach:undefined,
+      pendingBooking:mount===mountDirectory?request?.booking:undefined,
+      directoryReturn:mount===mountDirectory?request?.directoryReturn:undefined,
+      signInFromList:(directoryReturn,next)=>{
+        const resume=()=>show(mountDirectory,{directoryReturn});
+        openAccount(next || resume,undefined,resume);
+      },
+      signInToBook:(coach,booking,directoryReturn)=>{
+        const resume=()=>show(mountDirectory,{coach,booking,directoryReturn});
+        const cancel=()=>show(mountDirectory,{coach,directoryReturn,booking:{profileOnly:true,id:booking.id}});
+        openAccount(resume,undefined,directoryReturn?cancel:afterSignIn);
+      }});
     leave=typeof cleanup==='function'?cleanup:null;
   }
+  function accountNav() {
+    return {
+      explore:onExplore || (()=>location.assign('./')),
+      recruit:()=>show(teammates,{initialTab:'posts'}),
+      bookings:()=>openRequests(),
+      inbox:()=>show(teammates,{initialTab:'invites'}),
+      profile:()=>show(settings),
+    };
+  }
   const openDirectory=()=>show(mountDirectory);
-  const openApplication=()=>user?show(mountApplication):openAccount(openApplication);
+  const afterSignIn=onExplore || openDirectory;
+  const openApplication=tab=>user?show(mountApplication,tab==='availability'?tab:undefined):openAccount(openApplication);
   const openTeammates=()=>user?show(teammates):openAccount(openTeammates);
+  // Alerts and the Inbox button open one tab, and keep it through sign-in.
+  const inboxStarts={inbox:'invites',chats:'chats'};
+  function openInbox(name) {
+    if (user) show(teammates,{initialTab:inboxStarts[name]});
+    else openAccount(()=>openInbox(name),undefined,afterSignIn,name);
+  }
   function teammates(target,options) {
     let leave,closed=false;
     if (!document.querySelector('link[href="./teammates.css"]')) {
@@ -214,37 +252,60 @@ export function mountMarket(root,profile,{start}={}) {
     }
     target.textContent='Opening teammates…';
     import('./teammates.js').then(({mountTeammates})=>{
-      if (!closed) leave=mountTeammates(target,options);
+      if (!closed) leave=mountTeammates(target,{...options,...(options.request??teams),onExplore:options.nav.explore,openProfile:()=>show(settings)});
     }).catch(error=>{target.textContent=error.message;});
     return ()=>{closed=true;leave?.();};
   }
   const openRequests=id=>user?show(requests,id):openAccount(()=>openRequests(id));
+  function staff(target) {
+    if (!user?.staff || window.Capacitor?.isNativePlatform?.()) return;
+    const back=document.createElement('button'), workspace=document.createElement('div');
+    target.className='staff-host';
+    const top=document.createElement('div'),logo=document.createElement('div');
+    top.className='staff-top';
+    logo.className='staff-brand';
+    logo.append(Object.assign(document.createElement('img'),{alt:'Aegis',src:'./logo.webp'}));
+    back.className='text-link';
+    back.append(icon('arrow-left'),'Back to account');
+    back.onclick=()=>show(settings);
+    top.append(logo,back);
+    target.append(top,workspace);
+    back.focus({preventScroll:true});
+    import('./staff.js').then(({mountStaff})=>{
+      if (target.isConnected) mountStaff(workspace,api);
+    }).catch(()=>{workspace.textContent='Could not open staff tools. Go back and try again.';});
+  }
   function requests(target,options) {
-    return mountRequests(target,{...options,selectedId:options.request,openHistory:r=>show(history,r)});
+    return mountRequests(target,{...options,selectedId:options.request});
+  }
+  function conversation(target,options,readOnly) {
+    const {request:r}=options;
+    const home=target.closest('#home');
+    const previousTitle=document.title;
+    const back=()=>r.returnDashboard?show(mountApplication,r.returnDashboard):
+      openRequests(r.returnBooking ?? (r.incoming?undefined:r.id));
+    const mount=readOnly?mountChatHistory:mountSessionChat;
+    let active=true;
+    home?.classList.add('chat-open');
+    document.title='Aegis · Chat with '+(r.incoming?r.player:r.coach);
+    const cleanup=mount(target,{...options,openRequests:back,api:async (action,input)=>{
+      const data=await api(action,input);
+      if (active && !readOnly && data.readOnly && target.isConnected) show(history,r);
+      return data;
+    }});
+    return ()=>{
+      active=false;
+      cleanup?.();
+      home?.classList.remove('chat-open');
+      document.title=previousTitle;
+    };
   }
   function chat(target,options) {
     const r=options.request;
-    if ([r.coach,r.player].includes('Deleted account')) return history(target,options);
-    return mountSessionChat(target,{...options,api:async (action,input)=>{
-      const data=await api(action,input);
-      if (data.readOnly && target.isConnected) show(history,r);
-      return data;
-    }});
+    return conversation(target,options,[r.coach,r.player].includes('Deleted account'));
   }
-  function history(target,{request}) {
-    target.className='session-chat';
-    target.innerHTML=`<button class="back">Back to bookings</button>
-      <h2 tabindex="-1"></h2>
-      <p role="status">Loading messages…</p><ol class="log" tabindex="0" aria-label="Messages"></ol>`;
-    target.querySelector('button').prepend(icon('arrow-left'));
-    target.querySelector('button').onclick=()=>openRequests();
-    target.querySelector('h2').textContent='Chat with '+(request.incoming?request.player:request.coach);
-    target.querySelector('h2').focus();
-    const status=target.querySelector('[role=status]');
-    api('messages',{id:request.id}).then(({messages})=>{
-      status.textContent=messages.length?'Read only · Last 100 messages':'No messages.';
-      target.querySelector('ol').append(...messages.map(m=>chatBubble(m,user.username,'li')));
-    }).catch(error=>{status.textContent=error.message;});
+  function history(target,options) {
+    return conversation(target,options,true);
   }
   function confirmAge(target,next) {
     target.className='ds-card account-form';
@@ -337,7 +398,7 @@ export function mountMarket(root,profile,{start}={}) {
     const [submit,cancel]=form.querySelectorAll('button');
     const errorMessage=accountErrors(form);
     target.querySelector('h2').focus();
-    cancel.onclick=()=>show(settings);
+    cancel.onclick=()=>show(settings,'security');
     const confirmed=request==='google-codes';
     if (confirmed || googleOnly) {
       const field=form.elements.password;
@@ -362,10 +423,11 @@ export function mountMarket(root,profile,{start}={}) {
       errorMessage();
       try {
         const data=await api('recovery_regenerate',confirmed?{username,google:true}:{username,password:form.elements.password.value});
-        if (target.isConnected) saveCodes(data.recoveryCodes,()=>show(settings));
+        if (target.isConnected) saveCodes(data.recoveryCodes,()=>show(settings,'security'));
       } catch (error) {
         errorMessage(error.message);
         submit.disabled=cancel.disabled=false;
+        (confirmed?submit:form.elements.password).focus();
       } finally { form.elements.password.value=''; }
     };
   }
@@ -385,16 +447,20 @@ export function mountMarket(root,profile,{start}={}) {
       const item=document.createElement('div');
       const name=document.createElement('strong');
       name.textContent='@'+player.username;
+      name.id='blocked-'+player.id;
       const button=document.createElement('button');
       button.className='text-link';
       button.textContent='Unblock';
+      button.setAttribute('aria-describedby',name.id);
       button.onclick=()=>{
         const cancel=document.createElement('button');
         cancel.className='text-link';
         cancel.textContent='Cancel';
+        cancel.dataset.cancel='';
         const confirm=document.createElement('button');
         confirm.className='ds-btn';
         confirm.textContent='Confirm unblock';
+        confirm.setAttribute('aria-describedby',name.id);
         cancel.onclick=()=>{item.replaceChildren(name,button);button.focus();};
         confirm.onclick=async()=>{
           cancel.disabled=confirm.disabled=true;
@@ -403,9 +469,11 @@ export function mountMarket(root,profile,{start}={}) {
             await api('unblock',{targetId:player.id});
             item.remove();
             status.textContent=player.username+' unblocked.';
+            details.querySelector('summary').focus();
           } catch(e) {
             error.textContent=e.message;
             cancel.disabled=confirm.disabled=false;
+            confirm.focus();
           }
         };
         item.replaceChildren(name,cancel,confirm);
@@ -415,12 +483,16 @@ export function mountMarket(root,profile,{start}={}) {
       return item;
     }
     more.onclick=async()=>{
+      const focused=document.activeElement===more;
+      let next=more;
       more.disabled=true;
       status.textContent='Loading…';
       error.textContent='';
       try {
         const page=await api('blocks',after?{after}:{});
-        list.append(...page.blocks.map(row));
+        const items=page.blocks.map(row);
+        list.append(...items);
+        next=items[0]?.querySelector('button') ?? details.querySelector('summary');
         after=page.next;
         more.hidden=!after;
         more.textContent='Show more';
@@ -429,7 +501,11 @@ export function mountMarket(root,profile,{start}={}) {
         status.textContent='';
         error.textContent=e.message;
         more.textContent='Try again';
-      } finally {more.disabled=false;}
+      } finally {
+        more.disabled=false;
+        // Disabling the button drops its focus. Leave focus alone if it has moved on.
+        if (focused && [more,document.body,null].includes(document.activeElement)) next.focus();
+      }
     };
     details.addEventListener('toggle',()=>more.click(),{once:true});
     return details;
@@ -440,57 +516,118 @@ export function mountMarket(root,profile,{start}={}) {
       <button class="text-link">Create new codes</button>
       <p class="ds-error" role="alert"></p>
       <h3>Signed-in devices</h3>
+      <p>Signing out everywhere ends this session and all other browser and phone sessions.</p>
       <div class="device-list">Checking phones…</div>
-      <button class="text-link">Sign out of all devices</button>
+      <button class="text-link sign-out-all">Sign out of all devices</button>
       <p class="ds-error" role="alert"></p>`;
     const [create,all]=section.querySelectorAll('button');
     const [codeError,deviceError]=section.querySelectorAll('[role=alert]');
     const list=section.querySelector('.device-list');
+    // Retrying removes the focused button, so focus moves to the heading above it.
+    const [codeTitle,deviceTitle]=section.querySelectorAll('h3');
+    codeTitle.tabIndex=deviceTitle.tabIndex=-1;
     create.onclick=()=>show(regenerate);
     const google=document.createElement('div');
     google.className='google-account';
     section.append(google);
-    Promise.all([api('recovery_status'),googleOptions()]).then(([{remaining,google:linked},enabled])=>{
-      section.querySelector('h3').textContent='Recovery codes · '+remaining+' left';
-      section.querySelector('.code-banner').hidden=remaining!==0;
-      googleOnly=!!linked && !linked.passwordSet;
-      section.dispatchEvent(new Event('google-status'));
-      if (linked || enabled) googleSection(google,linked);
-    }).catch(error=>{codeError.textContent=error.message;});
+    function recovery() {
+      codeError.textContent='';
+      Promise.all([api('recovery_status'),googleOptions()]).then(([{remaining,google:linked},enabled])=>{
+        codeTitle.textContent='Recovery codes · '+remaining+' left';
+        section.querySelector('.code-banner').hidden=remaining!==0;
+        googleOnly=!!linked && !linked.passwordSet;
+        section.dispatchEvent(new Event('google-status'));
+        if (linked || enabled) googleSection(google,linked);
+      }).catch(error=>{
+        const retry=document.createElement('button');
+        retry.className='text-link';
+        retry.textContent='Retry recovery status';
+        retry.onclick=()=>{codeTitle.focus();recovery();};
+        codeError.replaceChildren(error.message,' ',retry);
+      });
+    }
+    recovery();
     async function signOut(device) {
-      const buttons=section.querySelectorAll('button');
-      for (const button of buttons) button.disabled=true;
+      const buttons=[...section.querySelectorAll('button')].filter(button=>!button.disabled);
+      const setBusy=busy=>{for (const button of buttons) button.disabled=busy;};
+      setBusy(true);
       deviceError.textContent='';
       try {
         if (device) await api('device_revoke',{family:device.family});
         else await api('logout_all');
-        if (device && !device.current) return show(settings);
+        if (device && !device.current) {
+          if (!section.isConnected) return;
+          setBusy(false);
+          confirmation.hidden=true;
+          deviceTitle.focus();
+          return devices();
+        }
         user=null;
         await accountChanged();
-        openDirectory();
+        afterSignIn();
       } catch (error) {
         deviceError.textContent=error.message;
-        for (const button of buttons) button.disabled=false;
+        setBusy(false);
+        confirmation.querySelector('.ds-btn').focus();
       }
     }
-    all.onclick=()=>signOut();
-    api('devices').then(({devices})=>{
-      list.textContent=devices.length?'':'No phones signed in.';
-      for (const device of devices) {
-        const row=document.createElement('div');
-        const label=document.createElement('strong');
-        label.textContent=device.label+(device.current?' · This device':'');
-        const times=document.createElement('small');
-        times.textContent='Signed in '+new Date(device.created*1000).toLocaleDateString()+
-          ' · Last used '+new Date(device.lastUsed*1000).toLocaleString();
-        const button=document.createElement('button');
-        button.textContent='Sign out';
-        button.className='text-link';
-        button.onclick=()=>signOut(device);
-        row.append(label,times,button);
-        list.append(row);
-      }
-    }).catch(error=>{list.textContent='';deviceError.textContent=error.message;});
+    const confirmation=document.createElement('div');
+    confirmation.className='device-confirm';
+    confirmation.setAttribute('role','group');
+    confirmation.setAttribute('aria-labelledby','device-confirm-prompt');
+    confirmation.hidden=true;
+    all.after(confirmation);
+    function confirmSignOut(trigger,device) {
+      deviceError.textContent='';
+      const prompt=document.createElement('p');
+      prompt.id='device-confirm-prompt';
+      prompt.textContent=device?'Sign out of '+device.label+'?':'Sign out everywhere, including this session?';
+      const cancel=document.createElement('button');
+      cancel.textContent='Cancel';
+      cancel.className='text-link';
+      cancel.dataset.cancel='';
+      const confirm=document.createElement('button');
+      confirm.textContent='Confirm sign out';
+      confirm.className='ds-btn';
+      cancel.onclick=()=>{deviceError.textContent='';confirmation.hidden=true;trigger.focus();};
+      confirm.onclick=()=>signOut(device);
+      confirmation.replaceChildren(prompt,cancel,confirm);
+      confirmation.hidden=false;
+      cancel.focus();
+    }
+    all.onclick=()=>confirmSignOut(all);
+    function devices() {
+      deviceError.textContent='';
+      list.textContent='Checking phones…';
+      list.setAttribute('aria-busy','true');
+      api('devices').then(({devices})=>{
+        list.textContent=devices.length?'':'No phones signed in.';
+        for (const [index,device] of devices.entries()) {
+          const row=document.createElement('div');
+          const label=document.createElement('strong');
+          label.id='device-'+index;
+          label.textContent=device.label+(device.current?' · This device':'');
+          const times=document.createElement('small');
+          times.textContent='Signed in '+new Date(device.created*1000).toLocaleDateString()+
+            ' · Last used '+new Date(device.lastUsed*1000).toLocaleString();
+          const button=document.createElement('button');
+          button.textContent='Sign out';
+          button.className='text-link';
+          button.setAttribute('aria-describedby',label.id);
+          button.onclick=()=>confirmSignOut(button,device);
+          row.append(label,times,button);
+          list.append(row);
+        }
+      }).catch(error=>{
+        deviceError.textContent=error.message;
+        const retry=document.createElement('button');
+        retry.className='text-link';
+        retry.textContent='Retry devices';
+        retry.onclick=()=>{deviceTitle.focus();devices();};
+        list.replaceChildren(retry);
+      }).finally(()=>list.removeAttribute('aria-busy'));
+    }
+    devices();
   }
   function googleSection(box,linked) {
     box.innerHTML=`<h3>Google sign-in</h3><p></p>
@@ -522,24 +659,27 @@ export function mountMarket(root,profile,{start}={}) {
       errorMessage();
       const password=form.elements.password.value;
       try {
-        if (linked) { await api('google_unlink',{username,password}); show(settings,'google-removed'); }
-        else {
+        if (linked) {
+          await api('google_unlink',{username,password});
+          if (box.isConnected) show(settings,'google-removed');
+        } else {
           await googleStart('link',{username,password},'link');
           submit.disabled=cancel.disabled=false;
         }
       } catch (error) {
         errorMessage(error.message);
         submit.disabled=cancel.disabled=false;
+        form.elements.password.focus();
       } finally { form.elements.password.value=''; }
     };
   }
   function settings(target,{user:{username},request}) {
-    target.className='ds-card account-form';
-    target.innerHTML=`<h2 tabindex="-1">Account</h2>
-      <section class="account-safety" hidden></section>
-      <p>Your download includes private marketplace data, including any coach evidence.</p>
+    const security=document.createElement('section');
+    security.className='account-safety';
+    const data=document.createElement('section');
+    data.innerHTML=`<p>Your download includes private marketplace data, including any coach evidence.</p>
       <button class="ds-btn">Download my data</button>
-      <p role="status"></p>
+      <p class="account-status" role="status"></p>
       <p class="ds-error" role="alert"></p>
       <button class="text-link" aria-expanded="false" aria-controls="delete-account">Delete account</button>
       <form id="delete-account" hidden>
@@ -553,18 +693,29 @@ export function mountMarket(root,profile,{start}={}) {
         <button class="ds-btn primary">Permanently delete account</button>
         <button type="button" class="text-link">Cancel</button>
       </form>`;
-    const [download,remove,submit,cancel]=target.querySelectorAll('button');
-    const status=target.querySelector('[role=status]');
-    const downloadError=target.querySelector('[role=alert]');
-    const form=target.querySelector('form');
+    const [download,remove,submit,cancel]=data.querySelectorAll('button');
+    const status=data.querySelector('.account-status');
+    const downloadError=data.querySelector('[role=alert]');
+    const form=data.querySelector('form');
     const errorMessage=accountErrors(form);
+    let unmount;
     if (user.adult) {
-      const section=target.querySelector('section');
-      section.hidden=false;
-      accountSafety(section);
-      section.append(blockedPlayers());
+      accountSafety(security);
+      security.append(blockedPlayers());
+      unmount=mountAccount(target,{
+        api,user,request,security,data,sign:bar.querySelector('.market-sign-out'),
+        openProfile:()=>openPlayerProfile(()=>show(settings),true),
+        openCard:()=>show(teammates,{initialTab:'edit',onCardReturn:saved=>show(settings,saved?'card-saved':undefined)}),
+        openSeller:()=>openApplication(),openStaff:()=>show(staff),
+        nav:accountNav(),
+      });
+    } else {
+      // A pending age confirmation allows only export and deletion.
+      target.className='ds-card account-form';
+      target.innerHTML='<h2 tabindex="-1">Account</h2>';
+      target.append(data);
+      target.querySelector('h2').focus();
     }
-    target.querySelector('h2').focus();
     let part=downloadPart();
     download.onclick=async ()=>{
       downloadError.textContent='';
@@ -593,8 +744,12 @@ export function mountMarket(root,profile,{start}={}) {
     const googleDelete=request==='google-delete';
     if (request==='delete' || googleDelete) remove.click();
     const done={'google-linked':'Google sign-in linked.','google-removed':'Google sign-in removed.'}[request];
-    if (done) status.textContent=done;
-    else if (request?.error) downloadError.textContent=request.error;
+    if (done || request?.error) {
+      const message=document.createElement('p');
+      message.setAttribute('role',done?'status':'alert');
+      message.textContent=done || request.error;
+      (user.adult?security:data).prepend(message);
+    }
     // Accounts without a known password confirm deletion with Google instead.
     function useGoogle() {
       const field=form.elements.password;
@@ -609,7 +764,7 @@ export function mountMarket(root,profile,{start}={}) {
       form.dataset.google='start';
     }
     if (googleDelete) useGoogle();
-    else target.querySelector('section').addEventListener('google-status',()=>{if (googleOnly) useGoogle();});
+    else security.addEventListener('google-status',()=>{if (googleOnly) useGoogle();});
     form.onsubmit=async event=>{
       event.preventDefault();
       if (submit.disabled || form.elements.confirm.value!=='DELETE') return;
@@ -621,7 +776,8 @@ export function mountMarket(root,profile,{start}={}) {
         return;
       }
       submit.disabled=cancel.disabled=remove.disabled=true;
-      for (const button of bar.querySelectorAll('button')) button.disabled=true;
+      const controls=[...bar.querySelectorAll('button'),...target.querySelectorAll('.ac-row,.ac-back,.market-sign-out,.xp-nav button')].filter(b=>!b.disabled);
+      for (const button of controls) button.disabled=true;
       status.textContent='Deleting account…';
       errorMessage();
       try {
@@ -630,7 +786,7 @@ export function mountMarket(root,profile,{start}={}) {
         errorMessage(error.message);
         status.textContent='';
         submit.disabled=cancel.disabled=remove.disabled=false;
-        for (const button of bar.querySelectorAll('button')) button.disabled=false;
+        for (const button of controls) button.disabled=false;
         form.elements.password.focus();
         return;
       } finally { form.elements.password.value=''; }
@@ -652,95 +808,47 @@ export function mountMarket(root,profile,{start}={}) {
         done.focus();
       });
     };
+    return unmount;
   }
-  function openAccount(next=openDirectory,startError) {
+  function accountScreen(title,mount) {
     show(target=>{
-      let mode='login';
-      target.className='ds-card account-form';
-      target.innerHTML=`<div class="ds-aegi"><img src="./aegi.webp" alt=""></div><form>
-        <h2>Sign in</h2>
-        <p>One account for playing and coaching. Your training progress follows you on the web.</p>
-        <p class="account-hint" hidden>Use 3–20 letters, numbers or underscores and a password of at least 10 characters.</p>
-        <label>Username<input class="ds-input" name="username" required pattern="[a-zA-Z0-9_]{3,20}" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
-        <label hidden>Recovery code<input class="ds-input" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX" disabled></label>
-        <label><span>Password</span><input class="ds-input" type="password" name="password" required minlength="10" maxlength="128" autocomplete="current-password"></label>
-        <label hidden>Confirm new password<input class="ds-input" type="password" name="confirm" required maxlength="128" autocomplete="new-password" disabled></label>
-        <div hidden></div>
-        <p class="ds-error" role="alert"></p>
-        <button class="ds-btn primary">Sign in</button>
-        <button type="button" class="text-link">Forgot password?</button>
-        <button type="button" class="text-link">Create an account</button>
-      </form>
-      <div class="google-signin" hidden><p>or</p><button type="button" class="ds-btn">Continue with Google</button>
-      <p class="ds-error" role="alert"></p></div>`;
-      const form=target.querySelector('form');
-      const [button,forgot,swap]=form.querySelectorAll('button');
-      const errorMessage=accountErrors(form);
-      const {password,code,confirm}=form.elements;
-      const birth=form.querySelector('div');
-      form.elements.username.value=profile.handle;
-      const google=target.querySelector('.google-signin');
-      const googleButton=google.querySelector('button');
-      const googleError=google.querySelector('[role=alert]');
-      if (startError) errorMessage(startError);
-      googleOptions().then(enabled=>{google.hidden=!enabled || mode==='recover';});
-      googleButton.onclick=async ()=>{
-        googleButton.disabled=true;
-        googleError.textContent='';
-        try { await googleStart('signin'); }
-        catch (error) { googleError.textContent=error.message; }
-        finally { googleButton.disabled=false; }
+      const home=root.closest('#home');
+      const previousTitle=document.title;
+      home?.classList.add('auth-open');
+      document.title='Aegis · '+title;
+      const cleanup=mount(target);
+      return ()=>{
+        cleanup?.();
+        home?.classList.remove('auth-open');
+        document.title=previousTitle;
       };
-      function change(action) {
-        mode=action;
-        const register=mode==='register', recover=mode==='recover';
-        button.textContent=register?'Create account':recover?'Reset password':'Sign in';
-        form.querySelector('h2').textContent=button.textContent;
-        form.querySelector('h2 + p').textContent=recover?'Enter one of your saved recovery codes. Resetting your password signs you out everywhere and removes a Google account you linked later.':
-          'One account for playing and coaching. Your training progress follows you on the web.';
-        swap.textContent=register?'I already have an account':recover?'Back to sign in':'Create an account';
-        forgot.hidden=mode!=='login';
-        googleOptions().then(enabled=>{google.hidden=!enabled || mode==='recover';});
-        target.querySelector('.ds-aegi').hidden=recover;
-        password.value=confirm.value=code.value='';
-        password.autocomplete=mode==='login'?'current-password':'new-password';
-        form.querySelector('label span').textContent=recover?'New password':'Password';
-        for (const field of [code,confirm]) field.disabled=field.parentElement.hidden=!recover;
-        birth.hidden=!register;
-        birth.innerHTML=register?birthField():'';
-        form.querySelector('.account-hint').hidden=mode==='login';
-        errorMessage();
-      }
-      swap.onclick=()=>change(mode==='login'?'register':'login');
-      forgot.onclick=()=>change('recover');
-      form.onsubmit=async event=>{
-        event.preventDefault();
-        if (button.disabled) return;
-        if (mode==='recover' && password.value!==confirm.value) return errorMessage('Passwords don’t match.',confirm);
-        button.disabled=forgot.disabled=swap.disabled=true;
-        errorMessage();
-        try {
-          const input=Object.fromEntries(new FormData(form));
-          if (mode==='register') input.acceptTerms=form.elements.acceptTerms.checked;
-          else delete input.acceptTerms;
-          if (mode==='recover') {
-            input.code=normalizeCode(input.code);
-            delete input.confirm;
-          }
-          const {recoveryCodes,...account}=await api(mode,input);
-          user=account;
-          password.value=confirm.value=code.value='';
-          await accountChanged();
-          if (recoveryCodes) saveCodes(recoveryCodes,next);
-          else next();
-        } catch(error) {
-          errorMessage(error.message);
-          button.disabled=forgot.disabled=swap.disabled=false;
-        }
-      };
-    });
+    },undefined,'fade');
   }
-  function googleSignup(ticket,binding) {
+  function openPlayerProfile(next,editing=false) {
+    accountScreen('Player profile',target=>mountPlayerProfile(target,{
+      api,user,editing,onSkip:next,onSave:editing?()=>show(settings,'profile-saved'):next,
+    }));
+  }
+  function signupCodes(codes,next) {
+    // Keep one-time recovery codes first. Resume the original booking or tryout after setup.
+    saveCodes(codes,()=>openPlayerProfile(next));
+  }
+  function openAccount(next=openDirectory,startError,onClose=afterSignIn,resume) {
+    accountScreen('Sign in',target=>mountSignIn(target,{
+      api,profile,startError,birthField,accountErrors,normalizeCode,googleOptions,
+      startGoogle:()=>googleStart('signin',{},resume),
+      onClose,
+      async onSuccess({recoveryCodes,...account}) {
+        if (closed || !target.isConnected) return;
+        user=account;
+        await accountChanged();
+        if (closed || !target.isConnected) return;
+        if (recoveryCodes) signupCodes(recoveryCodes,next);
+        else next();
+      },
+    }));
+  }
+  function googleSignup(ticket,binding,next) {
     show(target=>{
       target.className='ds-card account-form';
       target.innerHTML=`<form>
@@ -771,7 +879,7 @@ export function mountMarket(root,profile,{start}={}) {
           sessionStorage.removeItem('aegis.google');
           user=account;
           await accountChanged();
-          saveCodes(recoveryCodes,openDirectory);
+          if (target.isConnected) signupCodes(recoveryCodes,next);
         } catch (error) {
           errorMessage(error.message);
           submit.disabled=cancel.disabled=false;
@@ -784,28 +892,51 @@ export function mountMarket(root,profile,{start}={}) {
     sessionStorage.removeItem('aegis.google.ticket');
     let pending=null;
     try { pending=JSON.parse(sessionStorage.getItem('aegis.google')); } catch {}
+    const tab=pending?.purpose==='signin' && Object.hasOwn(inboxStarts,pending.then)?pending.then:undefined;
+    const next=tab?()=>openInbox(tab):afterSignIn;
     const failed=message=>{
       sessionStorage.removeItem('aegis.google');
       if (user && pending?.purpose!=='signin') show(settings,{error:message});
-      else openAccount(openDirectory,message);
+      else openAccount(next,message,afterSignIn,tab);
     };
     if (!ticket || ticket==='failed' || !pending?.binding) return failed('Google sign-in was cancelled or did not finish. Please try again.');
     try {
       const data=await api('google_finish',{ticket,binding:pending.binding});
-      if (data.needsAccount) return googleSignup(ticket,pending.binding);
+      if (data.needsAccount) return googleSignup(ticket,pending.binding,next);
       sessionStorage.removeItem('aegis.google');
       if (data.linked) return show(settings,'google-linked');
       if (data.confirmed) return pending.then==='codes'?show(regenerate,'google-codes'):show(settings,'google-delete');
       user=data;
       await accountChanged();
-      openDirectory();
+      next();
     } catch (error) { failed(error.message); }
   }
-  api('me').then(me=>{
+  // The first account lookup can fail before the requested screen mounts.
+  // Retry the same destination unless the player has left this screen.
+  function loadAccount() {
+    panel.className='ds-skeleton market-loading';
+    panel.textContent='Opening marketplace…';
+    api('me').then(openStart,error=>{
+      if (closed) return;
+      panel.className='ds-card account-form';
+      panel.setAttribute('role','alert');
+      const retry=document.createElement('button');
+      retry.type='button';
+      retry.className='ds-btn primary';
+      retry.textContent='Try again';
+      retry.onclick=()=>{
+        panel.removeAttribute('role');
+        loadAccount();
+      };
+      panel.replaceChildren(error.message,retry);
+    });
+  }
+  function openStart(me) {
+    if (closed) return;
     user=me;
     if (start==='google') return finishGoogle();
     if (start==='apply') openApplication();
-    else if (start==='account' || start==='signin') user?show(settings):openAccount();
+    else if (start==='account' || start==='signin') user?show(settings):openAccount(afterSignIn);
     else if (start==='bookings' || start==='requests' || start==='sessions') user?openRequests():openAccount(openRequests);
     else if (start==='logout') {
       if (!user) return openDirectory();
@@ -813,11 +944,10 @@ export function mountMarket(root,profile,{start}={}) {
         .catch(error=>{openDirectory();panel.prepend(Object.assign(document.createElement('p'),{role:'alert',textContent:error.message}));});
     }
     else if (start==='teammates') openTeammates();
+    else if (start==='inbox' || start==='chats') openInbox(start);
+    else if (initialCoach) show(mountDirectory,{coach:initialCoach});
     else openDirectory();
-  }).catch(error=>{
-    panel.className='ds-card account-form';
-    panel.setAttribute('role','alert');
-    panel.textContent=error.message;
-  });
+  }
+  loadAccount();
   return ()=>{closed=true;leave?.();root.remove();};
 }

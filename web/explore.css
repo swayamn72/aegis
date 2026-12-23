@@ -1,0 +1,286 @@
+/* Explore and the shared marketplace navigation. */
+#explore {
+  --ink: #0a0b0d;
+  --ivory: #f5f1e8;
+  --muted: #c3c1bb;
+  --line: rgb(245 241 232 / .28);
+  --yellow: #ffe01b;
+  --bar-h: 72px;
+  --display: "Barlow Condensed", "Arial Narrow", var(--font);
+  position: relative;
+  min-height: 100svh;
+  overflow-x: clip;
+  padding: var(--safe-top) var(--right) calc(var(--bar-h) + var(--safe-bottom) + var(--s6)) var(--left);
+  background: var(--ink);
+  color: var(--ivory);
+  font-family: var(--font);
+  line-height: 1.35;
+}
+#explore :focus-visible { outline: 2px solid var(--yellow); outline-offset: 3px; }
+#explore h2:focus { outline: none; }
+#explore button { white-space: nowrap; overflow-wrap: normal; }
+:is(#explore,.carbon-recruit,.carbon-account,.carbon-directory) .xp-icon {
+  width: 22px; height: 22px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+#explore .xp-hidden {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+
+/* Buttons */
+#explore .xp-outline, #explore .xp-solid {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: var(--tap); padding: 0 var(--s5);
+  border: 1.5px solid var(--ivory); border-radius: 8px;
+  font-weight: 650;
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease), transform var(--fast) var(--ease);
+}
+#explore .xp-solid { background: var(--ivory); color: var(--ink); font-weight: 750; }
+#explore .xp-outline:active, #explore .xp-solid:active { transform: scale(.98); }
+#explore .xp-round { display: grid; place-items: center; width: var(--tap); height: var(--tap); flex: none; }
+#explore .xp-link { min-height: var(--tap); font-weight: 650; text-decoration: underline; text-underline-offset: 4px; }
+
+/* Header */
+#explore .xp-top {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s3);
+  min-height: 56px; border-bottom: 1px solid var(--line);
+}
+#explore .xp-logo { width: 92px; aspect-ratio: 3.15; overflow: hidden; flex: none; }
+#explore .xp-logo img { display: block; width: 117%; transform: translate(-7%, -33.1%); }
+#explore .xp-tools { display: flex; align-items: center; min-width: 0; }
+#explore .xp-tools .xp-round { margin-right: var(--s2); }
+#explore .xp-account {
+  display: block; position: relative; min-width: 0; max-width: 150px; min-height: 40px;
+  padding: 0 var(--s3); overflow: hidden; text-overflow: ellipsis; visibility: hidden;
+}
+#explore .xp-account.ready { visibility: visible; }
+#explore .xp-account.xp-personal { display: flex; gap: 5px; padding-inline: 7px 12px; }
+#explore .xp-account .xp-own-mascot { flex: none; }
+#explore .xp-account span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#explore .xp-search { display: flex; align-items: center; gap: var(--s3); border-bottom: 1px solid var(--line); }
+#explore .xp-search input {
+  flex: 1; min-width: 0; height: 52px; padding: 0; border: 0; outline: 0; background: transparent;
+  appearance: none; font-size: 16px;
+}
+#explore .xp-search:focus-within { border-color: var(--yellow); }
+#explore .xp-search input::placeholder { color: var(--muted); opacity: 1; }
+#explore .xp-search input::-webkit-search-cancel-button { display: none; }
+
+/* Game, region, filters */
+#explore .xp-bar { display: flex; align-items: center; min-height: 46px; border-bottom: 1px solid var(--line); }
+#explore .xp-bar > * {
+  flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: var(--s2);
+  min-width: 0; min-height: var(--tap); font-size: 15px; font-weight: 550; white-space: nowrap;
+}
+#explore .xp-bar > * + * { position: relative; }
+#explore .xp-bar > * + *::before {
+  content: ""; position: absolute; left: 0; top: 50%; height: 20px; border-left: 1px solid var(--line); transform: translateY(-50%);
+}
+#explore .xp-bar .xp-icon { width: 20px; height: 20px; }
+#explore .xp-game { position: relative; justify-content: flex-start; }
+#explore .xp-filter, #explore .xp-region { flex-shrink: 0; padding-inline: var(--s2); }
+#explore .xp-game .xp-icon:first-child { width: 26px; height: 26px; color: var(--yellow); }
+#explore .xp-game .xp-icon:last-child { width: 18px; margin-left: -28px; pointer-events: none; }
+#explore .xp-game select {
+  outline-offset: -3px;
+  appearance: none; field-sizing: content; flex: 0 1 auto; min-width: 0; max-width: 190px; height: var(--tap);
+  padding: 0 24px 0 0; border: 0; background: transparent; text-overflow: ellipsis; cursor: pointer;
+}
+#explore select option { background: #17181b; color: var(--ivory); }
+#explore .xp-note {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s4);
+  font-size: var(--fs-sm); color: var(--muted); border-bottom: 1px solid var(--line);
+}
+#explore .xp-note span { min-width: 0; overflow-wrap: anywhere; }
+#explore .xp-note .xp-link { color: var(--yellow); }
+
+/* Section headings */
+#explore .xp-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); }
+#explore .xp-head h2 {
+  font: 800 clamp(28px, 8.4vw, 36px)/1 var(--display); letter-spacing: 0; text-transform: uppercase;
+}
+#explore .xp-all { display: inline-flex; align-items: center; gap: var(--s1); min-height: var(--tap); font-size: 15px; font-weight: 550; }
+#explore .xp-all .xp-icon { width: 20px; height: 20px; }
+
+/* Hero */
+#explore .xp-hero { position: relative; isolation: isolate; padding: var(--s3) 0 var(--s2); }
+#explore .xp-hero .xp-head h2 { font-size: clamp(31px, 9.2vw, 42px); font-style: italic; }
+#explore .xp-hero::before {
+  content: ""; position: absolute; z-index: -2; inset: 0 calc(-1 * var(--right)) 0 30%;
+  background: repeating-linear-gradient(135deg, rgb(255 255 255 / .035) 0 1px, transparent 1px 7px);
+  mask-image: radial-gradient(closest-side, #000, transparent);
+}
+#explore .xp-art {
+  position: absolute; z-index: -1; top: var(--s5); right: calc(-1 * var(--right)); width: 56%; max-width: 330px;
+  height: clamp(198px, 56vw, 230px); pointer-events: none;
+}
+#explore .xp-mark { position: absolute; right: -8%; top: 0; width: 112%; height: 100%; fill: #17181a; fill-rule: evenodd; stroke: rgb(255 255 255 / .1); }
+#explore .xp-mascot { position: absolute; right: 3%; bottom: -3%; width: 92%; height: auto; }
+#explore .xp-lead { width: 51%; padding-left: var(--s2); }
+#explore .xp-available { display: flex; align-items: baseline; gap: var(--s2); margin-top: var(--s2); font-size: 15px; }
+#explore .xp-available::before { content: ""; width: 8px; height: 8px; flex: none; border-radius: 50%; background: #77767a; }
+#explore .xp-available.on::before { background: var(--yellow); }
+#explore .xp-lead .xp-who { margin: var(--s3) 0; }
+#explore .xp-lead h3 { font-size: 24px; }
+#explore .xp-lead .xp-who p { font-size: var(--fs-sm); }
+#explore .xp-book { width: 100%; max-width: 280px; min-height: 42px; padding: 0 var(--s3); border-radius: 10px; font-size: 19px; }
+#explore .xp-fee { margin-top: var(--s1); font-size: 13px; color: var(--muted); }
+#explore .xp-monthly { padding-left: var(--s2); }
+#explore .xp-pass { display: inline-flex; align-items: center; gap: var(--s2); min-height: var(--tap); font-weight: 550; }
+#explore .xp-pass span { border-bottom: 1px solid currentColor; }
+#explore .xp-pass .xp-icon { width: 20px; height: 20px; }
+#explore .xp-hero .xp-list { margin-top: 60px; background: var(--ink); }
+
+/* People */
+#explore .xp-who { display: block; min-width: 0; padding-left: var(--s3); border-left: 1px solid var(--muted); text-align: left; }
+#explore .xp-name { display: flex; align-items: center; gap: 6px; font-weight: 700; line-height: 1.2; letter-spacing: -.01em; }
+#explore .xp-name > span:first-child { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+#explore .xp-verified { width: 20px; height: 20px; flex: none; fill: var(--ivory); }
+#explore .xp-verified path:last-child { fill: none; stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Lists */
+#explore .xp-list { margin: 0; padding: 0; list-style: none; }
+#explore .xp-coaches, #explore .xp-recruit { padding-top: var(--s2); }
+#explore .xp-coach {
+  display: grid; grid-template-columns: 60px minmax(0, 1fr) auto 20px; align-items: center; gap: var(--s3);
+  width: 100%; padding: 5px 0; text-align: left;
+}
+#explore .xp-avatar { width: 60px; height: 56px; object-fit: contain; border-radius: 12px; background: #26272a; }
+#explore .xp-coaches li, #explore .xp-hero li { border-bottom: 1px solid var(--line); }
+#explore .xp-coach .xp-name { font-size: 18px; }
+#explore .xp-detail {
+  display: block; margin-top: 2px; font-size: var(--fs-sm); color: var(--muted); overflow: hidden; text-overflow: ellipsis;
+}
+#explore .xp-price { display: grid; text-align: right; line-height: 1.25; }
+#explore .xp-price strong { font-size: 18px; }
+#explore .xp-price small { font-size: 13px; color: var(--muted); }
+#explore .xp-post {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s4);
+  padding: var(--s1) 0 var(--s3); border-bottom: 1px solid var(--line);
+}
+#explore li + li .xp-post { padding-top: var(--s4); }
+#explore .xp-post > div { min-width: 0; }
+#explore .xp-post h3 { font-size: 19px; }
+#explore .xp-post p { margin-top: 2px; font-size: var(--fs-sm); color: var(--ivory); }
+#explore .xp-post .xp-quote {
+  display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--muted);
+}
+#explore .xp-post .xp-outline { min-width: 88px; flex: none; }
+#explore .xp-own { flex: none; font-size: var(--fs-sm); color: var(--muted); }
+#explore .xp-create {
+  display: flex; align-items: center; gap: var(--s3); width: 100%; min-height: 56px;
+  border-bottom: 1px solid var(--line); font-weight: 600;
+}
+#explore .xp-create .xp-icon { color: var(--yellow); }
+
+/* Loading, empty, error */
+#explore .xp-message { padding: var(--s4) 0; color: var(--muted); }
+#explore .xp-message .xp-link { color: var(--yellow); }
+#explore .xp-hero .xp-message { width: 52%; min-height: 200px; }
+#explore .xp-monthly .xp-message { width: 52%; min-height: 0; padding: 0; font-size: var(--fs-sm); }
+#explore .xp-skeleton {
+  height: 60px; margin: 10px 0; border-radius: 10px;
+  background: linear-gradient(90deg, #141517, #232427, #141517); background-size: 200% 100%;
+  animation: shimmer 1.2s linear infinite;
+}
+#explore .xp-hero .xp-skeleton { width: 48%; height: 200px; }
+
+/* Bottom navigation */
+:is(#explore,.carbon-recruit,.carbon-account,.carbon-directory) .xp-nav {
+  position: fixed; z-index: 10; inset: auto 0 0; display: flex; justify-content: center;
+  height: calc(var(--bar-h) + var(--safe-bottom));
+  padding: 0 max(var(--s2), var(--safe-right)) var(--safe-bottom) max(var(--s2), var(--safe-left));
+  background: var(--ink); border-top: 1px solid var(--line);
+}
+:is(#explore,.carbon-recruit,.carbon-account,.carbon-directory) .xp-nav button {
+  display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: var(--s1);
+  min-width: 0; font-size: 13px; font-weight: 500;
+}
+:is(#explore,.carbon-recruit,.carbon-account,.carbon-directory) .xp-nav button:focus-visible { outline-offset: -4px; }
+:is(#explore,.carbon-recruit,.carbon-account,.carbon-directory) .xp-nav .xp-icon { width: 25px; height: 25px; stroke-width: 1.6; }
+:is(#explore,.carbon-recruit,.carbon-account,.carbon-directory) .xp-nav [aria-current] { color: var(--yellow); font-weight: 700; }
+:is(#explore,.carbon-recruit) .xp-nav .xp-inbox-activity { fill: var(--yellow); stroke: var(--ink); stroke-width: 1.5; }
+
+/* Filters */
+#explore .xp-sheet {
+  width: min(100%, 520px); max-width: none; max-height: 90svh; margin: auto auto 0; overflow: auto;
+  padding: var(--s4) var(--s5) calc(var(--s5) + var(--safe-bottom));
+  border: 1px solid var(--line); border-radius: 16px 16px 0 0; background: #111214; color: var(--ivory);
+}
+#explore .xp-sheet[open] { animation: sheet-in var(--slow) var(--ease); }
+#explore .xp-sheet::backdrop { background: rgb(0 0 0 / .7); }
+#explore .xp-sheet-head { display: flex; align-items: center; justify-content: space-between; }
+#explore .xp-sheet-head h2 { font: 800 30px/1 var(--display); text-transform: uppercase; letter-spacing: 0; }
+#explore .xp-sheet fieldset { min-width: 0; border: 0; border-top: 1px solid var(--line); margin-top: var(--s3); padding: var(--s2) 0; }
+#explore .xp-sheet legend { float: left; width: 100%; padding: var(--s2) 0; font-weight: 700; }
+#explore .xp-sheet legend + * { clear: both; }
+#explore .xp-field, #explore .xp-check {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s4); min-height: 52px;
+}
+#explore .xp-field select {
+  width: 55%; height: var(--tap); padding: 0 var(--s3); border: 1px solid #77767a; border-radius: 8px; background: var(--ink);
+}
+#explore .xp-check input { width: 22px; height: 22px; margin: 0; accent-color: var(--yellow); }
+#explore .xp-sheet-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); margin-top: var(--s3); }
+
+@media (hover: hover) {
+  #explore .xp-outline:hover { background: var(--ivory); color: var(--ink); }
+  #explore .xp-solid:hover { background: #fff; }
+  #explore :is(.xp-all, .xp-pass, .xp-create, .xp-round, .xp-filter, .xp-nav button):hover { color: var(--yellow); }
+  #explore .xp-coach:hover { background: rgb(255 255 255 / .04); }
+}
+
+/* Phones show the short lists from the design. Search results show more. */
+@media (max-width: 699px) {
+  #explore .xp-coaches .xp-short li:nth-child(n + 3), #explore .xp-recruit .xp-short li:nth-child(n + 2) { display: none; }
+}
+@media (max-width: 359px) {
+  #explore .xp-region .xp-icon { display: none; }
+  #explore .xp-bar > * { gap: var(--s1); }
+  #explore .xp-game .xp-icon:last-child { margin-left: -24px; }
+  #explore .xp-book { font-size: 17px; padding-inline: var(--s1); }
+  :is(#explore,.carbon-recruit,.carbon-account,.carbon-directory) .xp-nav button { font-size: 12px; }
+  #explore .xp-bar > * { font-size: var(--fs-sm); }
+  #explore .xp-coach { gap: var(--s2); }
+}
+
+@media (min-width: 700px) {
+  #explore { --bar-h: 76px; }
+  #explore .xp-top { min-height: 76px; }
+  #explore .xp-logo { width: 116px; }
+  #explore .xp-account { max-width: 240px; padding: 0 var(--s5); }
+  #explore .xp-bar { justify-content: flex-start; }
+  #explore .xp-bar > * { flex: none; padding: 0 var(--s8); font-size: 16px; }
+  #explore .xp-bar > :first-child { padding-left: 0; }
+  #explore .xp-game select { max-width: 320px; }
+  #explore .xp-hero { min-height: 370px; padding-block: var(--s6); }
+  #explore .xp-hero .xp-head h2 { font-size: clamp(50px, 6.6vw, 88px); }
+  #explore .xp-art { top: var(--s10); right: 4%; width: 46%; max-width: 560px; height: calc(100% - var(--s12)); max-height: 480px; }
+  #explore .xp-mascot { right: 8%; bottom: 0; width: 84%; height: 100%; object-fit: contain; }
+  #explore .xp-lead, #explore .xp-monthly { width: 44%; padding-left: 0; }
+  #explore .xp-available { margin-top: var(--s5); font-size: 18px; }
+  #explore .xp-lead h3 { font-size: 36px; }
+  #explore .xp-lead .xp-who p { margin-top: var(--s1); font-size: 17px; }
+  #explore .xp-lead .xp-verified { width: 28px; height: 28px; }
+  #explore .xp-book { min-height: 56px; font-size: 22px; }
+  #explore .xp-coach { grid-template-columns: 84px minmax(0, 1fr) auto 22px; gap: var(--s4); padding: var(--s3) 0; }
+  #explore .xp-avatar { width: 84px; height: 76px; }
+  #explore .xp-coach .xp-name, #explore .xp-price strong, #explore .xp-post h3 { font-size: 21px; }
+  :is(#explore,.carbon-recruit,.carbon-account,.carbon-directory) .xp-nav button { flex: 0 1 150px; }
+  #explore .xp-sheet { margin: auto; border-radius: 16px; }
+}
+
+@media (min-width: 1024px) {
+  #explore { --left: max(var(--safe-left), 5vw, calc(50vw - 680px)); --right: max(var(--safe-right), 5vw, calc(50vw - 680px)); }
+  #explore .xp-hero { min-height: clamp(370px, 43svh, 465px); }
+  #explore .xp-art { top: 4%; max-width: 600px; max-height: 430px; height: 92%; }
+  #explore .xp-columns { display: grid; grid-template-columns: 1.1fr 1fr; border-top: 1px solid var(--line); }
+  #explore .xp-columns > section { min-width: 0; padding-block: var(--s5); }
+  #explore .xp-coaches { padding-right: var(--s12); border-right: 1px solid var(--line); }
+  #explore .xp-recruit { padding-left: var(--s12); }
+  #explore .xp-columns .xp-head { margin-bottom: var(--s2); }
+  #explore .xp-columns .xp-head h2 { font-size: 44px; }
+  :is(#explore,.carbon-recruit,.carbon-account,.carbon-directory) .xp-nav { --bar-h: 68px; }
+  :is(#explore,.carbon-recruit,.carbon-account,.carbon-directory) .xp-nav button { flex-direction: row; gap: var(--s2); font-size: 15px; }
+}

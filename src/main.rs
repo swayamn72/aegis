@@ -6,6 +6,7 @@ mod limits;
 mod live;
 mod market;
 mod payments;
+mod player_profile;
 mod profile;
 mod push;
 mod reports;
@@ -99,6 +100,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let server = Server::try_bind(&address)?.serve(service);
     live::start();
+    coaches::start_expiry_worker();
     payments::start_worker();
     push::start_worker();
     println!("Aegis is running at http://{address}");
@@ -200,14 +202,18 @@ async fn serve_asset(path: &str) -> io::Result<Response<Body>> {
     let mime = match name {
         "index.html" | "terms.html" | "privacy.html" | "rules.html" | "refunds.html"
         | "grievance.html" => "text/html; charset=utf-8",
-        "app.js" | "storage.js" | "dashboard.js" | "home.js" | "planner.js" | "assistant.js"
-        | "training.js" | "homework.js" | "reminders.js" | "chat.js" | "coaches.js"
-        | "checkout.js" | "offers.js" | "coach-tools.js" | "session-chat.js" | "market.js"
-        | "staff.js" | "receipt.js" | "teammates.js" | "motion.js" | "haptics.js" | "push.js"
-        | "alerts.js" | "sw.js" => "text/javascript; charset=utf-8",
-        "tokens.css" | "style.css" | "dashboard.css" | "home.css" | "coaches.css"
-        | "checkout.css" | "coach-tools.css" | "session-chat.css" | "teammates.css"
-        | "staff.css" | "receipt.css" | "legal.css" => "text/css; charset=utf-8",
+        "app.js" | "explore.js" | "signin.js" | "account.js" | "player-profile.js"
+        | "pro-profile.js" | "booking.js" | "my-bookings.js" | "storage.js" | "dashboard.js"
+        | "home.js" | "planner.js" | "assistant.js" | "training.js" | "homework.js"
+        | "reminders.js" | "chat.js" | "coaches.js" | "checkout.js" | "offers.js"
+        | "coach-tools.js" | "session-chat.js" | "market.js" | "staff.js" | "receipt.js"
+        | "teammates.js" | "motion.js" | "haptics.js" | "push.js" | "alerts.js" | "sw.js" => {
+            "text/javascript; charset=utf-8"
+        }
+        "tokens.css" | "explore.css" | "signin.css" | "player-profile.css" | "pro-profile.css"
+        | "booking.css" | "my-bookings.css" | "account.css" | "style.css" | "dashboard.css"
+        | "home.css" | "coaches.css" | "checkout.css" | "coach-tools.css" | "session-chat.css"
+        | "teammates.css" | "staff.css" | "receipt.css" | "legal.css" => "text/css; charset=utf-8",
         "sky.webp"
         | "logo.webp"
         | "aegi.webp"
@@ -226,7 +232,9 @@ async fn serve_asset(path: &str) -> io::Result<Response<Body>> {
         | "time-afternoon.webp"
         | "time-evening.webp"
         | "time-night.webp" => "image/webp",
-        "dm-sans.woff2" => "font/woff2",
+        "dm-sans.woff2"
+        | "barlow-condensed-latin-800-normal.woff2"
+        | "barlow-condensed-latin-800-italic.woff2" => "font/woff2",
         "controls.ttf" => "font/ttf",
         _ => return Ok(response(StatusCode::NOT_FOUND, PLAIN, "Not found")),
     };
@@ -580,6 +588,22 @@ mod tests {
             ("/refunds.html", "text/html; charset=utf-8"),
             ("/grievance.html", "text/html; charset=utf-8"),
             ("/home.js", "text/javascript; charset=utf-8"),
+            ("/explore.js", "text/javascript; charset=utf-8"),
+            ("/explore.css", "text/css; charset=utf-8"),
+            ("/signin.js", "text/javascript; charset=utf-8"),
+            ("/signin.css", "text/css; charset=utf-8"),
+            ("/player-profile.js", "text/javascript; charset=utf-8"),
+            ("/player-profile.css", "text/css; charset=utf-8"),
+            ("/pro-profile.js", "text/javascript; charset=utf-8"),
+            ("/pro-profile.css", "text/css; charset=utf-8"),
+            ("/booking.js", "text/javascript; charset=utf-8"),
+            ("/booking.css", "text/css; charset=utf-8"),
+            ("/my-bookings.js", "text/javascript; charset=utf-8"),
+            ("/my-bookings.css", "text/css; charset=utf-8"),
+            ("/account.js", "text/javascript; charset=utf-8"),
+            ("/account.css", "text/css; charset=utf-8"),
+            ("/barlow-condensed-latin-800-normal.woff2", "font/woff2"),
+            ("/barlow-condensed-latin-800-italic.woff2", "font/woff2"),
             ("/motion.js", "text/javascript; charset=utf-8"),
             ("/haptics.js", "text/javascript; charset=utf-8"),
             ("/push.js", "text/javascript; charset=utf-8"),
@@ -588,7 +612,12 @@ mod tests {
         ] {
             let res = serve_asset(path).await.unwrap();
             assert_eq!(res.headers()[CONTENT_TYPE], mime, "{path}");
-            assert_eq!(res.headers()[CACHE_CONTROL], "no-cache", "{path}");
+            let cache = if mime == "font/woff2" {
+                "public, max-age=86400"
+            } else {
+                "no-cache"
+            };
+            assert_eq!(res.headers()[CACHE_CONTROL], cache, "{path}");
             assert!(res.headers().contains_key(ETAG), "{path}");
         }
         for path in [

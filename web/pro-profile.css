@@ -1,0 +1,247 @@
+/* Public coach and Pro profiles. Every rule is scoped to #market .public-profile, which outranks the shared marketplace rules. */
+#market .public-profile {
+  --pp-ink: #08090b;
+  --pp-card: #121315;
+  --pp-ivory: #f4efe4;
+  --pp-muted: #aaa8a3;
+  --pp-line: rgb(245 241 232 / .24);
+  --pp-edge: #77767a;
+  --pp-yellow: #ffe81a;
+  --pp-display: "Barlow Condensed", "Arial Narrow", var(--font);
+  --pp-side: clamp(14px, 4.6vw, 24px);
+  --pp-left: max(var(--pp-side), var(--safe-left));
+  --pp-right: max(var(--pp-side), var(--safe-right));
+  display: flex; flex-direction: column;
+  width: 100%; min-width: 0; min-height: 100svh;
+  padding: var(--safe-top) var(--pp-right) 0 var(--pp-left);
+  overflow-x: clip;
+  background: var(--pp-ink); color: var(--pp-ivory);
+  font: 400 15px/1.4 var(--font);
+}
+#market .public-profile :focus-visible { outline: 2px solid var(--pp-yellow); outline-offset: 3px; }
+#market .public-profile :is(h2, li):focus { outline: none; }
+#market .public-profile :is(p, small) { color: inherit; font-size: inherit; line-height: inherit; }
+#market .public-profile .pp-hidden {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+#market .public-profile .pp-link {
+  flex: none; color: var(--pp-yellow); font-size: 14px; font-weight: 600; text-align: left;
+}
+#market .public-profile .pp-error { color: #ff8b85; font-size: 14px; }
+#market .public-profile [aria-disabled=true] { cursor: progress; }
+
+/* Header */
+#market .public-profile .pp-top {
+  position: relative; z-index: 3; display: flex; align-items: center; flex: none;
+  height: 60px; border-bottom: 1px solid var(--pp-line);
+}
+#market .public-profile .pp-round { display: grid; place-items: center; width: 44px; height: 44px; flex: none; }
+#market .public-profile .pp-back { margin-left: -10px; }
+#market .public-profile .pp-back svg { width: 26px; height: 26px; stroke-width: 1.7; }
+#market .public-profile .pp-logo { width: 96px; margin-left: 4px; aspect-ratio: 3.15; overflow: hidden; }
+#market .public-profile .pp-logo img { display: block; width: 117%; transform: translate(-7%, -33.1%); }
+/* The host adds this when an offer or its times change. */
+#market .public-profile .pro-update { padding-block: 10px; border-bottom: 1px solid var(--pp-line); color: var(--pp-yellow); font-size: 14px; }
+
+/* Report and block. The shared menu keeps its text; only the dots show here. */
+#market .public-profile .safety { margin-left: auto; }
+#market .public-profile .safety > summary {
+  display: grid; place-items: center; width: 44px; height: 44px; margin-right: -10px;
+  color: var(--pp-ivory); font-size: 0; list-style: none;
+}
+#market .public-profile .safety > summary svg { width: 26px; height: 26px; stroke-width: 3; }
+#market .public-profile .pp-safety {
+  position: absolute; top: calc(100% + 6px); right: 0; width: min(100%, 340px);
+  max-height: calc(100svh - 90px - var(--safe-top)); overflow-y: auto; overscroll-behavior: contain;
+  padding: 14px; border: 1px solid var(--pp-edge); border-radius: 10px; background: #18191b; font-size: 14px;
+}
+#market .public-profile .pp-safety .ds-btn { border-color: var(--pp-edge); border-radius: 9px; background: transparent; }
+#market .public-profile .pp-safety .ds-btn.primary,
+#market .public-profile .pp-safety .ds-btn.primary:hover:enabled { border-color: var(--pp-ivory); background: var(--pp-ivory); color: #050506; }
+#market .public-profile .pp-safety .ds-input { background: var(--pp-ink); border-color: var(--pp-edge); }
+#market .public-profile .pp-safety .ds-input:focus { outline-color: var(--pp-yellow); }
+
+/* Hero. Sized from its own width, so the composition stays the same everywhere. */
+#market .public-profile .pp-body, #market .public-profile .pp-panel { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+#market .public-profile .pp-intro { min-width: 0; padding-bottom: 14px; border-bottom: 1px solid var(--pp-line); }
+#market .public-profile .pp-hero { container-type: inline-size; min-width: 0; }
+#market .public-profile .pp-stage {
+  position: relative; isolation: isolate; display: flex; align-items: center; min-height: 53cqi; padding-block: 12px;
+}
+#market .public-profile .pp-stage::before {
+  content: ""; position: absolute; z-index: -2; inset: 0 -5cqi 0 32%; pointer-events: none;
+  background: repeating-linear-gradient(135deg, rgb(255 255 255 / .045) 0 1px, transparent 1px 6px);
+  mask-image: radial-gradient(closest-side, #000, transparent);
+}
+#market .public-profile .pp-who { width: 61cqi; min-width: 0; }
+#market .public-profile .pp-kicker {
+  color: var(--pp-yellow); font: italic 800 19px/1 var(--pp-display); letter-spacing: .02em; text-transform: uppercase;
+}
+#market .public-profile h2 {
+  display: flex; align-items: center; gap: 2cqi; margin: 4px 0 8px; color: var(--pp-ivory);
+  font: italic 800 clamp(10cqi, calc(100cqi / var(--pp-length)), 23cqi)/.86 var(--pp-display);
+  letter-spacing: 0; text-transform: uppercase;
+}
+#market .public-profile h2 > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+#market .public-profile h2 svg { flex: none; width: clamp(20px, 6.8cqi, 32px); height: clamp(20px, 6.8cqi, 32px); fill: #fff; stroke: var(--pp-ink); }
+#market .public-profile .pp-game { color: #fff; font-size: 18px; font-weight: 650; line-height: 1.25; }
+#market .public-profile .pp-record { margin-top: 3px; color: var(--pp-muted); }
+#market .public-profile .pp-intro > .pp-record { margin: 0 0 8px; }
+#market .public-profile .pp-art {
+  position: absolute; z-index: -1; right: -3cqi; top: 50%; width: 50cqi; aspect-ratio: 1; transform: translateY(-50%); pointer-events: none;
+}
+#market .public-profile .pp-mark {
+  position: absolute; inset: 9% 0 auto; display: block; width: 100%; height: auto; overflow: visible;
+  fill: #18191b; stroke: rgb(255 255 255 / .13); stroke-width: 1.5;
+  mask-image: linear-gradient(200deg, #000 35%, rgb(0 0 0 / .6));
+}
+#market .public-profile .pp-art img { position: absolute; right: 5%; top: 13%; width: 38cqi; height: auto; }
+#market .public-profile .pp-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; color: var(--pp-muted); font-size: 14px; }
+#market .public-profile .pp-language { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--pp-ivory); font-size: 15px; }
+#market .public-profile .pp-language svg { stroke-width: 1.7; }
+#market .public-profile .pp-warning { color: var(--gold); font-weight: 600; }
+#market .public-profile .pp-bio { margin-top: 8px; color: var(--pp-ivory); white-space: pre-wrap; }
+#market .public-profile .pp-bio.short { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+
+/* Offers */
+#market .public-profile h3 { margin: 16px 0 10px; font: italic 800 27px/1 var(--pp-display); letter-spacing: 0; text-transform: uppercase; }
+#market .public-profile .pp-offers { display: grid; gap: 8px; min-width: 0; border: 0; }
+#market .public-profile .pp-offers .offer-card {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px;
+  min-height: 62px; padding: 9px 14px; cursor: pointer;
+  border: 1px solid var(--pp-edge); border-radius: 10px; background: var(--pp-card);
+  transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
+}
+#market .public-profile .pp-offers .offer-card:has(:checked) { border-color: var(--pp-yellow); box-shadow: inset 0 0 0 1px var(--pp-yellow); }
+#market .public-profile .pp-offers .offer-card:has(:focus-visible) { outline: 2px solid var(--pp-yellow); outline-offset: 3px; }
+#market .public-profile .pp-offers input { width: 22px; height: 22px; margin: 0; accent-color: var(--pp-yellow); cursor: pointer; outline: none; }
+#market .public-profile :is(.pp-copy, .pp-price) { display: grid; gap: 2px; min-width: 0; }
+#market .public-profile .pp-copy strong { font-size: 17px; font-weight: 700; line-height: 1.2; }
+#market .public-profile .pp-offers small { color: var(--pp-muted); font-size: 14px; text-wrap: balance; }
+#market .public-profile .pp-price { text-align: right; }
+#market .public-profile .pp-price strong { font-size: 19px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#market .public-profile .pp-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; }
+#market .public-profile .pp-note p { color: var(--pp-muted); font-size: 13.5px; }
+#market .public-profile .pp-about { margin-bottom: 14px; padding: 12px 14px; border-left: 2px solid var(--pp-yellow); background: var(--pp-card); font-size: 14px; }
+#market .public-profile .pp-about dl { display: grid; gap: 4px; margin-top: 6px; }
+#market .public-profile .pp-about dl div { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; }
+#market .public-profile .pp-about dt { color: var(--pp-muted); }
+#market .public-profile .pp-about p { margin-top: 10px; white-space: pre-wrap; }
+#market .public-profile .pp-empty { padding-block: 6px 18px; color: var(--pp-muted); }
+#market .public-profile .pp-empty:not(.pp-booking *) { padding-top: 18px; }
+
+/* Reviews */
+#market .public-profile .pp-reviews { padding-bottom: 6px; }
+#market .public-profile .pp-review-row { display: flex; align-items: center; gap: 10px; min-height: 44px; list-style: none; }
+#market .public-profile .pp-review-row::-webkit-details-marker { display: none; }
+#market .public-profile .pp-review-row svg { stroke-width: 1.7; }
+#market .public-profile .pp-review-row strong { font-size: 16px; }
+#market .public-profile .pp-rating { margin-left: auto; color: var(--pp-muted); text-align: right; }
+#market .public-profile .pp-reviews[open] summary svg:last-child { transform: rotate(180deg); }
+#market .public-profile .pp-reviews ul { list-style: none; }
+#market .public-profile .pp-reviews li { padding-block: 10px; border-top: 1px solid var(--pp-line); }
+#market .public-profile .pp-reviews li > div { display: flex; justify-content: space-between; gap: 12px; }
+#market .public-profile .pp-reviews li span { flex: none; color: var(--pp-yellow); }
+#market .public-profile .pp-reviews li p { margin-top: 4px; color: var(--pp-muted); white-space: pre-wrap; }
+
+/* Footer. It stays in reach when offers or reviews make the page long. */
+#market .public-profile .pp-foot {
+  position: sticky; z-index: 2; bottom: 0; display: grid; gap: 10px; margin-top: auto;
+  padding: 12px 0 calc(14px + var(--safe-bottom)); border-top: 1px solid var(--pp-line); background: var(--pp-ink);
+}
+#market .public-profile .pp-opening { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 14px; }
+#market .public-profile .pp-opening > span::before {
+  content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 9px; border-radius: 50%; background: var(--pp-edge); vertical-align: 1px;
+}
+#market .public-profile .pp-opening.on > span::before { background: var(--pp-yellow); }
+#market .public-profile .pp-opening strong { margin-left: auto; font-weight: 600; text-align: right; }
+#market .public-profile .pp-waitlist { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+#market .public-profile .pp-waitlist > span:empty { display: none; }
+#market .public-profile .pp-waitlist .pp-error { width: 100%; }
+#market .public-profile .pp-outline { flex: 1; min-width: 150px; padding: 0 14px; border: 1px solid var(--pp-ivory); border-radius: 9px; font-weight: 650; }
+#market .public-profile .pp-cta {
+  display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%; min-height: 52px; padding: 6px 16px;
+  border-radius: 9px; background: var(--pp-ivory); color: #050506; font-size: 20px; font-weight: 750; letter-spacing: -.01em;
+  transition: background var(--fast) var(--ease), transform var(--fast) var(--ease);
+}
+#market .public-profile .pp-cta svg { width: 24px; height: 24px; }
+#market .public-profile .pp-cta:active:enabled { transform: scale(.985); }
+#market .public-profile .pp-cta:disabled { opacity: 1; background: #2a2b2e; color: var(--pp-muted); }
+
+@media (hover: hover) {
+  #market .public-profile .pp-offers .offer-card:not(:has(:checked)):hover { border-color: var(--pp-ivory); }
+  #market .public-profile .pp-cta:hover:enabled { background: #fff; }
+  #market .public-profile :is(.pp-round, .safety > summary, .pp-outline):hover { color: var(--pp-yellow); }
+  #market .public-profile .pp-link:hover { text-decoration: underline; text-underline-offset: 4px; }
+}
+
+@media (max-width: 359px) {
+  #market .public-profile .pp-offers .offer-card { gap: 10px; padding-inline: 11px; }
+  #market .public-profile .pp-offers small { font-size: 13px; }
+  #market .public-profile .pp-game { font-size: 16px; }
+  #market .public-profile .pp-record { font-size: 14px; }
+}
+
+/* Coaches lead with their specialty. Leave the full row to the offer in free beta. */
+#market .carbon-coach .pp-record { white-space: pre-line; }
+#market .carbon-coach .pp-facts {
+  justify-content: space-between; color: var(--pp-ivory); font-size: 14px;
+}
+#market .carbon-coach .pp-language > span:last-child { min-width: 0; }
+#market .carbon-coach .pp-offers .offer-card:not(:has(.pp-price)) { grid-template-columns: auto minmax(0, 1fr); }
+#market .carbon-coach .pp-offers small { text-wrap: wrap; }
+#market .carbon-coach .pp-rating { color: var(--pp-ivory); font-weight: 600; }
+#market .carbon-coach .pp-reviews li:first-child { padding-top: 4px; border-top: 0; }
+#market .carbon-coach .pp-reviews li :is(span, p) { color: var(--pp-ivory); font-size: 14px; }
+#market .carbon-coach .pp-reviews li > div { align-items: baseline; }
+#market .carbon-coach .pp-reviews li > div > span { font-size: 16px; font-weight: 600; }
+#market .carbon-coach .pp-reviews li p { margin-top: 2px; text-wrap: pretty; }
+#market .carbon-coach .pp-reviews .pp-link { min-width: 44px; }
+#market .carbon-coach .pp-opening { font-size: 14px; }
+#market .carbon-coach .pp-reviews li:focus-visible { outline: 2px solid var(--pp-yellow); }
+@media (min-height: 600px) {
+  #market .carbon-coach:has(.pp-waitlist:not([hidden])) .pp-panel { --wait-space: 64px; }
+  #market .carbon-coach .pp-body :is(input, button, summary, li):not(.pp-foot *) {
+    scroll-margin-bottom: calc(154px + var(--wait-space, 0px) + var(--safe-bottom));
+  }
+}
+
+/* A sticky footer would cover too much of a landscape phone. */
+@media (max-height: 599px) {
+  #market .public-profile .pp-foot { position: static; }
+}
+
+/* Tablets keep the phone layout in a comfortable column. */
+@media (min-width: 560px) {
+  #market .public-profile { --pp-side: max(24px, calc(50vw - 230px)); }
+}
+
+/* Desktop puts the profile beside the offers. */
+@media (min-width: 960px) {
+  #market .public-profile { --pp-side: max(40px, calc(50vw - 550px)); font-size: 16px; }
+  #market .public-profile .pp-top { height: 84px; }
+  #market .public-profile .pp-logo { width: 120px; }
+  #market .public-profile .pp-body {
+    display: grid; grid-template-columns: minmax(0, 1fr) 468px; align-items: start; column-gap: 56px; padding-block: 36px 40px;
+  }
+  #market .public-profile .pp-intro { padding: 0; border: 0; }
+  #market .public-profile .pp-kicker { font-size: 26px; }
+  #market .public-profile .pp-game { font-size: 24px; }
+  #market .public-profile .pp-facts { margin-top: 12px; }
+  #market .public-profile .pp-bio { margin-top: 14px; max-width: 60ch; }
+  #market .public-profile .pp-bio.short { display: block; }
+  #market .public-profile .pp-more-bio { display: none; }
+  #market .public-profile .pp-panel { min-height: min(560px, calc(100svh - 180px)); padding-left: 56px; border-left: 1px solid var(--pp-line); }
+  #market .public-profile h3 { margin-top: 4px; font-size: 34px; }
+  #market .public-profile .pp-offers .offer-card { min-height: 70px; }
+  #market .public-profile .pp-foot { position: static; padding-bottom: 0; }
+  /* Match the offers heading's top margin. The height still fits the centered mascot. */
+  #market .carbon-coach .pp-stage { align-items: flex-start; min-height: 44cqi; padding-block: 4px 0; }
+  #market .carbon-coach .pp-facts { justify-content: flex-start; gap: 6px 24px; }
+  #market .carbon-coach .pp-record { margin-top: 8px; font-size: 18px; }
+  #market .carbon-coach .pp-reviews li :is(span, p), #market .carbon-coach .pp-opening { font-size: 15px; }
+}
+@media (min-width: 960px) and (min-height: 600px) {
+  #market .carbon-coach .pp-foot { position: sticky; padding-bottom: 16px; }
+}

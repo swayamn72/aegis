@@ -13,6 +13,10 @@ pub(super) fn india_day(at: i64) -> i64 {
 
 static BUSINESS: OnceLock<Option<Value>> = OnceLock::new();
 
+pub(super) fn issuer() -> Option<&'static Value> {
+    BUSINESS.get().and_then(Option::as_ref)
+}
+
 fn valid_gstin(s: &str) -> bool {
     let c = s.as_bytes();
     c.len() == 15
@@ -123,8 +127,12 @@ pub(crate) async fn earnings(db: &PgPool, me: &str, v: &Value, at: i64) -> Resul
     let mut rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object(
         'id',t.id,'at',t.created,'title',p.title,'number',i.number,'paymentId',p.id,
         'player',coalesce(a.username,'deleted user'),'share',t.amount-t.reversed,
-        'returned',t.reversed,'updated',t.updated,'releaseAfter',t.release_after,'status',
+        'returned',t.reversed,'updated',t.updated,'releaseAfter',
+        CASE WHEN (p.slot IS NOT NULL AND p.units_total>1)
+                OR (r.offer_kind='gameplay_review' AND r.status='cancelled' AND r.seller_done)
+             THEN coalesce(r.problem_deadline,t.release_after) ELSE t.release_after END,'status',
         CASE WHEN t.status IN ('released','reversed') THEN t.status
+             WHEN p.needs_recovery OR p.capture_review THEN 'review'
              WHEN EXISTS(SELECT 1 FROM disputes WHERE payment_id=p.id AND status IN ('open','under_review')) THEN 'dispute'
              WHEN EXISTS(SELECT 1 FROM reports WHERE request_id=p.request_id AND status='open') THEN 'report'
              ELSE t.status END)
@@ -132,6 +140,7 @@ pub(crate) async fn earnings(db: &PgPool, me: &str, v: &Value, at: i64) -> Resul
             WHERE coach=$1 AND checkout_env=$2 AND (created,id)<($3,$4)
             ORDER BY created DESC,id DESC LIMIT 26) t JOIN payments p ON p.id=t.payment_id AND p.coach=$1
         LEFT JOIN account_users a ON a.id=p.player AND a.username_key IS NOT NULL
+        LEFT JOIN coach_requests r ON r.id=p.request_id
         LEFT JOIN fee_invoices i ON i.payment_id=p.id ORDER BY t.created DESC,t.id DESC")
         .bind(me).bind(mode()).bind(stamp).bind(id).fetch_all(db).await.map_err(db_error)?;
     data["next"] = if rows.len() > 25 {
@@ -142,6 +151,46 @@ pub(crate) async fn earnings(db: &PgPool, me: &str, v: &Value, at: i64) -> Resul
     rows.truncate(25);
     data["items"] = Value::Array(rows);
     Ok(data)
+}
+
+// Use a stable cursor even when multiple payments share the same second.
+// A balance reserved by a pending refund is not yet money returned.
+pub(crate) async fn history(db: &PgPool, me: &str, v: &Value) -> Result<Value> {
+    let before = &v["before"];
+    let (at, id) = if before.is_null() {
+        (i64::MAX, "")
+    } else {
+        (before["at"].as_i64().ok_or(BAD)?, uuid(&before["id"])?)
+    };
+    let mut rows: Vec<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('id',p.id,'at',p.created,'title',p.title,
+            'coach',coalesce(u.username,'deleted user'),'total',p.total,'number',i.number,
+            'status',CASE WHEN p.capture_review THEN 'review' ELSE p.status END,
+            'refunded',coalesce(f.processed,0),'pending',coalesce(f.pending,0),
+            'refundReview',coalesce(f.review,false))
+         FROM (SELECT id,created,title,coach,total,status,capture_review FROM payments
+           WHERE player=$1 AND checkout_env=$2 AND (created,id)<($3,$4)
+             AND (status<>'created' OR capture_review)
+           ORDER BY created DESC,id DESC LIMIT 26) p
+         LEFT JOIN account_users u ON u.id=p.coach AND u.username_key IS NOT NULL
+         LEFT JOIN fee_invoices i ON i.payment_id=p.id
+         LEFT JOIN LATERAL (
+            SELECT sum(amount) FILTER (WHERE status='processed') AS processed,
+                   sum(amount) FILTER (WHERE status='pending') AS pending,
+                   bool_or(status IN ('review','failed') AND NOT denied) AS review
+              FROM refunds WHERE payment_id=p.id) f ON true
+         ORDER BY p.created DESC,p.id DESC",
+    )
+    .bind(me)
+    .bind(mode())
+    .bind(at)
+    .bind(id)
+    .fetch_all(db)
+    .await
+    .map_err(db_error)?;
+    let next = (rows.len() > 25).then(|| json!({"at":rows[24]["at"],"id":rows[24]["id"]}));
+    rows.truncate(25);
+    Ok(json!({"items":rows,"next":next}))
 }
 
 fn check_totals(data: &Value) -> Result<()> {
@@ -163,6 +212,7 @@ pub(crate) async fn receipt(db: &PgPool, me: &str, v: &Value, web: bool) -> Resu
     };
     let mut data:Value=sqlx::query_scalar("SELECT jsonb_build_object(
         'number',i.number,'date',i.issued,'title',p.title,'status',p.status,
+        'business',p.invoice_issuer,'mode',p.checkout_env,'checkoutTerms',p.checkout_terms,
         'player',coalesce(a.username,'deleted user'),'coach',coalesce(b.username,'deleted user'),
         'price',p.price,'serviceFee',p.player_fee,'sellerFee',p.seller_fee,'total',p.total,'fee',i.fee,'gst',i.gst,
         'refunds',ARRAY(SELECT jsonb_build_object('id',f.id,'amount',f.amount,'date',f.updated,
@@ -180,14 +230,12 @@ pub(crate) async fn receipt(db: &PgPool, me: &str, v: &Value, web: bool) -> Resu
     let next = (rows.len() > 25).then(|| rows[24]["id"].clone());
     rows.truncate(25);
     data["next"] = json!(next);
-    let business = BUSINESS.get().and_then(Option::as_ref);
-    data["heading"] = if business.is_some() {
+    data["heading"] = if data["business"].is_object() {
         "Tax invoice"
     } else {
         "Receipt"
     }
     .into();
-    data["business"] = json!(business);
     Ok(data)
 }
 

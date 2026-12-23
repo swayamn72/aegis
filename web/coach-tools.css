@@ -2,7 +2,7 @@
   display:grid; grid-template-columns:minmax(0,1fr); gap:var(--s4);
   width:100%; margin-inline:auto; min-width:0;
 }
-.coach-tools :is(.coach-form,.seller-overview,.preview,.status-card,.slot-set,.request-group,.requests,.request,.order-body,.session-review form,.focus-picks,.slots) {
+.coach-tools :is(.coach-form,.preview,.status-card,.slot-set,.request-group,.requests,.request,.order-body,.session-review form,.focus-picks,.slots) {
   display:grid; grid-template-columns:minmax(0,1fr); gap:var(--s3); min-width:0; align-content:start;
 }
 .coach-tools :is(.coach-form,.status-card,.preview,.order-body,.requests:has(.order-body),.errors,.review-warning),
@@ -22,7 +22,7 @@
 #market .coach-tools .seller-tabs { flex-wrap:nowrap; overflow-x:auto; padding-block:var(--s1); scrollbar-width:thin; }
 #market .seller-tabs button { flex:none; }
 #market .seller-tabs button:focus-visible { outline-offset:-2px; }
-.seller-metrics,.seller-offers,.coach-tools .requests:not(:has(.order-body)) {
+.seller-offers,.coach-tools .requests:not(:has(.order-body)) {
   display:grid; gap:var(--s3); grid-template-columns:repeat(auto-fit,minmax(min(100%,calc(var(--page-w) * .28)),1fr));
 }
 .seller-offers > :is(.heading,.ds-aegi) { grid-column:1/-1; }
@@ -30,9 +30,7 @@
 .seller-offers .actions { margin-top:auto; }
 .seller-offers .offer-card { min-width:0; }
 .seller-offers .offer-card small svg { color:var(--accent-soft); }
-.seller-metrics { grid-template-columns:repeat(auto-fit,minmax(min(42%,calc(var(--page-w) * .16)),1fr)); }
-.seller-metrics dt,.coach-tools .preview dt,.coach-tools .count { color:var(--text-2); font-size:var(--fs-sm); }
-.seller-metrics dd { font-size:var(--fs-xl); font-weight:700; font-variant-numeric:tabular-nums; }
+.coach-tools .preview dt,.coach-tools .count { color:var(--text-2); font-size:var(--fs-sm); }
 .coach-tools .ds-badge { width:fit-content; }
 .coach-tools .chip.pending,.coach-tools .private dt,#market .coach-tools .review-warning { color:var(--gold); }
 #market .coach-tools :is(.earnings,.chip.approved,.chip.accepted,.chip.completed) { color:var(--success); }
@@ -47,6 +45,19 @@
 #market .coach-tools legend { margin-bottom:var(--s2); }
 .coach-tools .slots input { flex:1; }
 .coach-tools .slots button { padding-inline:var(--s2); }
+.coach-tools .bulk-times { min-width:0; padding:0 var(--s3); border:1px solid var(--border); border-radius:var(--r-md); }
+.coach-tools .bulk-times[open] { padding-bottom:var(--s3); }
+.coach-tools .bulk-times summary { padding-block:var(--s3); min-height:var(--tap); font-weight:600; cursor:pointer; }
+.coach-tools .bulk-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr)); gap:var(--s3); margin-block:var(--s3); }
+.coach-tools :is(.bulk-fields,.slot-days) .ds-input { width:100%; min-width:0; }
+.coach-tools #coach-bulk-note:not(:empty) { margin-top:var(--s2); }
+.coach-tools .slot-days { display:flex; align-items:flex-end; flex-wrap:wrap; gap:var(--s2); }
+.coach-tools .slot-days label { flex:1 1 180px; }
+@media (max-width:480px) {
+  /* The day and its count need the full row on phones. */
+  .coach-tools .slot-days > * { flex:1 1 100%; }
+}
+#market .coach-tools .times-pending { color:var(--gold); }
 .coach-tools .focus-picks { grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--s1); }
 .coach-tools :is(.focus-picks label,.active-pick) { display:flex; align-items:center; gap:var(--s2); min-height:var(--tap); cursor:pointer; }
 .coach-tools input[type=checkbox] { order:-1; width:var(--s5); height:var(--s5); accent-color:var(--accent); margin:0; }
@@ -89,14 +100,161 @@
 }
 
 .coach-tools .order-receipt { color: var(--success); overflow-wrap: anywhere; }
-.earnings-totals { grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); }
+
+/* Test payments are marked the same way at checkout, on receipts and in Earnings. */
+#market .pay-test {
+  display:flex; align-items:flex-start; gap:10px; padding:10px 12px; border:1px dashed #ffe81a; border-radius:9px;
+  background:#1d1b0e; color:#f4efe4; font-size:14px; line-height:20px;
+}
+#market .pay-test svg { width:20px; height:20px; color:#ffe81a; }
+.pay-test span { min-width:0; }
+.pay-test strong { color:#ffe81a; font-weight:750; }
+
+/* Checkout and receipts open over screens with their own palettes, so the sheet brings its own. */
+#market dialog.pay-sheet {
+  --bg:#08090b; --surface:#121315; --raised:#1b1c1f; --border:#3b3c40; --field:#77767a;
+  --text:#f4efe4; --text-2:#c3c1bb; --accent:#ffe81a; --accent-soft:#ffe81a; --gold:#ffe81a; --error:#ff8b85;
+  padding:0; border-color:var(--field); background:var(--surface); color:var(--text);
+  font:400 16px/1.45 var(--font); text-align:left; overflow-wrap:anywhere;
+  /* Spacing between a card's children would lift the sheet off the bottom edge. */
+  margin-top:auto !important;
+}
+#market dialog.pay-sheet::backdrop { background:rgb(0 0 0 / .75); }
+#market dialog.pay-sheet[open] { display:flex; flex-direction:column; overflow:hidden; }
+#market dialog.pay-sheet :focus-visible { outline:2px solid var(--accent-soft); outline-offset:2px; }
+.pay-sheet .pay-head {
+  display:flex; align-items:center; justify-content:space-between; flex:none; gap:12px; padding:12px 20px; border-bottom:1px solid var(--border);
+}
+#market dialog.pay-sheet .pay-head h2 {
+  min-width:0; font:italic 800 30px/1.05 "Barlow Condensed","Arial Narrow",var(--font); letter-spacing:0; text-transform:uppercase; outline:none;
+}
+.pay-sheet .pay-body {
+  display:grid; grid-template-columns:minmax(0,1fr); align-content:start; flex:1 1 auto; gap:16px; min-height:0;
+  padding:16px 20px; overflow:auto; overscroll-behavior:contain;
+}
+.pay-sheet .pay-foot {
+  display:grid; grid-template-columns:minmax(0,1fr); flex:none; gap:10px;
+  padding:14px 20px calc(16px + var(--safe-bottom)); border-top:1px solid var(--border);
+}
+.pay-sheet .pay-actions { display:flex; flex-wrap:wrap; gap:10px; }
+.pay-sheet .pay-actions .ds-btn { flex:1 1 120px; }
+#market dialog.pay-sheet.ds-sheet .ds-btn {
+  min-height:46px; padding:8px 14px; border:1px solid var(--field); border-radius:9px; background:none;
+  color:var(--text); font-size:16px; font-weight:650; line-height:1.2;
+}
+#market dialog.pay-sheet.ds-sheet .ds-btn.primary {
+  min-height:50px; border-color:var(--accent); background:var(--accent); color:#08090b; font-weight:750;
+}
+#market dialog.pay-sheet.ds-sheet .ds-btn:disabled { opacity:.55; }
+@media (hover:hover) {
+  #market dialog.pay-sheet.ds-sheet .ds-btn:not(.primary):hover:enabled { border-color:var(--text); background:var(--raised); }
+  #market dialog.pay-sheet.ds-sheet .ds-btn.primary:hover:enabled { border-color:#fff277; background:#fff277; }
+}
+/* Short screens scroll the whole sheet, so the buttons can't cover the price. */
+@media (max-height:560px) {
+  #market dialog.pay-sheet[open] { display:block; overflow:auto; }
+  .pay-sheet .pay-body { overflow:visible; }
+}
+
+/* Earnings shares the offer list's frame. */
+.carbon-account:has(.earnings-page) .ac-wrap { max-width:860px; }
+#market .earnings-page { gap:24px; }
+.earnings-page > section { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; min-width:0; }
+#market .earnings-page h3 { font-size:20px; font-weight:800; }
+.earnings-totals { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); border-block:1px solid #575651; }
+.earnings-totals > div { min-width:0; padding:14px 16px; }
+.earnings-totals > div:first-child { padding-left:0; }
+.earnings-totals > div + div { border-left:1px solid #575651; }
 .earnings-totals,.earning { overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
-.earnings-totals dt:nth-of-type(2) { margin-top:var(--s2); }
-.earnings-totals .lifetime { font-size:var(--fs-md); }
-.earning .text-link { align-self:start; }
+.earnings-totals dt { color:#c9c5be; font-size:15px; line-height:1.3; }
+.earnings-totals dd { margin-top:4px; font:italic 800 36px/1 "Barlow Condensed","Arial Narrow",var(--font); }
+.earnings-totals .lifetime { margin-top:6px; color:#c9c5be; font:400 14px/1.4 var(--font); }
+.earnings-list { list-style:none; }
+.earning { display:grid; grid-template-columns:minmax(0,1fr); gap:5px; padding-block:16px; border-top:1px solid #575651; scroll-margin-block:12px 100px; }
+.earning .request-top strong { font-size:18px; font-weight:750; line-height:1.3; }
+#market .coach-tools .earning .earning-share { flex:none; max-width:100%; }
+#market .earning .earning-state { display:flex; align-items:baseline; gap:8px; color:#f5f1e8; font-size:15px; }
+.earning-state::before { content:''; flex:none; width:8px; height:8px; border-radius:50%; background:#aaa7a1; }
+.earning-state.paid::before { background:#ffe81a; }
+.earning-state.frozen::before { background:#ff8b85; }
+#market .earning > .ds-btn { justify-self:start; max-width:100%; margin-top:6px; }
+@media (max-width:559px) {
+  .earnings-totals { grid-template-columns:minmax(0,1fr); }
+  .earnings-totals > div { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:0 12px; padding:12px 0; }
+  .earnings-totals > div + div { border-top:1px solid #575651; border-left:0; }
+  .earnings-totals dd { margin-top:0; font-size:30px; text-align:right; }
+  .earnings-totals .lifetime { grid-column:1/-1; margin-top:2px; text-align:left; }
+}
+#market .payout-card { border-color:#575651; border-radius:12px; background:#131416; color:#f5f1e8; }
+#market .payout-card p:not(.pay-test,[role=alert]) { color:#c9c5be; font-size:15px; }
+.payout-card > strong { font-size:17px; }
+#market .payout-card .ds-btn.primary { align-self:start; border-color:#ffe81a; border-radius:8px; background:#ffe81a; color:#08090b; font-weight:800; }
+#market .payout-card .ds-btn.primary:hover:enabled { border-color:#fff170; background:#fff170; }
 
 .coach-tools .booking-settings fieldset label {
   display:flex; align-items:center; gap:var(--s3); min-height:var(--tap); padding-block:var(--s2); cursor:pointer;
 }
 .coach-tools .booking-settings input[type=radio] { accent-color:var(--accent); width:20px; height:20px; flex-shrink:0; }
 .coach-tools .booking-limits { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:var(--s3); align-items:end; }
+
+/* Shared booking details, in the buyer card and seller detail view. */
+#market .coach-tools :is(.delivery,.delivery-history,.feedback-copy,.problem-form,.published-rating) {
+  display:grid; gap:12px; min-width:0; grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere;
+}
+#market .coach-tools :is(.order-body,.problem-form,.session-review) p[role=alert]:empty { display:none; }
+/* The element names keep these above My bookings' own heading and button rules in any load order. */
+#market .coach-tools header.delivery-head h3 {
+  color:#f5f1e8; font:italic 800 clamp(23px,4vw,28px)/1.1 'Barlow Condensed',sans-serif;
+  text-transform:uppercase; letter-spacing:.01em;
+}
+#market .coach-tools :is(.delivery-head p,.delivery-hint,.problem-form .small,.session-review .small) {
+  color:#c3c1bb; font-size:14px; line-height:1.5; margin-top:5px;
+}
+#market .coach-tools :is(.delivery,.problem-form,.session-review) :is(.ds-input,textarea) {
+  min-width:0; width:100%; max-width:100%; padding:12px; border-radius:9px; font-size:16px;
+  line-height:1.4; color:#f5f1e8; background:#0b0c0f; border:1px solid #747475; scroll-margin-block:80px;
+}
+#market .coach-tools .delivery .order-segments i { background:#ffe81a; }
+#market .coach-tools .delivery .order-segments span { height:7px; border-radius:6px; background:#38393c; overflow:hidden; }
+#market .coach-tools .delivery-status { display:flex; flex-wrap:wrap; gap:8px 20px; padding-block:10px; border-block:1px solid #454548; }
+.delivery-status span,.recording-link { display:flex; align-items:center; gap:7px; min-width:0; font-size:15px; }
+.delivery-status .confirmed svg { color:#ffe81a; }
+#market .coach-tools .recording-link { overflow-wrap:anywhere; color:#f5f1e8; padding-block:8px; min-height:44px; }
+.recording-link svg { flex:none; }
+#market .coach-tools .delivery-count {
+  display:block; text-align:right; font:500 13px/1.45 var(--font); color:#c3c1bb;
+  font-variant-numeric:tabular-nums; margin-top:4px;
+}
+#market .coach-tools .session-review form fieldset input + span { background:none; border:0; color:#b8b6b1; }
+#market .coach-tools .session-review form fieldset input + .filled { color:#ffe81a; }
+#market .coach-tools .session-review form .filled svg { fill:currentColor; }
+#market .coach-tools .session-review form fieldset svg { width:min(38px,100%); height:38px; }
+#market .coach-tools .session-review .published-rating { gap:5px; padding-block:12px; border-top:1px solid #47474a; }
+#market .coach-tools .session-review .published-rating strong { font-weight:750; }
+#market .coach-tools .feedback-copy { border-inline-start:3px solid #ffe81a; padding:12px; background:#161719; }
+#market .coach-tools .feedback-copy p { line-height:1.55; color:#f5f1e8; }
+#market .coach-tools :is(.delivery,.problem-form,.session-review) .ds-btn.primary {
+  background:#ffe81a; color:#08090b; border:0; min-height:48px; border-radius:9px; font-size:16px; font-weight:750;
+}
+#market :is(.coach-tools .delivery,.mb-panel .session-review) button.ds-btn.primary { background:#ffe81a; color:#08090b; border:0; min-height:48px; }
+@media(hover:hover) {
+  #market :is(.coach-tools .delivery,.mb-panel .session-review) button.ds-btn.primary:hover:enabled { background:#fff277; }
+}
+#market .coach-tools :is(.problem-form,.session-review) input:focus-visible + span { outline-color:#ffe81a; }
+#market .coach-tools .problem-form .ds-chip { min-height:44px; border-radius:9px; background:none; color:#dedbd2; border-color:#77777a; }
+#market .coach-tools .problem-form p.small { color:#f5f1e8; font-weight:650; }
+#market .coach-tools .problem-form input:checked + span { color:#ffe81a; border-color:#ffe81a; background:#252311; }
+#market .coach-tools .problem-form { text-align:left; padding:clamp(10px,3vw,20px); }
+#market .coach-tools .problem-form fieldset { gap:8px; }
+#market .coach-tools .problem-form :is(button,textarea,input) { scroll-margin-block:80px; }
+@media(min-width:900px) {
+  #market .coach-tools :is(.delivery,.session-review form,.problem-form) { gap:16px; }
+  #market .coach-tools .delivery > p:not([role=alert]),
+  #market .coach-tools .request:has(> .delivery) > :is(.ds-muted,p:not([class])),
+  #market .coach-tools .delivery :is(.delivery-head p,.delivery-hint,.delivery-count,.delivery-status span) { color:#dedbd2; }
+  #market .coach-tools .delivery-status { justify-content:space-between; padding:14px 0; }
+  #market .coach-tools .problem-form fieldset { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  #market .coach-tools .problem-form fieldset .ds-chip { width:100%; }
+  #market .coach-tools .delivery-history { grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr)); }
+  #market .coach-tools .delivery-history button { grid-column:1/-1; }
+}

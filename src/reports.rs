@@ -195,15 +195,18 @@ pub async fn handle(db: &PgPool, op: &str, me: &str, input: &Value, now: i64) ->
                 crate::accounts::valid_username(s) && account.is_none() && request.is_none()
             })
             .ok_or((400, "Choose one player tag."))?;
-        // Tag reports cover teammate matching only: a visible card or an invite between the pair.
+        // A public tryout exposes a tag even without a visible player card.
         sqlx::query_scalar(
             "SELECT u.id FROM account_users u WHERE u.username_key=$1 AND u.id<>$2
              AND (EXISTS (SELECT 1 FROM player_cards c WHERE c.account_id=u.id AND c.visible AND u.suspended_at IS NULL)
+               OR EXISTS (SELECT 1 FROM team_posts p JOIN games g ON g.slug=p.game AND g.active
+                          WHERE p.author=u.id AND p.is_public AND p.expires>$3 AND u.suspended_at IS NULL)
                OR EXISTS (SELECT 1 FROM team_invites t WHERE least(t.sender,t.recipient)=least(u.id,$2)
                           AND greatest(t.sender,t.recipient)=greatest(u.id,$2)))",
         )
             .bind(tag.to_ascii_lowercase())
             .bind(me)
+            .bind(now)
             .fetch_optional(db)
             .await
             .map_err(|_| DB_ERROR)?

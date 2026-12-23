@@ -7,7 +7,7 @@ const url=new URL(process.env.DATABASE_URL);
 assert.match(url.pathname,/^\/aegis_check_[a-f0-9]{32}$/);
 const base='http://127.0.0.1:4198';
 const admin=(...args)=>{
-  const out=execFileSync('target/debug/aegis.exe',args,{stdio:'pipe',encoding:'utf8'});
+  const out=execFileSync(process.env.AEGIS_TEST_BIN ?? 'target/debug/aegis.exe',args,{stdio:'pipe',encoding:'utf8'});
   const start=out.search(/^[[{]/m);
   return start<0?out:JSON.parse(out.slice(start));
 };

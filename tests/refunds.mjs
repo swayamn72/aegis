@@ -44,7 +44,7 @@ const pack=(await seller.api('offer',{...offer,kind:'weekly_plan',units:3})).id;
 await seller.api('payout_request');
 await staff.api('staff_payout',{id:coach,kyc:'active',providerAccount:'acc_'+run+'ABC123'});
 async function buy(who,slot=early,offerId=session){
-  const {paymentId}=await who.api('checkout_start',{offerId,slot});
+  const {paymentId}=await who.api('checkout_start',{checkoutTerms:'2026-12-23',offerId,slot});
   const signed=await who.api('checkout_fake',{paymentId});
   const {state,requestId}=await who.api('checkout_confirm',signed);
   assert.equal(state,'booked');
@@ -102,20 +102,27 @@ assert.equal((await seller.api('mine')).strikeWarning,false);
 
 // Use copied, already ended bookings to move the clock. release_after is
 // immutable, so set it at insertion. No trigger or constraint is disabled.
-function ended({free=false,delay=0,units=1,done=1,release=delay}={}){
+// expires and completed are offsets from now. next is the current unit's time.
+function ended({free=false,delay=0,units=1,done=1,release=delay,kind=units===1?'session':'weekly_plan',
+    timed=kind==='session',status=free?'accepted':'completed',expires=86400,completed=-3*86400+120,
+    next,feedback=false}={}){
   const requestId=randomUUID(),paymentId=randomUUID();
   const at=Math.floor(Date.now()/1000),slot=Math.floor((at-3*86400-3600)/60)*60;
+  const recorded=kind==='gameplay_review';
   const request=`INSERT INTO coach_requests(id,coach_id,player_id,slot,kind,price,status,created,offer_id,
-    offer_kind,title,units_total,units_done,game,expires,completed_at)
-    VALUES('${requestId}','${coach}','${player}',${free?early:slot},'solo',300,'${free?'accepted':'completed'}',
-      ${slot-100},'${units===1?session:pack}','${units===1?'session':'weekly_plan'}','Ended practice',
-      ${units},${free?0:done},'moba',${at+86400},${free?'NULL':at-3*86400+120})`;
+    offer_kind,title,units_total,units_done,game,expires,completed_at,recording,due,feedback)
+    VALUES('${requestId}','${coach}','${player}',${next===undefined?(free?early:slot):next},'solo',300,'${status}',
+      ${slot-100},'${units===1?session:pack}','${kind}','Ended practice',
+      ${units},${free?0:done},'moba',${at+expires},${status==='completed'?at+completed:'NULL'},
+      ${recorded?"'https://www.youtube.com/watch?v=example'":'NULL'},${recorded?at+3600:'NULL'},
+      ${feedback?"'Hold wider angles.'":'NULL'})`;
   if(free) sql(request);
   else sql(`BEGIN; ${request};
     INSERT INTO payments(id,request_id,player,coach,title,game,slot,units_total,provider,provider_order,
         provider_payment,mode,total,price,player_fee,seller_fee,coach_share,aegis_fee,gst_in_fee,status,
         created,updated,checkout_env,offer_id,settle_at)
-      SELECT '${paymentId}','${requestId}',player,coach,title,game,${slot},${units},provider,
+      -- A weekly plan schedules units later. Only sessions were timed at checkout.
+      SELECT '${paymentId}','${requestId}',player,coach,title,game,${timed?slot:'NULL'},${units},provider,
         'order_${paymentId}','pay_${paymentId}',mode,total,price,player_fee,seller_fee,coach_share,
         aegis_fee,gst_in_fee,'captured',${slot-100},${slot-100},checkout_env,offer_id,${at+delay}
       FROM payments WHERE id='${first.paymentId}';
@@ -133,7 +140,7 @@ async function problem(o,who=a,reason='no_show'){
   await who.api('problem',{requestId:o.requestId,reason});
   return Number(sql(`SELECT id FROM reports WHERE request_id='${o.requestId}' AND status='open'`));
 }
-const resolve=(id,outcome='upheld',refund)=>staff.api('staff_resolve',{id,outcome,refund});
+const resolve=(id,outcome='upheld',refund)=>staff.api('staff_resolve',{id,outcome,refund,note:'Reviewed order history'});
 const frozen=ended({delay:8});
 const open=await problem(frozen,a,'late');
 const normal=ended({delay:8});
@@ -263,9 +270,144 @@ assert.equal(sql(`SELECT status FROM refunds WHERE id='${rid}'`),'processed');
 const file=await a.api('export');
 assert.ok(file.refunds.some(r=>r.payment_id===first.paymentId && r.amount===30000));
 assert.ok(file.disputes.some(d=>d.payment_id===bank.paymentId && d.status==='lost' && !d.provider_dispute));
+
+// Settle one payment now instead of waiting for the minute worker.
+const day=86400;
+async function settle(o){
+  sql(`UPDATE payments SET failed_step='release' WHERE id='${o.paymentId}'`);
+  await staff.api('staff_payment',{paymentId:o.paymentId,decision:'retry'});
+  sql(`UPDATE payments SET failed_step=NULL WHERE id='${o.paymentId}'`);
+}
+const held='captured|0|held|0',paidOut='captured|0|released|0',oneOfThree='partly_refunded|21000|released|17000';
+const decision=o=>sql(`SELECT decision FROM payments WHERE id='${o.paymentId}'`);
+// Still held, and next checked exactly when the report window closes.
+function waiting(o,state=held){
+  assert.equal(ledger(o),state);
+  assert.equal(sql(`SELECT p.settle_at-r.problem_deadline FROM payments p
+    JOIN coach_requests r ON r.id=p.request_id WHERE p.id='${o.paymentId}'`),'0');
+}
+const lapse=(o,column='expires')=>sql(`UPDATE coach_requests SET ${column}=${column}-${3*day} WHERE id='${o.requestId}'`);
+
+// Older timed packs saved the first hour's release time, which has already passed here.
+const timedPack=options=>ended({kind:'session',units:3,next:'NULL',delay:300,release:-1,status:'expired',expires:-day,...options});
+const midway=timedPack({status:'accepted',expires:day}),missed=timedPack();
+for (const o of [midway,missed]) { await settle(o); waiting(o); }
+lapse(missed);
+await settle(missed);
+assert.equal(ledger(missed),oneOfThree);
+const unplayed=timedPack({done:0,expires:-4*day});
+await settle(unplayed);
+assert.equal(ledger(unplayed),returned);
+
+const finished=timedPack({done:3,status:'completed',expires:day,completed:-day});
+await settle(finished);
+waiting(finished);
+lapse(finished,'completed_at');
+await settle(finished);
+assert.equal(ledger(finished),paidOut);
+// Newer ones save expiry plus three days. Full delivery doesn't wait that long.
+const prompt=timedPack({done:3,status:'completed',expires:20*day,completed:-4*day,release:23*day});
+await settle(prompt);
+assert.equal(ledger(prompt),paidOut);
+
+const contested=timedPack();
+const contest=await problem(contested,a,'late');
+lapse(contested);
+await settle(contested);
+assert.equal(ledger(contested),held);
+assert.equal(decision(contested),'');
+await resolve(contest,'dismissed');
+assert.equal(ledger(contested),oneOfThree);
+// Staff can still decide that nothing is refunded.
+const ruling=timedPack();
+await resolve(await problem(ruling,a,'behaviour'),'upheld','none');
+assert.equal(ledger(ruling),held);
+lapse(ruling);
+await settle(ruling);
+assert.equal(ledger(ruling),paidOut);
+
+const frozenPack=timedPack({expires:-4*day});
+const packDispute={...dispute,id:'disp_pack_'+run,payment_id:'pay_'+frozenPack.paymentId};
+await webhook('payment.dispute.created','dispute',packDispute);
+await settle(frozenPack);
+assert.equal(ledger(frozenPack),'disputed|0|held|0');
+await webhook('payment.dispute.won','dispute',packDispute);
+assert.equal(ledger(frozenPack),oneOfThree);
+// The old rule chose full payment, but its release never went through.
+const stuck=timedPack({expires:-4*day});
+sql(`UPDATE payments SET decision='completed' WHERE id='${stuck.paymentId}'`);
+await settle(stuck);
+assert.equal(ledger(stuck),oneOfThree);
+assert.equal(decision(stuck),'partly_delivered');
+
+// A player who never confirms feedback received it all the same.
+const lapsedReview=options=>ended({kind:'gameplay_review',next:'NULL',done:0,delay:300,release:-1,
+  status:'expired',expires:-4*day,...options});
+for (const [options,expected] of [[{feedback:true},paidOut],[{feedback:true,units:3},oneOfThree],[{},returned]]) {
+  const o=lapsedReview(options);
+  await settle(o);
+  assert.equal(ledger(o),expected);
+}
+
+const unit=(who,o,op,input={},code)=>who.api('unit',{id:o.requestId,op,...input},code);
+const reviewOffer={...offer,kind:'gameplay_review',title:'Refund review',turnaround_days:3};
+const reviewOffers=[];
+for (const units of [1,3]) reviewOffers.push((await seller.api('offer',{...reviewOffer,units})).id);
+async function reviewed(offerId){
+  const o=await buy(b,null,offerId);
+  await unit(b,o,'submit',{recording:'https://youtu.be/example1'});
+  assert.deepEqual((await mine(b,o)).cancelQuote,{amount:30000,reason:'player_cancel_early'});
+  await unit(seller,o,'deliver',{feedback:'Hold wider angles.'});
+  return o;
+}
+const single=await reviewed(reviewOffers[0]);
+for (const who of [b,seller]) {
+  const row=await mine(who,single);
+  assert.equal(row.cancelQuote,null);
+  assert.equal(row.canReport,true);
+  await cancel(who,single,409);
+}
+assert.equal(ledger(single),held);
+await unit(b,single,'confirm');
+await settle(single);
+assert.equal(ledger(single),paidOut);
+const several=await reviewed(reviewOffers[1]);
+assert.deepEqual((await mine(b,several)).cancelQuote,{amount:21000,reason:'partly_delivered'});
+await cancel(b,several);
+waiting(several,'partly_refunded|21000|partly_reversed|17000');
+await resolve(await problem(several,b,'late'));
+assert.equal(ledger(several),returned);
+
+const sessions=(await seller.api('offer',{...offer,title:'Three sessions',units:3})).id;
+const course=await buy(b,late,sessions);
+assert.equal(sql(`SELECT t.release_after-r.expires FROM transfers t JOIN payments p ON p.id=t.payment_id
+  JOIN coach_requests r ON r.id=p.request_id WHERE p.id='${course.paymentId}'`),String(3*day));
+async function play(done){
+  const past=Math.floor((Date.now()/1000-7200)/60)*60;
+  sql(`UPDATE coach_requests SET slot=${past},units_done=${done} WHERE id='${course.requestId}'`);
+  await unit(b,course,'done');
+  return unit(seller,course,'done');
+}
+assert.deepEqual(await play(0),{status:'accepted',units_done:1});
+await settle(course);
+waiting(course);
+assert.deepEqual(await play(2),{status:'completed',units_done:3});
+waiting(course);
+lapse(course,'completed_at');
+await settle(course);
+assert.equal(ledger(course),paidOut);
+
+// Closing an account cancels its orders and erases feedback, but not the delivery.
+const closing=lapsedReview({status:'accepted',expires:day,release:30*day});
+await unit(seller,closing,'deliver',{feedback:'Hold wider angles.'});
 await a.api('delete_account',{username:a.username,password:a.password});
+await settle(closing);
+waiting(closing);
+assert.equal(decision(closing),'completed');
+await settle(midway);
+assert.equal(ledger(midway),oneOfThree);
 assert.equal(sql(`SELECT count(*) FROM refunds WHERE cancel_player='${player}'`),'0');
 assert.equal(sql(`SELECT count(*) FROM payments p JOIN disputes d ON d.payment_id=p.id
   WHERE p.id='${bank.paymentId}' AND player<>'${player}'`),'1');
 assert.equal(ledger(first),'partly_refunded|30000|reversed|25500');
-console.log('Passed cancellations, reviews, abuse limits, release, disputes, replay, export and closure.');
+console.log('Passed cancellations, reviews, abuse limits, release, timed packs, delivered feedback, disputes, replay, export and closure.');

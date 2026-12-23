@@ -4,6 +4,7 @@ use sqlx::{PgPool, Postgres, QueryBuilder};
 
 #[path = "offers.rs"]
 mod offers;
+pub(crate) use offers::start_expiry_worker;
 
 type Fail = (u16, &'static str);
 type Res = Result<Value, Fail>;
@@ -13,10 +14,32 @@ const HOUR: i64 = 3600;
 const REVIEW_WINDOW: i64 = 14 * 86_400;
 const HORIZON: i64 = 90 * 86_400;
 const MAX_PRICE: i64 = 100_000;
-const MAX_SLOTS: usize = 12;
+// Ten a day across the horizon.
+const MAX_SLOTS: usize = 900;
+// Directory cards show the next opening. The detail action returns every time.
+const CARD_SLOTS: usize = 12;
 const LIST_LIMIT: i64 = 200;
 const PAGE_SIZE: i64 = 20;
 const MAX_PAGE: i64 = 50;
+const UNAVAILABLE: Fail = (403, "This profile is unavailable.");
+const STALE: Fail = (
+    409,
+    "Profile changed. Review the latest version before saving.",
+);
+/// The revision of an account with no profile yet.
+const NEW: &str = "new";
+/// SQL digest of the fields the profile editor publishes. Only shown to the owner.
+const REVISION: &str = "encode(sha256(convert_to(jsonb_build_array(
+    game,language,specialty,bio,achievement,slots)::text,'UTF8')),'hex')";
+const NO_SHOW_WINDOW: i64 = 180 * 86_400;
+/// Public no-shows for coach_profiles p. Append the earliest decision time.
+/// Counts only a player's own booking, upheld by an independent staff member.
+/// Several upheld reports on one booking count once.
+const NO_SHOWS: &str =
+    "SELECT count(DISTINCT n.request_id) FROM reports n JOIN coach_requests b ON b.id=n.request_id
+    AND b.coach_id=n.target AND b.player_id=n.reporter
+    WHERE n.target=p.account_id AND n.reason='no_show' AND n.outcome='upheld'
+    AND n.independently_reviewed AND n.resolved_at >= ";
 
 pub async fn handle(
     db: &PgPool,
@@ -36,7 +59,16 @@ pub async fn handle(
         "notices" | "notices_seen" => notices(db, auth()?.0, action, now).await,
         "request" => offers::request(db, auth()?.0, input, now).await,
         "respond" | "unit" => offers::advance(db, auth()?.0, action, input, now).await,
-        "offer" | "offer_pause" | "offer_delete" | "pro_apply" => {
+        "pro_apply" => {
+            let (me, name) = auth()?;
+            // A different tab may have switched accounts since the proof was typed.
+            // Older clients omit the name.
+            if input.get("username").is_some_and(|v| v != name) {
+                return Err(crate::accounts::SIGN_IN);
+            }
+            offers::manage(db, me, action, input, now).await
+        }
+        "offer" | "offer_pause" | "offer_delete" => {
             offers::manage(db, auth()?.0, action, input, now).await
         }
         "deliveries" => offers::deliveries(db, auth()?.0, input).await,
@@ -106,18 +138,40 @@ async fn waitlist(db: &PgPool, me: &str, op: &str, v: &Value, now: i64) -> Res {
         .await
         .map_err(fail)?;
     let missing = (404, "That coach isn't available.");
-    sqlx::query(
-        "SELECT p.account_id FROM coach_profiles p JOIN account_users u ON u.id=p.account_id
-        WHERE p.account_id=$1 AND p.status='approved' AND u.suspended_at IS NULL
-        AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=$1 AND blocked=$2)
-        AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=$2 AND blocked=$1) FOR UPDATE OF p",
+    // Lock both accounts in a stable order before the profile, as account
+    // closure does. The insert's foreign keys would otherwise lock them last.
+    let live = sqlx::query(
+        "SELECT id FROM account_users WHERE id IN ($1,$2)
+        AND suspended_at IS NULL ORDER BY id LIMIT 2 FOR SHARE",
     )
     .bind(coach)
     .bind(me)
-    .fetch_optional(&mut *tx)
+    .fetch_all(&mut *tx)
     .await
-    .map_err(fail)?
-    .ok_or(missing)?;
+    .map_err(fail)?;
+    if live.len() != 2 {
+        return Err(missing);
+    }
+    // A block may commit while we wait for this profile. Check the pair in
+    // a fresh snapshot after taking the same lock as the block trigger.
+    sqlx::query("SELECT account_id FROM coach_profiles WHERE account_id=$1 AND status='approved' FOR UPDATE")
+        .bind(coach)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(fail)?
+        .ok_or(missing)?;
+    let blocked: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM blocks WHERE blocker=$1 AND blocked=$2)
+        OR EXISTS (SELECT 1 FROM blocks WHERE blocker=$2 AND blocked=$1)",
+    )
+    .bind(coach)
+    .bind(me)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(fail)?;
+    if blocked {
+        return Err(missing);
+    }
     let a = rules::availability(&mut tx, &[coach], Some(me), now)
         .await?
         .remove(coach)
@@ -215,6 +269,7 @@ struct Listing {
     price: i64,
     pro: bool,
     offer_game: String,
+    units: i32,
     #[serde(rename = "reviewCount")]
     review_count: i64,
     #[serde(rename = "unitsCompleted")]
@@ -263,11 +318,10 @@ fn directory_query<'a>(
     };
     let mut q=QueryBuilder::new(format!(
         "SELECT p.account_id AS id,p.username AS tag,u.verified,p.game,p.language,
-         p.specialty,p.bio,p.achievement,p.pro_status='approved' AS pro,o.price,o.game AS offer_game,
+         p.specialty,p.bio,p.achievement,p.pro_status='approved' AS pro,o.price,o.game AS offer_game,o.units,
          p.review_count,p.rating_sum,p.units_completed,{sort} AS updated,
-         (SELECT count(*) FROM reports WHERE target=p.account_id AND reason='no_show'
-          AND outcome='upheld' AND resolved_at >= "));
-    q.push_bind(now - 180 * 86400).push(
+         ({NO_SHOWS}"));
+    q.push_bind(now - NO_SHOW_WINDOW).push(
         ") AS no_shows
         FROM coach_profiles p JOIN account_users u ON u.id=p.account_id AND u.suspended_at IS NULL",
     );
@@ -277,7 +331,7 @@ fn directory_query<'a>(
     if by_price {
         q.push(" JOIN offers o ON o.seller=p.account_id WHERE p.status='approved' AND o.active AND o.id=(SELECT f.id");
     } else {
-        q.push(" CROSS JOIN LATERAL (SELECT f.price,f.game");
+        q.push(" CROSS JOIN LATERAL (SELECT f.price,f.game,f.units");
     }
     q.push(
         " FROM offers f JOIN games g ON g.slug=f.game AND g.active
@@ -378,8 +432,10 @@ async fn browse(db: &PgPool, input: &Value, now: i64, viewer: Option<&str>) -> R
         let mut conn = db.acquire().await.map_err(fail)?;
         let mut calendar = rules::availability(&mut conn, &ids, viewer, now).await?;
         for card in cards {
-            if let Some(a) = calendar.remove(card["id"].as_str().unwrap_or_default()) {
+            if let Some(mut a) = calendar.remove(card["id"].as_str().unwrap_or_default()) {
                 card["fullyBooked"] = json!(a.fully_booked());
+                a.slots.truncate(CARD_SLOTS);
+                a.full_slots.truncate(CARD_SLOTS);
                 card["slots"] = json!(a.slots);
                 card["fullSlots"] = json!(a.full_slots);
             }
@@ -400,10 +456,9 @@ async fn detail(db: &PgPool, input: &Value, viewer: Option<&str>, now: i64) -> R
         .transpose()?
         .unwrap_or((i64::MAX, String::new()));
     reveal_due(db, now, 32).await.map_err(fail)?;
-    let (sum,count,units,no_shows,mut reviews,items):(i64,i64,i64,i64,Vec<Value>,Vec<Value>) = sqlx::query_as(
+    let (sum,count,units,no_shows,mut reviews,items):(i64,i64,i64,i64,Vec<Value>,Vec<Value>) = sqlx::query_as(&format!(
         "SELECT p.rating_sum, p.review_count,p.units_completed,
-         (SELECT count(*) FROM reports WHERE target=p.account_id AND reason='no_show'
-          AND outcome='upheld' AND resolved_at >= $5), ARRAY(
+         ({NO_SHOWS}$5), ARRAY(
              SELECT jsonb_build_object('tag', u.username, 'rating', r.rating, 'text', r.text,
                  'created',r.created,'id',r.request_id)
              FROM reviews r JOIN account_users u ON u.id = r.player
@@ -416,8 +471,8 @@ async fn detail(db: &PgPool, input: &Value, viewer: Option<&str>, now: i64) -> R
          AND EXISTS (SELECT 1 FROM account_users WHERE id=p.account_id AND suspended_at IS NULL)
          AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker = $2 AND blocked = p.account_id)
          AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocked = $2 AND blocker = p.account_id) LIMIT 1",
-    )
-    .bind(coach).bind(viewer).bind(created).bind(id).bind(now-180*86400)
+    ))
+    .bind(coach).bind(viewer).bind(created).bind(id).bind(now-NO_SHOW_WINDOW)
     .fetch_optional(db)
     .await
     .map_err(fail)?
@@ -578,12 +633,21 @@ pub(crate) async fn reveal_due(db: &PgPool, now: i64, limit: i64) -> Result<i64,
     .await
 }
 
-async fn mine(db: &PgPool, (me, _): (&str, &str), input: &Value, now: i64) -> Res {
+async fn mine(db: &PgPool, (me, name): (&str, &str), input: &Value, now: i64) -> Res {
     offers::expire(db, me, now).await?;
     reveal_due(db, now, 32).await.map_err(fail)?;
-    let application:Option<Value>=sqlx::query_scalar("SELECT (to_jsonb(p)-'account_id') ||
-        jsonb_build_object('id',account_id,'tag',username) FROM coach_profiles p WHERE account_id=$1")
-        .bind(me).fetch_optional(db).await.map_err(fail)?;
+    // Read the independent account badge even when no coaching profile exists.
+    let (verified, application, revision): (bool, Option<Value>, String) = sqlx::query_as(&format!(
+        "SELECT u.verified, CASE WHEN p.account_id IS NOT NULL THEN
+            (to_jsonb(p)-'account_id') || jsonb_build_object('id',p.account_id,'tag',p.username) END,
+            CASE WHEN p.account_id IS NULL THEN $2 ELSE {REVISION} END
+         FROM account_users u LEFT JOIN coach_profiles p ON p.account_id=u.id WHERE u.id=$1"
+    ))
+    .bind(me)
+    .bind(NEW)
+    .fetch_one(db)
+    .await
+    .map_err(fail)?;
     let (created, id) = if let Some(cursor) = input.get("cursor") {
         decode_cursor(cursor)?
     } else {
@@ -641,7 +705,17 @@ async fn mine(db: &PgPool, (me, _): (&str, &str), input: &Value, now: i64) -> Re
         None
     };
     let mut data = offers::list(db, me, input).await?;
+    // A page of requests cannot show every hold or a full day or week.
+    // Use the same bookable starts as the directory, only for the overview.
+    if input["dashboard"] == true && application.is_some() {
+        let mut conn = db.acquire().await.map_err(fail)?;
+        let available = rules::availability(&mut conn, &[me], None, now).await?;
+        data["nextOpen"] = json!(available.get(me).and_then(|a| a.slots.first()));
+    }
     data["application"] = json!(application);
+    data["accountVerified"] = json!(verified);
+    data["profileOwner"] = json!(name);
+    data["profileRevision"] = json!(revision);
     data["requests"] = json!(requests);
     data["next"] = json!(next);
     data["fees"] = offers::fees();
@@ -672,7 +746,7 @@ fn price(input: &Value, key: &str) -> Result<i64, Fail> {
 fn slots(input: &Value, now: i64) -> Result<Vec<i64>, Fail> {
     let bad = (
         400,
-        "Pick up to 12 future start times on the minute, at least an hour apart, within 90 days.",
+        "Pick up to 900 future start times on the minute, at least an hour apart, within 90 days.",
     );
     let raw = input["slots"].as_array().ok_or(bad)?;
     let mut slots = raw
@@ -692,7 +766,50 @@ fn slots(input: &Value, now: i64) -> Result<Vec<i64>, Fail> {
     Ok(slots)
 }
 
+/// Optional for older clients: "new" or a digest returned by `mine`.
+fn revision(input: &Value) -> Result<Option<&str>, Fail> {
+    match input.get("profileRevision") {
+        None => Ok(None),
+        Some(Value::String(r))
+            if r == NEW
+                || (r.len() == 64 && r.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))) =>
+        {
+            Ok(Some(r))
+        }
+        _ => Err((400, "Refresh your profile and try again.")),
+    }
+}
+
+/// Holds the account and any profile until commit, so the revision can't change
+/// before the write. The account lock also blocks a concurrent first save.
+async fn lock_revision(tx: &mut sqlx::Transaction<'_, Postgres>, me: &str) -> Result<String, Fail> {
+    sqlx::query(
+        "SELECT 1 FROM account_users WHERE id=$1 AND suspended_at IS NULL FOR NO KEY UPDATE",
+    )
+    .bind(me)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(fail)?
+    .ok_or(UNAVAILABLE)?;
+    let profile: Option<(bool, String)> = sqlx::query_as(&format!(
+        "SELECT status='approved',{REVISION} FROM coach_profiles WHERE account_id=$1 FOR UPDATE"
+    ))
+    .bind(me)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(fail)?;
+    match profile {
+        None => Ok(NEW.into()),
+        Some((true, current)) => Ok(current),
+        Some((false, _)) => Err(UNAVAILABLE),
+    }
+}
+
 async fn apply(db: &PgPool, (me, name): (&str, &str), input: &Value, now: i64) -> Res {
+    // A different tab may have replaced the session since the form opened.
+    if input.get("username").is_some_and(|v| v != name) {
+        return Err(crate::accounts::SIGN_IN);
+    }
     let game = text(input, "game", 40, "Enter a game (up to 40 characters).")?;
     let language = text(
         input,
@@ -719,7 +836,30 @@ async fn apply(db: &PgPool, (me, name): (&str, &str), input: &Value, now: i64) -
         "-"
     };
     let slots = slots(input, now)?;
+    let expected = revision(input)?;
     let mut tx = db.begin().await.map_err(fail)?;
+    if let Some(expected) = expected {
+        let current = lock_revision(&mut tx, me).await?;
+        if current != expected {
+            // A retry after a lost response already matches what is saved.
+            let draft: String = sqlx::query_scalar(&format!(
+                "SELECT {REVISION} FROM (SELECT $1::text AS game,$2::text AS language,
+                $3::text AS specialty,$4::text AS bio,$5::text AS achievement,$6::bigint[] AS slots) d"
+            ))
+            .bind(game)
+            .bind(language)
+            .bind(specialty)
+            .bind(bio)
+            .bind(achievement)
+            .bind(&slots)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(fail)?;
+            if current != draft {
+                return Err(STALE);
+            }
+        }
+    }
     let saved: Option<String> = sqlx::query_scalar("INSERT INTO coach_profiles
         (account_id,username,game,language,specialty,bio,achievement,evidence,solo,team,slots,status,updated)
         SELECT $1,$2,$3,$4,$5,$6,$7,$8,0,0,$9,
@@ -733,7 +873,7 @@ async fn apply(db: &PgPool, (me, name): (&str, &str), input: &Value, now: i64) -
         .bind(me).bind(name).bind(game).bind(language).bind(specialty).bind(bio).bind(achievement).bind(evidence)
         .bind(slots).bind(now).fetch_optional(&mut *tx).await.map_err(fail)?;
     let Some(status) = saved else {
-        return Err((403, "This profile is unavailable."));
+        return Err(UNAVAILABLE);
     };
     // Older clients create a first pair of single sessions with their profile.
     if input.get("solo").is_some() || input.get("team").is_some() {
@@ -754,6 +894,46 @@ async fn apply(db: &PgPool, (me, name): (&str, &str), input: &Value, now: i64) -
     }
     tx.commit().await.map_err(fail)?;
     Ok(json!({"status":status}))
+}
+
+/// Replaces an approved seller's start times and nothing else. Bookings live in
+/// reserved_slots, and the listing_opened trigger (0021) alerts the waitlist.
+pub(crate) async fn save_availability(
+    db: &PgPool,
+    me: &str,
+    username: &str,
+    input: &Value,
+    now: i64,
+) -> Res {
+    // A different tab may have replaced the session since the form opened.
+    if input["username"] != username {
+        return Err(crate::accounts::SIGN_IN);
+    }
+    let expected = revision(input)?;
+    let slots = slots(input, now)?;
+    let mut tx = db.begin().await.map_err(fail)?;
+    if let Some(expected) = expected
+        && lock_revision(&mut tx, me).await? != expected
+    {
+        return Err(STALE);
+    }
+    let (saved, current): (Vec<i64>, String) = sqlx::query_as(&format!(
+        "UPDATE coach_profiles SET slots=$2 WHERE account_id=$1 AND status='approved'
+        AND EXISTS (SELECT 1 FROM account_users WHERE id=$1 AND suspended_at IS NULL FOR SHARE)
+        RETURNING slots,{REVISION}"
+    ))
+    .bind(me)
+    .bind(slots)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(fail)?
+    .ok_or(UNAVAILABLE)?;
+    tx.commit().await.map_err(fail)?;
+    let mut data = json!({"ok":true,"slots":saved});
+    if expected.is_some() {
+        data["profileRevision"] = json!(current);
+    }
+    Ok(data)
 }
 
 #[cfg(test)]
@@ -798,6 +978,7 @@ mod tests {
             price: 100,
             pro: false,
             offer_game: "other".into(),
+            units: 1,
             review_count: 12,
             units_completed: 5,
             no_shows: 0,
@@ -909,11 +1090,93 @@ mod tests {
         let ok = slots(&with(json!([H + 2 * HOUR + 1800, H + 1800])), NOW).unwrap();
         assert_eq!(ok, vec![H + 1800, H + 2 * HOUR + 1800]);
         assert!(slots(&with(json!([H + HOUR, H])), NOW).is_ok());
+        assert_eq!(slots(&with(json!([])), NOW), Ok(vec![]));
+        assert!(slots(&with(json!([NOW + HORIZON])), NOW).is_ok());
+    }
+
+    #[test]
+    fn accepts_ten_slots_a_day_across_the_horizon() {
+        let mut times: Vec<i64> = (0..90)
+            .flat_map(|day| (0..10).map(move |i| H + day * 86_400 + i * HOUR))
+            .collect();
+        assert_eq!(times.len(), MAX_SLOTS);
+        let reversed: Vec<i64> = times.iter().rev().copied().collect();
+        assert_eq!(slots(&with(json!(reversed)), NOW).unwrap(), times);
+        // One more valid time is over the total, even though its day has room.
+        times.push(H + 10 * HOUR);
+        assert_eq!(slots(&with(json!(times)), NOW).unwrap_err().0, 400);
+    }
+
+    #[tokio::test]
+    async fn stale_or_invalid_availability_fails_before_queries() {
+        let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+        for username in [json!(null), json!("nova"), json!("@Nova"), json!(1)] {
+            let input = json!({"username":username,"slots":[H]});
+            assert_eq!(
+                save_availability(&db, "id", "Nova", &input, NOW).await,
+                Err(crate::accounts::SIGN_IN)
+            );
+        }
+        for times in [json!(null), json!([NOW]), json!([H, H + 1800])] {
+            let input = json!({"username":"Nova","slots":times});
+            let error = save_availability(&db, "id", "Nova", &input, NOW)
+                .await
+                .unwrap_err();
+            assert_eq!(error.0, 400);
+        }
+    }
+
+    #[tokio::test]
+    async fn stale_profile_owner_or_malformed_revision_fails_before_queries() {
+        let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+        let mut input = json!({"game":"A","language":"B","specialty":"C","bio":"D",
+            "achievement":"E","slots":[H]});
+        for username in [json!(null), json!("nova"), json!("Other"), json!(1)] {
+            input["username"] = username;
+            assert_eq!(
+                apply(&db, ("id", "Nova"), &input, NOW).await,
+                Err(crate::accounts::SIGN_IN)
+            );
+        }
+        input["username"] = json!("Nova");
+        for bad in [json!(null), json!(1), json!(""), json!("A".repeat(64))] {
+            input["profileRevision"] = bad;
+            let error = apply(&db, ("id", "Nova"), &input, NOW).await.unwrap_err();
+            assert_eq!(error.0, 400);
+            let error = save_availability(&db, "id", "Nova", &input, NOW)
+                .await
+                .unwrap_err();
+            assert_eq!(error.0, 400);
+        }
+        for good in ["new".to_owned(), "0a".repeat(32)] {
+            assert_eq!(
+                revision(&json!({"profileRevision":good})),
+                Ok(Some(good.as_str()))
+            );
+        }
+        assert_eq!(revision(&json!({})), Ok(None));
+    }
+
+    #[tokio::test]
+    async fn stale_pro_applicant_fails_before_queries() {
+        let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+        let me = Some(("id", "Nova"));
+        for username in [json!(null), json!("nova"), json!("Other"), json!(1)] {
+            let input = json!({"username":username,"proof":"Top 500"});
+            assert_eq!(
+                handle(&db, "pro_apply", me, &input, NOW).await,
+                Err(crate::accounts::SIGN_IN)
+            );
+        }
+        // The exact name, or none from an older client, reaches the proof check.
+        for input in [json!({"username":"Nova","proof":" "}), json!({"proof":" "})] {
+            let error = handle(&db, "pro_apply", me, &input, NOW).await.unwrap_err();
+            assert_eq!(error.0, 400);
+        }
     }
 
     #[test]
     fn rejects_bad_slots() {
-        let thirteen: Vec<i64> = (0..13).map(|i| H + i * HOUR).collect();
         for bad in [
             json!([H + 30]),
             json!([NOW - MINUTE]),
@@ -921,7 +1184,6 @@ mod tests {
             json!([H, H]),
             json!([H, H + 1800]),
             json!([H, H + HOUR - MINUTE]),
-            json!(thirteen),
             json!([H as f64 + 0.5]),
             json!(["soon"]),
             json!(H),

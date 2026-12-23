@@ -2,6 +2,7 @@
 # real flows as those roles, backup, restore, compare. Run after cargo build (debug) with
 # PostgreSQL 18 client and server tools installed. Uses its own temporary cluster on
 # 127.0.0.1:55490 with random passwords that are never printed, then deletes it.
+param([ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$BuildFolder)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $bin = Join-Path $env:ProgramFiles 'PostgreSQL\18\bin'
@@ -9,6 +10,8 @@ $env:PATH = "$bin;$env:PATH"
 $work = Join-Path ([IO.Path]::GetTempPath()) ('aegis-drill-' + [guid]::NewGuid().ToString('N'))
 $port = '55490'
 $exe = "$root\target\debug\aegis.exe"
+if ($BuildFolder) { $exe = "$root\target\$BuildFolder\debug\aegis.exe" }
+$env:AEGIS_TEST_BIN=$exe
 if (Test-Path $work) { throw 'Old drill directory exists.' }
 New-Item -ItemType Directory $work | Out-Null
 $pw = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
@@ -92,6 +95,9 @@ try {
     Expect-Denied drill_app 'UPDATE reviews SET rating = 5'
     Expect-Denied drill_app 'DELETE FROM account_users'
     Expect-Denied drill_app 'UPDATE payments SET total = 0'
+    Expect-Denied drill_app 'UPDATE payments SET checkout_terms = NULL'
+    Expect-Denied drill_app 'UPDATE payments SET invoice_issuer = NULL'
+    Expect-Denied drill_app "UPDATE payout_accounts SET checkout_env = 'test'"
     Expect-Denied drill_app 'UPDATE payments SET coach_share = 1'
     Expect-Denied drill_app 'DELETE FROM transfers'
     Expect-Denied drill_app "UPDATE payout_accounts SET account_id = 'x'"
@@ -195,6 +201,12 @@ try {
     if (Test-Path "$work\data\PG_VERSION") { & pg_ctl -D "$work\data" -m fast -w stop *> $null }
     Remove-Item Env:PGPASSWORD, Env:DATABASE_URL, Env:AEGIS_APP_PASSWORD -ErrorAction SilentlyContinue
     Start-Sleep 1
-    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    $resolved=(Resolve-Path -LiteralPath $work).Path
+    if ((Split-Path -Parent $resolved) -ne [IO.Path]::GetTempPath().TrimEnd('\') -or
+        (Split-Path -Leaf $resolved) -notmatch '^aegis-drill-[0-9a-f]{32}$' -or
+        ((Get-Item -LiteralPath $resolved).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Unexpected drill directory. Refusing cleanup.'
+    }
+    Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction SilentlyContinue
     if (Test-Path $work) { Write-Output 'WARNING: drill directory not removed' } else { Write-Output 'drill cluster removed' }
 }

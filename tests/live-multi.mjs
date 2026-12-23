@@ -7,7 +7,7 @@ import {once} from 'node:events';
 
 assert.match(new URL(process.env.DATABASE_URL).pathname,/^\/aegis_check_[a-f0-9]{32}$/);
 const [A,B]=['http://127.0.0.1:4198','http://127.0.0.1:4196'];
-const admin=(op,name)=>execFileSync('target/debug/aegis.exe',[op,name],{stdio:'pipe'});
+const admin=(op,name)=>execFileSync(process.env.AEGIS_TEST_BIN ?? 'target/debug/aegis.exe',[op,name],{stdio:'pipe'});
 
 function client(base) {
   let cookie='';

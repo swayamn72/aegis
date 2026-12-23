@@ -7,8 +7,16 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 type Result<T> = std::result::Result<T, (u16, &'static str)>;
 
-fn cancellation(seller: bool, slot: Option<i64>, done: i32, at: i64) -> Event {
-    if done > 0 {
+// Submitted feedback is delivered work, whether or not the player confirms it.
+fn delivered(done: i32, unconfirmed: bool, total: i32) -> i32 {
+    total.min(done + i32::from(unconfirmed))
+}
+
+fn cancellation(seller: bool, slot: Option<i64>, done: i32, total: i32, at: i64) -> Event {
+    if done >= total {
+        // Only an account closure gets here. Nothing is left to refund.
+        Event::Completed
+    } else if done > 0 {
         Event::PartlyDelivered
     } else if seller {
         Event::CoachCancel
@@ -52,14 +60,21 @@ fn amounts(event: Event, b: Booking) -> (i64, i64) {
 }
 
 pub fn quote(row: &Value, at: i64) -> Option<Value> {
-    let done = row["units_done"].as_i64()? as i32;
     let total = row["units_total"].as_i64()? as i32;
+    let done = delivered(
+        row["units_done"].as_i64()? as i32,
+        !row["feedback"].is_null(),
+        total,
+    );
     let slot = row["slot"].as_i64();
-    let session = row["offer_kind"] == "session";
-    if row["status"] != "accepted" || done >= total || (session && slot.is_none_or(|s| s <= at)) {
+    let session = row["offer_kind"] == "session" || row["timedAtCheckout"] == true;
+    if row["status"] != "accepted"
+        || done >= total
+        || (session && slot.map_or(total == 1, |s| s <= at))
+    {
         return None;
     }
-    let event = cancellation(row["incoming"] == true, slot, done, at);
+    let event = cancellation(row["incoming"] == true, slot, done, total, at);
     let booking = Booking {
         split: money::split(row["price"].as_i64()?),
         units_done: done,
@@ -68,7 +83,7 @@ pub fn quote(row: &Value, at: i64) -> Option<Value> {
     Some(json!({"reason":reason(event),"amount":amounts(event,booking).0}))
 }
 
-#[derive(sqlx::FromRow)]
+#[derive(sqlx::FromRow, Default)]
 struct Order {
     id: String,
     player: String,
@@ -87,20 +102,36 @@ struct Order {
     report_decision: Option<String>,
     closure: Option<String>,
     refunded: i64,
+    unconfirmed: bool,
+    problem_deadline: Option<i64>,
+    ruled: bool,
 }
 
 async fn order(conn: &mut PgConnection, id: &str) -> Result<Order> {
     // After retention a chargeback can still refer to a detached ledger row.
     sqlx::query("SELECT id FROM coach_requests WHERE id=(SELECT request_id FROM payments WHERE id=$1) FOR UPDATE")
         .bind(id).execute(&mut *conn).await.map_err(db_error)?;
-    sqlx::query_as("SELECT p.id,p.player,p.coach,p.request_id,p.price,p.total,p.coach_share,
+    // Closing an account erases the feedback text. seller_done still records it.
+    let mut r: Order = sqlx::query_as(
+        "SELECT p.id,p.player,p.coach,p.request_id,p.price,p.total,p.coach_share,
         p.units_total,coalesce(r.units_done,p.units_total) AS units_done,r.slot,
-        coalesce(r.offer_kind='session',true) AS session,coalesce(r.status,'archived') AS booking_status,
+        (p.slot IS NOT NULL OR coalesce(r.offer_kind='session',true)) AS session,
+        coalesce(r.status,'archived') AS booking_status,
         r.cancelled_at,p.decision,p.report_decision,p.closure,
         p.refunded+coalesce((SELECT sum(amount)::bigint FROM refunds WHERE payment_id=p.id
-            AND status='failed' AND NOT denied),0) AS refunded
-        FROM payments p LEFT JOIN coach_requests r ON r.id=p.request_id WHERE p.id=$1")
-        .bind(id).fetch_one(conn).await.map_err(db_error)
+            AND status='failed' AND NOT denied),0) AS refunded,
+        coalesce(r.offer_kind='gameplay_review' AND r.status<>'completed'
+            AND (r.feedback IS NOT NULL OR r.seller_done),false) AS unconfirmed,
+        r.problem_deadline,
+        EXISTS(SELECT 1 FROM reports WHERE request_id=p.request_id AND problem AND outcome='upheld') AS ruled
+        FROM payments p LEFT JOIN coach_requests r ON r.id=p.request_id WHERE p.id=$1",
+    )
+    .bind(id)
+    .fetch_one(conn)
+    .await
+    .map_err(db_error)?;
+    r.units_done = delivered(r.units_done, r.unconfirmed, r.units_total);
+    Ok(r)
 }
 
 impl Order {
@@ -110,6 +141,43 @@ impl Order {
             units_done: self.units_done,
             units_total: self.units_total,
         }
+    }
+
+    // Several units bought with the first hour chosen at checkout.
+    fn timed_pack(&self) -> bool {
+        self.session && self.units_total > 1
+    }
+
+    // A single timed session is presumed delivered. Everything else pays by unit.
+    fn undelivered(&self) -> bool {
+        (!self.session || self.timed_pack()) && self.units_done < self.units_total
+    }
+
+    // A transfer's saved release time never changes, and older timed packs took
+    // it from the first hour. Hold those, and cancelled orders with unconfirmed
+    // feedback, until the player can no longer report a problem.
+    fn release_at(&self, saved: i64) -> i64 {
+        if self.timed_pack() || (self.unconfirmed && self.booking_status == "cancelled") {
+            self.problem_deadline.unwrap_or(saved)
+        } else {
+            saved
+        }
+    }
+
+    fn due(&self, saved: i64, at: i64) -> bool {
+        at >= self.release_at(saved)
+            || (!self.session && self.booking_status == "completed")
+            || (!self.unconfirmed && self.booking_status == "cancelled")
+    }
+
+    // Timed packs used to settle in full after the first hour. Price any that
+    // never paid out again, unless staff chose that outcome.
+    fn settled_early(&self, transfer: &str) -> bool {
+        self.timed_pack()
+            && self.undelivered()
+            && !self.ruled
+            && self.decision.as_deref() == Some("completed")
+            && matches!(transfer, "held" | "partly_reversed")
     }
 
     async fn record(
@@ -179,11 +247,11 @@ pub async fn cancel(
     if r.decision.as_deref().is_some_and(|s| s != "dismissed")
         || r.report_decision.is_some()
         || r.units_done >= r.units_total
-        || (r.session && r.slot.is_none_or(|slot| slot <= at))
+        || (r.session && r.slot.map_or(r.units_total == 1, |slot| slot <= at))
     {
         return Err((409, "This booking can no longer be cancelled."));
     }
-    let event = cancellation(seller, r.slot, r.units_done, at);
+    let event = cancellation(seller, r.slot, r.units_done, r.units_total, at);
     if v.get("cancelReason").is_some_and(|s| s != reason(event)) {
         return Err((
             409,
@@ -288,9 +356,7 @@ async fn claim(db: &PgPool, id: &str, at: i64) -> Result<Option<Step>> {
     let r = order(&mut tx, id).await?;
     let mut wake = None;
     let mut recovery = false;
-    let due = at >= s.release_after
-        || (!r.session && r.booking_status == "completed")
-        || r.booking_status == "cancelled";
+    let due = r.due(s.release_after, at);
     let next = if ((s.disputed || s.review) && !s.lost) || s.needs_recovery {
         None
     } else {
@@ -301,8 +367,7 @@ async fn claim(db: &PgPool, id: &str, at: i64) -> Result<Option<Step>> {
                 if choice == "dismissed"
                     && due
                     && !s.open_report
-                    && !r.session
-                    && r.units_done < r.units_total
+                    && r.undelivered()
                     && r.decision.is_none()
                 {
                     Event::PartlyDelivered
@@ -315,10 +380,15 @@ async fn claim(db: &PgPool, id: &str, at: i64) -> Result<Option<Step>> {
                 side == "coach",
                 r.slot,
                 r.units_done,
+                r.units_total,
                 r.cancelled_at.unwrap_or(at),
             ))
-        } else if due && !s.open_report && r.decision.as_deref().is_none_or(|v| v == "dismissed") {
-            Some(if !r.session && r.units_done < r.units_total {
+        } else if due
+            && !s.open_report
+            && (r.decision.as_deref().is_none_or(|v| v == "dismissed")
+                || r.settled_early(&s.transfer))
+        {
+            Some(if r.undelivered() {
                 Event::PartlyDelivered
             } else {
                 Event::Completed
@@ -377,7 +447,7 @@ async fn claim(db: &PgPool, id: &str, at: i64) -> Result<Option<Step>> {
             }))
         } else {
             if !due && matches!(s.transfer.as_str(), "held" | "partly_reversed") {
-                wake = Some(s.release_after);
+                wake = Some(r.release_at(s.release_after));
             }
             None
         }
@@ -551,8 +621,10 @@ mod tests {
             (true, None, 0, CoachCancel),
             (true, Some(30), 0, CoachCancel),
             (true, Some(30), 1, PartlyDelivered),
+            (false, None, 3, Completed),
+            (true, None, 3, Completed),
         ] {
-            assert_eq!(cancellation(seller, slot, done, 10), expected);
+            assert_eq!(cancellation(seller, slot, done, 3, 10), expected);
         }
         for (choice, done, expected) in [
             ("full", 1, ReportUpheld),
@@ -584,6 +656,73 @@ mod tests {
             assert_eq!(split.coach_share - reversed, o.coach_share);
             assert_eq!(refund + o.coach_share + o.aegis_keeps, split.total);
         }
+    }
+
+    #[test]
+    fn delivered_feedback_is_never_quoted_as_unused() {
+        let row = |total: i64, feedback: Value| {
+            json!({"status":"accepted","offer_kind":"gameplay_review","slot":null,"price":300,
+                "units_done":0,"units_total":total,"feedback":feedback})
+        };
+        assert_eq!(
+            quote(&row(1, Value::Null), 10),
+            Some(json!({"reason":"player_cancel_early","amount":30000}))
+        );
+        assert_eq!(quote(&row(1, json!("Nice aim")), 10), None);
+        assert_eq!(
+            quote(&row(3, json!("Nice aim")), 10),
+            Some(json!({"reason":"partly_delivered","amount":21000}))
+        );
+        assert_eq!(delivered(1, true, 3), 2);
+        assert_eq!(delivered(3, true, 3), 3);
+    }
+
+    #[test]
+    fn timed_packs_wait_for_the_report_window() {
+        let mut r = Order {
+            session: true,
+            units_total: 3,
+            units_done: 1,
+            booking_status: "accepted".into(),
+            problem_deadline: Some(100),
+            ..Order::default()
+        };
+        // The first hour's release time has passed, but the order is still open.
+        assert_eq!(r.release_at(5), 100);
+        assert!(r.undelivered() && !r.due(5, 99) && r.due(5, 100));
+        r.booking_status = "completed".into();
+        r.units_done = 3;
+        assert!(!r.undelivered() && !r.due(500, 99) && r.due(500, 100));
+
+        // Only an automatic full settlement that never paid out is priced again.
+        r.units_done = 1;
+        r.decision = Some("completed".into());
+        assert!(r.settled_early("held"));
+        assert!(!r.settled_early("released"));
+        r.ruled = true;
+        assert!(!r.settled_early("held"));
+
+        // One timed session keeps its own release time and presumed delivery.
+        r.units_total = 1;
+        r.units_done = 0;
+        assert_eq!(r.release_at(5), 5);
+        assert!(!r.undelivered() && r.due(5, 5));
+    }
+
+    #[test]
+    fn unconfirmed_feedback_can_be_reported_after_cancelling() {
+        let mut r = Order {
+            units_total: 3,
+            units_done: 1,
+            booking_status: "cancelled".into(),
+            problem_deadline: Some(100),
+            ..Order::default()
+        };
+        assert!(r.due(500, 10));
+        r.unconfirmed = true;
+        assert!(!r.due(500, 99) && r.due(500, 100));
+        r.booking_status = "expired".into();
+        assert!(!r.due(500, 499) && r.due(500, 500));
     }
 
     #[test]

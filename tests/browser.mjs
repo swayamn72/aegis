@@ -1,13 +1,15 @@
 // Run against an already started local instance. Uses isolated browser cookies.
 import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
-const browser=await chromium.launch();
+import {carbonLayout} from './carbon-layout.mjs';
+const browser=await chromium.launch({channel:process.env.AEGIS_UI_CHANNEL});
+const base=process.env.AEGIS_PORT==='4198'?'http://127.0.0.1:4198':(process.env.AEGIS_UI_BASE??'http://127.0.0.1:4173');
 const errors=[];
 async function player(tag,goal) {
-  const p=await browser.newPage({viewport:{width:393,height:800},reducedMotion:'reduce'});
+  const p=await browser.newPage({viewport:{width:393,height:800},reducedMotion:'reduce',deviceScaleFactor:process.env.AEGIS_UI_SHOTS?2:1});
   p.on('pageerror',err=>errors.push(err.message));
   p.setDefaultTimeout(7000);
-  await p.goto('http://127.0.0.1:4173/');
+  await p.goto(base+'/?training');
   for (const [index,value] of [goal,'focused','evening'].entries()) {
     await p.waitForSelector('#choices input[value='+value+']');
     assert.equal(await p.innerText('#step'),'Step '+(index+1)+' of 4');
@@ -58,6 +60,21 @@ try {
   };
   await layouts();
   assert.equal(await p.locator('#goals button[data-goal]').count(),4);
+  const warmup=p.locator('[data-home-task=warmup]');
+  await p.route('**/api/training',route=>route.abort(),{times:1});
+  await warmup.click();
+  await p.locator('#notice',{hasText:'Reconnect'}).waitFor();
+  assert.equal(await warmup.getAttribute('aria-pressed'),'false');
+  await warmup.press('Space');
+  await p.waitForSelector('[data-home-task=warmup][aria-pressed=true]');
+  await p.reload();
+  await p.waitForSelector('[data-home-task=warmup][aria-pressed=true]');
+  await carbonLayout(p,p.locator('#discovery'),'39-Training',{focus:p.locator('#home')});
+  await click('#plan-shortcut');
+  await p.locator('#sheet input[name=minutes]').waitFor();
+  await p.keyboard.press('Escape');
+  await warmup.click();
+  await p.waitForSelector('[data-home-task=warmup][aria-pressed=false]');
   await click('#next-action-button');
   await p.waitForSelector('nav [data-view=week][aria-current]');
   await layouts();
@@ -71,6 +88,19 @@ try {
   await submit();
   await click('#weekly-note button');
   await p.waitForSelector('#weekly-note button[aria-pressed=true]');
+  // A slow save must not close a sheet opened after its own was dismissed.
+  let release;
+  const held=new Promise(resolve=>{release=resolve;});
+  await p.route('**/api/training',async route=>{await held;await route.continue();},{times:1});
+  await click('#edit-plan');
+  await click('#sheet form button');
+  await p.keyboard.press('Escape');
+  await click('#edit-week');
+  release();
+  await p.waitForFunction(()=>document.querySelector('#training-save').textContent==='Saved');
+  assert(await p.isVisible('#sheet input[name=goal]'));
+  await p.keyboard.press('Escape');
+  await p.waitForSelector('#sheet',{state:'hidden'});
   await click('nav [data-view=chat]');
   await layouts();
   assert.equal(await p.locator('#prompts button').count(),4);
@@ -113,6 +143,10 @@ try {
   await click('#next-action-button');
   await click('#sheet .primary');
   await p.waitForSelector('#assignments .assignment.done');
+  await click('#assignments .assignment');
+  await p.locator('#sheet .remove').dblclick();
+  assert.equal(await p.innerText('#sheet .remove'),'Confirm removal');
+  await p.keyboard.press('Escape');
   await p.reload();
   await p.waitForSelector('#welcome');
   await click('nav [data-view=week]');
@@ -130,7 +164,7 @@ try {
   await p.waitForSelector('#welcome');
   // Headless Chromium can enforce an OS-level notification block.
   await p.evaluate(()=>Object.defineProperty(window,'Notification',{value:class {static permission='granted';}}));
-  await click('#alerts');
+  await click('#reminder-shortcut');
   await click('#sheet form input[type=checkbox]');
   await submit();
   await p.waitForSelector('#alerts.active');
@@ -147,7 +181,7 @@ try {
     if (action==='logout') signedIn=false;
     const responses={
       me:signedIn?{username:'SkyRunner',adult:true}:null, mine:{requests:[request]},
-      browse:{coaches:[]}, recovery_status:{remaining:1}, devices:{devices:[]}, logout:{},
+      games:{games:[]}, browse:{coaches:[]}, recovery_status:{remaining:1}, devices:{devices:[]}, logout:{},
     };
     return route.fulfill({contentType:'application/json',body:JSON.stringify(action in responses?responses[action]:{})});
   });
@@ -155,16 +189,16 @@ try {
   await p.waitForFunction(()=>document.querySelector('#next-title').textContent==='Session with Nova');
   await click('#next-action-button');
   await p.waitForSelector('#market #coach-request-sample');
-  await click('#profile');
-  await click('#manage-account');
-  await p.waitForSelector('#market .account-safety');
-  await click('#profile');
-  await click('#sign-out');
-  await p.locator('#market .market-bar').getByText('Sign in',{exact:true}).waitFor();
+  // Training keeps its own directory header after exiting My bookings.
+  await click('#market .mb-back');
+  await click('#market .market-bar .market-account');
+  await p.locator('.carbon-account').getByRole('button',{name:'Sign out',exact:true}).click();
+  await p.waitForFunction(()=>!document.querySelector('.carbon-account'));
   assert.equal(signedIn,false);
-  await click('#profile');
-  await click('#manage-account');
-  await p.waitForSelector('#market input[name=username]');
+  await p.goto(base+'/?training');
+  await p.locator('.training-return').click();
+  await p.locator('#explore .xp-nav').waitFor();
+  assert.ok(!new URL(p.url()).searchParams.has('training'));
   assert.deepEqual(errors,[]);
   console.log('Passed onboarding, planning, week, homework, chat limits, persistence and reminder toggle.');
 } finally {await browser.close();}

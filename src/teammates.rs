@@ -7,7 +7,7 @@ type Fail = (u16, &'static str);
 type Res = Result<Value, Fail>;
 const DB_ERROR: Fail = (503, "Service temporarily unavailable.");
 const DAY: i64 = 86400;
-const EXPIRY: i64 = 14 * DAY;
+pub(crate) const EXPIRY: i64 = 14 * DAY;
 
 pub async fn games(db: &PgPool) -> Res {
     let rows: Vec<Value> = sqlx::query_scalar(
@@ -84,6 +84,57 @@ pub async fn admin(db: &PgPool, cmd: &str, args: &[String]) -> Res {
 
 const ROLES: [&str; 4] = ["entry", "support", "flex", "shotcaller"];
 const RANKS: [&str; 4] = ["new", "mid", "high", "top"];
+const LANGUAGES: &[&str] = &[
+    "English",
+    "Hindi",
+    "Bengali",
+    "Gujarati",
+    "Kannada",
+    "Malayalam",
+    "Marathi",
+    "Punjabi",
+    "Tamil",
+    "Telugu",
+    "Urdu",
+    "Arabic",
+    "Chinese",
+    "French",
+    "German",
+    "Indonesian",
+    "Japanese",
+    "Korean",
+    "Nepali",
+    "Odia",
+    "Portuguese",
+    "Russian",
+    "Spanish",
+    "Thai",
+    "Turkish",
+    "Vietnamese",
+];
+const REGIONS: &[&str] = &[
+    "South Asia",
+    "Southeast Asia",
+    "East Asia",
+    "Middle East",
+    "Europe",
+    "Africa",
+    "North America",
+    "South America",
+    "Oceania",
+];
+
+// Older clients omit these fields. An explicit null clears a saved preference.
+fn preference<'a>(input: &'a Value, key: &str, choices: &[&str]) -> Result<Option<&'a str>, Fail> {
+    match input.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if choices.contains(&s.as_str()) => Ok(Some(s)),
+        _ => Err((
+            400,
+            "Choose a listed teammate role, language and server region.",
+        )),
+    }
+}
 
 // Accept a small ASCII grammar before any browser URL parsing can rewrite
 // backslashes, dot segments, credentials, escaped hosts or default ports.
@@ -206,17 +257,27 @@ fn card(input: &Value) -> Result<Card<'_>, Fail> {
 async fn save(db: &PgPool, me: &str, input: &Value, now: i64) -> Res {
     let c = card(input)?;
     let result = sqlx::query(
-        "INSERT INTO player_cards (account_id,game,role,rank_band,times,vibe,voice,mascot,visible,updated,achievements,links)
-         SELECT $1,slug,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12 FROM games WHERE slug=$2
+        "INSERT INTO player_cards (account_id,game,role,rank_band,times,vibe,voice,mascot,visible,updated,
+             achievements,links,preferred_role,play_language,server_region)
+         SELECT $1,slug,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15 FROM games WHERE slug=$2
          AND (active OR (NOT $9 AND EXISTS (
              SELECT 1 FROM player_cards WHERE account_id=$1 AND game=$2)))
          ON CONFLICT (account_id) DO UPDATE SET game=excluded.game, role=excluded.role,
          rank_band=excluded.rank_band, times=excluded.times, vibe=excluded.vibe,
          voice=excluded.voice, mascot=excluded.mascot, visible=excluded.visible, updated=excluded.updated,
-         achievements=excluded.achievements, links=excluded.links")
+         achievements=excluded.achievements, links=excluded.links,
+         preferred_role=CASE WHEN $16 THEN excluded.preferred_role ELSE player_cards.preferred_role END,
+         play_language=CASE WHEN $17 THEN excluded.play_language ELSE player_cards.play_language END,
+         server_region=CASE WHEN $18 THEN excluded.server_region ELSE player_cards.server_region END")
         .bind(me).bind(c.game).bind(c.role).bind(c.rank_band).bind(c.times).bind(c.vibe)
         .bind(c.voice).bind(c.mascot).bind(c.visible).bind(now)
         .bind(achievements(input)?).bind(links(input)?)
+        .bind(preference(input,"preferredRole",&ROLES)?)
+        .bind(preference(input,"language",LANGUAGES)?)
+        .bind(preference(input,"region",REGIONS)?)
+        .bind(input.get("preferredRole").is_some())
+        .bind(input.get("language").is_some())
+        .bind(input.get("region").is_some())
         .execute(db).await.map_err(|_| DB_ERROR)?;
     if result.rows_affected() == 0 {
         return Err((400, "Choose an active game."));
@@ -226,9 +287,10 @@ async fn save(db: &PgPool, me: &str, input: &Value, now: i64) -> Res {
 
 async fn get(db: &PgPool, me: &str) -> Result<Value, sqlx::Error> {
     let row: Option<Value> = sqlx::query_scalar(
-        "SELECT jsonb_build_object('game',game,'role',role,'rankBand',rank_band,'times',times,
+        "SELECT jsonb_strip_nulls(jsonb_build_object('game',game,'role',role,'rankBand',rank_band,'times',times,
             'vibe',vibe,'voice',voice,'mascot',mascot,'visible',visible,
-            'achievements',achievements,'links',links)
+            'achievements',achievements,'links',links,'preferredRole',preferred_role,
+            'language',play_language,'region',server_region))
          FROM player_cards WHERE account_id=$1",
     )
     .bind(me)
@@ -252,7 +314,7 @@ async fn profile(db: &PgPool, me: &str, input: &Value, now: i64) -> Res {
          AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=u.id AND blocked=$2)
          AND (c.visible OR EXISTS (SELECT 1 FROM team_invites
              WHERE least(sender,recipient)=least($2,u.id) AND greatest(sender,recipient)=greatest($2,u.id)
-             AND status IN ('pending','accepted') AND (status='accepted' OR created >= $3))) LIMIT 1")
+             AND NOT via_public AND status IN ('pending','accepted') AND (status='accepted' OR created >= $3))) LIMIT 1")
         .bind(tag.to_ascii_lowercase()).bind(me).bind(now-EXPIRY)
         .fetch_optional(db).await.map_err(|_|DB_ERROR)?
         .ok_or((404,"This profile isn't available."))?;
@@ -293,13 +355,19 @@ struct Post<'a> {
     rank_band: &'a str,
     times: i16,
     #[serde(default)]
-    note: &'a str,
+    headline: &'a str,
+    #[serde(default)]
+    schedule: &'a str,
+    #[serde(default)]
+    note: String,
+    #[serde(default)]
+    public: bool,
 }
 
 fn post(input: &Value) -> Result<Post<'_>, Fail> {
     use serde::Deserialize;
     let bad = (400, "Choose a post type, game, roles, rank and play times.");
-    let p = Post::deserialize(input).map_err(|_| bad)?;
+    let mut p = Post::deserialize(input).map_err(|_| bad)?;
     if !kind(p.kind)
         || !slug(p.game)
         || !RANKS.contains(&p.rank_band)
@@ -312,8 +380,17 @@ fn post(input: &Value) -> Result<Post<'_>, Fail> {
     {
         return Err(bad);
     }
-    if p.note.chars().count() > 280 || p.note.contains(char::is_control) {
-        return Err((400, "Use up to 280 characters on one line."));
+    if p.headline.chars().count() > 100 || p.headline.contains(char::is_control) {
+        return Err((400, "Use a one-line headline up to 100 characters."));
+    }
+    if p.schedule.chars().count() > 80 || p.schedule.contains(char::is_control) {
+        return Err((400, "Use a one-line schedule up to 80 characters."));
+    }
+    if p.note.contains('\r') {
+        p.note = p.note.replace("\r\n", "\n");
+    }
+    if p.note.chars().count() > 2000 || p.note.chars().any(|c| c != '\n' && c.is_control()) {
+        return Err((400, "Use up to 2,000 characters with line breaks."));
     }
     Ok(p)
 }
@@ -322,10 +399,10 @@ async fn create_post(db: &PgPool, me: &str, input: &Value, now: i64) -> Res {
     let p = post(input)?;
     let id = Uuid::new_v4().to_string();
     let result = sqlx::query(
-        "INSERT INTO team_posts(id,author,kind,game,roles,rank_band,times,note,created,expires)
-         SELECT $1,$2,$3,slug,$5,$6,$7,$8,$9,$10 FROM games WHERE slug=$4 AND active
+        "INSERT INTO team_posts(id,author,kind,game,roles,rank_band,times,note,created,expires,is_public,headline,schedule)
+         SELECT $1,$2,$3,slug,$5,$6,$7,$8,$9,$10,$11,$12,$13 FROM games WHERE slug=$4 AND active
          AND EXISTS (SELECT 1 FROM account_users WHERE id=$2 AND suspended_at IS NULL FOR SHARE)
-         AND EXISTS (SELECT 1 FROM player_cards WHERE account_id=$2 AND visible)",
+         AND ($11 OR EXISTS (SELECT 1 FROM player_cards WHERE account_id=$2 AND visible))",
     )
     .bind(&id)
     .bind(me)
@@ -337,6 +414,9 @@ async fn create_post(db: &PgPool, me: &str, input: &Value, now: i64) -> Res {
     .bind(p.note.trim())
     .bind(now)
     .bind(now + EXPIRY)
+    .bind(p.public)
+    .bind(p.headline.trim())
+    .bind(p.schedule.trim())
     .execute(db)
     .await
     .map_err(
@@ -346,7 +426,11 @@ async fn create_post(db: &PgPool, me: &str, input: &Value, now: i64) -> Res {
         },
     )?;
     if result.rows_affected() == 0 {
-        return Err((403, "Show your card and choose an active game to post."));
+        return Err(if p.public {
+            (403, "Choose an active game to post.")
+        } else {
+            (403, "Show your card and choose an active game to post.")
+        });
     }
     Ok(json!({"id":id}))
 }
@@ -369,7 +453,8 @@ async fn close_post(db: &PgPool, me: &str, input: &Value, now: i64) -> Res {
 async fn my_posts(db: &PgPool, me: &str, now: i64) -> Res {
     let rows: Vec<Value> = sqlx::query_scalar(
         "SELECT jsonb_build_object('id',p.id,'game',g.name,'kind',p.kind,'roles',roles,
-            'rankBand',rank_band,'times',times,'note',note,'created',created,'expires',expires)
+            'rankBand',rank_band,'times',times,'note',note,'created',created,'expires',expires,
+            'headline',p.headline,'schedule',p.schedule,'public',is_public)
          FROM team_posts p JOIN games g ON g.slug=p.game
          WHERE author=$1 AND expires>$2 ORDER BY expires DESC LIMIT 2",
     )
@@ -401,11 +486,12 @@ async fn posts(db: &PgPool, me: &str, input: &Value, now: i64) -> Res {
     };
     let mut rows: Vec<Value> = sqlx::query_scalar(
         "SELECT jsonb_build_object('id',p.id,'tag',u.username,'mascot',c.mascot,'game',g.name,
-            'kind',p.kind,'roles',p.roles,'rankBand',p.rank_band,'times',p.times,'note',p.note,'created',p.created)
+            'kind',p.kind,'roles',p.roles,'rankBand',p.rank_band,'times',p.times,'note',p.note,'created',p.created,
+            'headline',p.headline,'schedule',p.schedule,'public',p.is_public)
          FROM team_posts p JOIN games g ON g.slug=p.game AND g.active
-         JOIN player_cards c ON c.account_id=p.author AND c.visible
+         LEFT JOIN player_cards c ON c.account_id=p.author AND c.visible
          JOIN account_users u ON u.id=p.author AND u.suspended_at IS NULL
-         WHERE p.kind=$1 AND p.game=$2 AND (p.created,p.id)<($3,$4)
+         WHERE (p.is_public OR c.account_id IS NOT NULL) AND p.kind=$1 AND p.game=$2 AND (p.created,p.id)<($3,$4)
          AND p.created>$5 AND p.expires>$6 AND p.author<>$7
          AND ($8::text IS NULL OR $8=ANY(p.roles))
          AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=$7 AND blocked=p.author)
@@ -420,6 +506,37 @@ async fn posts(db: &PgPool, me: &str, input: &Value, now: i64) -> Res {
         Value::Null
     };
     Ok(json!({"posts":rows,"next":next}))
+}
+
+fn explore_game(input: &Value) -> Result<&str, Fail> {
+    match &input["game"] {
+        Value::Null => Ok(""),
+        Value::String(s) if s.is_empty() || slug(s) => Ok(s),
+        _ => Err((400, "Choose a game.")),
+    }
+}
+
+// Safe for guests: only posts published with public:true, and nothing from a player card.
+pub async fn explore_posts(db: &PgPool, me: Option<&str>, input: &Value, now: i64) -> Res {
+    let rows: Vec<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('id',p.id,'tag',u.username,'kind',p.kind,'game',g.name,
+            'slug',g.slug,'roles',p.roles,'rankBand',p.rank_band,'times',p.times,
+            'headline',p.headline,'schedule',p.schedule,'note',p.note,'created',p.created)
+         FROM team_posts p JOIN games g ON g.slug=p.game AND g.active
+         JOIN account_users u ON u.id=p.author AND u.suspended_at IS NULL
+         WHERE p.is_public AND p.expires>$1 AND ($2='' OR p.game=$2)
+         AND ($3::text IS NULL OR (p.author<>$3
+             AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=$3 AND blocked=p.author)
+             AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=p.author AND blocked=$3)))
+         ORDER BY p.created DESC,p.id DESC LIMIT 12",
+    )
+    .bind(now)
+    .bind(explore_game(input)?)
+    .bind(me)
+    .fetch_all(db)
+    .await
+    .map_err(|_| DB_ERROR)?;
+    Ok(json!({"posts":rows}))
 }
 
 fn room(id: &str) -> String {
@@ -456,16 +573,34 @@ fn reasons(distance: i32, shared: i16, vibe: Option<&str>, voice: bool) -> Vec<&
 
 // Four seeks into player_matches. Bound the scoring sort even for a very
 // popular game. Keep the caller row for the empty (but authorized) case.
-const MATCHES: &str = "WITH me AS (
-    SELECT c.game,c.times,c.vibe,c.voice,array_position(ARRAY['new','mid','high','top'],rank_band) AS level
+// Automatic role pairs are symmetric. Each player contributes up to ten points,
+// and can override their own half by requesting a particular teammate role.
+const MATCHES: &str = r#"WITH me AS (
+    SELECT c.game,c.role,c.times,c.vibe,c.voice,c.preferred_role,c.play_language,c.server_region,
+        array_position(ARRAY['new','mid','high','top'],rank_band) AS level,
+        (CASE
+          WHEN c.game IN ('valorant','counter-strike-2','tactical-fps') THEN
+            '{"entry":"support","support":"entry","flex":"shotcaller","shotcaller":"flex"}'::jsonb
+          WHEN c.game IN ('bgmi','free-fire-max','battle-royale') THEN
+            '{"entry":"shotcaller","shotcaller":"entry","support":"flex","flex":"support"}'::jsonb
+          WHEN c.game IN ('mobile-legends','moba') THEN
+            '{"support":"shotcaller","shotcaller":"support","entry":"flex","flex":"entry"}'::jsonb
+        END) ->> c.role AS complement
     FROM player_cards c JOIN games g ON g.slug=c.game AND g.active
     WHERE account_id=$1 AND visible
 ), candidates AS (
     SELECT p.*, abs(me.level-r.n) AS distance, me.times & p.times AS shared,
-           CASE WHEN me.vibe=p.vibe THEN p.vibe END AS common, me.voice AND p.voice AS talk
+           CASE WHEN me.vibe=p.vibe THEN p.vibe END AS common, me.voice AND p.voice AS talk,
+           CASE WHEN me.play_language=p.play_language THEN 5 ELSE 0 END AS language_points,
+           CASE WHEN me.server_region=p.server_region THEN 10 ELSE 0 END AS region_points,
+           me.role AS my_role, me.preferred_role AS my_preference,
+           CASE WHEN me.role=p.role THEN 0
+                WHEN me.complement IS NULL OR me.complement=p.role THEN 10
+                ELSE 5 END AS automatic
     FROM me CROSS JOIN (VALUES ('new',1),('mid',2),('high',3),('top',4)) r(band,n)
     CROSS JOIN LATERAL (
-        SELECT account_id,role,rank_band,times,vibe,voice,mascot,updated
+        SELECT account_id,role,rank_band,times,vibe,voice,mascot,updated,
+               preferred_role,play_language,server_region
         FROM player_cards WHERE visible AND game=me.game AND rank_band=r.band
         AND account_id<>$1
         AND EXISTS (SELECT 1 FROM account_users WHERE id=player_cards.account_id AND suspended_at IS NULL)
@@ -479,16 +614,25 @@ const MATCHES: &str = "WITH me AS (
           WHERE least(sender,recipient)=least($1,p.account_id)
           AND greatest(sender,recipient)=greatest($1,p.account_id)
           AND status IN ('pending','accepted') AND (status='accepted' OR created >= $2))
+), points AS (
+    SELECT *, CASE distance WHEN 0 THEN 25 WHEN 1 THEN 15 WHEN 2 THEN 5 ELSE 0 END AS rank_points,
+        least(25,10*bit_count(shared::int::bit(4))) AS time_points,
+        coalesce(10*(my_preference=role)::int,automatic)
+          + coalesce(10*(preferred_role=my_role)::int,automatic) AS role_points,
+        10*(common IS NOT NULL)::int AS vibe_points, 5*talk::int AS voice_points
+    FROM candidates
 ), best AS (
-    SELECT *, CASE distance WHEN 0 THEN 40 WHEN 1 THEN 25 WHEN 2 THEN 5 ELSE 0 END
-        + least(45,15*bit_count(shared::int::bit(4))) + 10*(common IS NOT NULL)::int + 5*talk::int AS score
-    FROM candidates ORDER BY score DESC, updated DESC, account_id DESC LIMIT 20
+    SELECT *, rank_points + time_points + role_points + vibe_points
+        + language_points + voice_points + region_points AS score
+    FROM points ORDER BY score DESC, updated DESC, account_id DESC LIMIT 20
 )
 SELECT ARRAY(SELECT jsonb_build_object('tag',u.username,'role',p.role,'rankBand',p.rank_band,
     'mascot',p.mascot,'times',p.times,'vibe',p.vibe,'voice',p.voice,'score',p.score,
+    'points',jsonb_build_object('rank',p.rank_points,'time',p.time_points,'role',p.role_points,
+        'vibe',p.vibe_points,'language',p.language_points,'voice',p.voice_points,'region',p.region_points),
     'distance',p.distance,'shared',p.shared,'common',p.common,'talk',p.talk)
     FROM best p JOIN account_users u ON u.id=p.account_id
-    ORDER BY p.score DESC,p.updated DESC,p.account_id DESC LIMIT 20) FROM me";
+    ORDER BY p.score DESC,p.updated DESC,p.account_id DESC LIMIT 20) FROM me"#;
 
 async fn matches(db: &PgPool, me: &str, now: i64) -> Res {
     let mut rows: Vec<Value> = sqlx::query_scalar(MATCHES)
@@ -499,12 +643,23 @@ async fn matches(db: &PgPool, me: &str, now: i64) -> Res {
         .map_err(|_| DB_ERROR)?
         .ok_or((403, "Show your card in an active game to see matches."))?;
     for row in &mut rows {
-        row["reasons"] = json!(reasons(
+        let mut labels = reasons(
             row["distance"].as_i64().ok_or(DB_ERROR)? as i32,
             row["shared"].as_i64().ok_or(DB_ERROR)? as i16,
             row["common"].as_str(),
-            row["talk"] == true
-        ));
+            row["talk"] == true,
+        );
+        let points = &row["points"];
+        if points["role"] == 20 {
+            labels.push("Role match");
+        }
+        if points["language"] == 5 {
+            labels.push("Same language");
+        }
+        if points["region"] == 10 {
+            labels.push("Same server region");
+        }
+        row["reasons"] = json!(labels);
         let obj = row.as_object_mut().ok_or(DB_ERROR)?;
         for key in ["distance", "shared", "common", "talk"] {
             obj.remove(key);
@@ -534,16 +689,18 @@ async fn invite(db: &PgPool, me: &str, input: &Value, now: i64) -> Result<Value,
         .map(|v| uuid(v).ok_or((400, "Choose a post.")))
         .transpose()?;
     let id = Uuid::new_v4().to_string();
+    // Only a live public post by this recipient waives the visible cards.
     let result = sqlx::query(
-        "INSERT INTO team_invites (id,sender,recipient,note,created,post)
-         SELECT $1,$2,u.id,$4,$5,$6 FROM account_users u
-         JOIN player_cards p ON p.account_id=u.id AND p.visible
-         JOIN player_cards mine ON mine.account_id=$2 AND mine.visible
+        "INSERT INTO team_invites (id,sender,recipient,note,created,post,via_public)
+         SELECT $1,$2,u.id,$4,$5,$6,coalesce(t.is_public,false) FROM account_users u
+         LEFT JOIN player_cards p ON p.account_id=u.id AND p.visible
+         LEFT JOIN player_cards mine ON mine.account_id=$2 AND mine.visible
          LEFT JOIN team_posts t ON t.id=$6 AND t.author=u.id AND t.expires>$5
          JOIN games g ON g.slug=coalesce(t.game,p.game) AND g.active
          WHERE u.username_key=$3 AND u.id<>$2 AND u.suspended_at IS NULL
          AND EXISTS (SELECT 1 FROM account_users WHERE id=$2 AND suspended_at IS NULL FOR SHARE)
-         AND (($6 IS NULL AND mine.game=p.game) OR t.id IS NOT NULL)
+         AND (coalesce(t.is_public,false) OR (p.account_id IS NOT NULL AND mine.account_id IS NOT NULL
+             AND (($6 IS NULL AND mine.game=p.game) OR t.id IS NOT NULL)))
          AND EXISTS (SELECT 1 FROM account_users WHERE id=u.id AND suspended_at IS NULL FOR SHARE)
          AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=$2 AND blocked=u.id)
          AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=u.id AND blocked=$2)",
@@ -564,17 +721,18 @@ async fn invite(db: &PgPool, me: &str, input: &Value, now: i64) -> Result<Value,
 }
 
 // A declined invite looks pending to its sender until expiry. Never expose
-// account IDs or the decision timestamp through the inbox.
+// account IDs or the decision timestamp through the inbox. Applications to public
+// posts show card details only while that card is visible, otherwise null.
 const INBOX: &str = "WITH unblocked AS NOT MATERIALIZED (
     SELECT * FROM team_invites i
     WHERE NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=i.sender AND blocked=i.recipient)
       AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=i.recipient AND blocked=i.sender)
 ), items AS (
-    (SELECT id,sender AS other,created,note,status,post,true AS incoming FROM unblocked
+    (SELECT id,sender AS other,created,note,status,post,via_public,true AS incoming FROM unblocked
      WHERE recipient=$1 AND status='pending' AND created >= $2
      ORDER BY created DESC LIMIT 50)
     UNION ALL
-    (SELECT id,recipient,created,note,status,post,false
+    (SELECT id,recipient,created,note,status,post,via_public,false
      FROM unblocked s WHERE sender=$1 AND status<>'accepted' AND created >= $2
      AND (status='pending' OR NOT EXISTS (SELECT 1 FROM team_invites t
          WHERE least(t.sender,t.recipient)=least($1,s.recipient)
@@ -589,9 +747,10 @@ const INBOX: &str = "WITH unblocked AS NOT MATERIALIZED (
         'status','pending',
         'tag',u.username,'mascot',p.mascot,'role',p.role,'rankBand',p.rank_band,
         'times',p.times,'vibe',p.vibe,'voice',p.voice) ||
-        CASE WHEN t.id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('post',
+        CASE WHEN t.id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('postId',t.id,'post',
             jsonb_build_object('roles',t.roles,'rankBand',t.rank_band)) END AS item
-    FROM latest i JOIN account_users u ON u.id=i.other AND u.suspended_at IS NULL JOIN player_cards p ON p.account_id=i.other
+    FROM latest i JOIN account_users u ON u.id=i.other AND u.suspended_at IS NULL
+    LEFT JOIN player_cards p ON p.account_id=i.other AND (p.visible OR NOT i.via_public)
     LEFT JOIN team_posts t ON t.id=i.post
 )
 SELECT jsonb_build_object(
@@ -626,24 +785,51 @@ async fn respond(db: &PgPool, me: &str, input: &Value, now: i64) -> Res {
     Ok(json!({"status":status}))
 }
 
-const CHATS: &str = "WITH connected AS NOT MATERIALIZED (
-    SELECT id,sender,recipient,sender_read,recipient_read,coalesce(last_at,decided) AS activity,last_seq
+// The chat list and the Inbox activity hint must look at the same recent window.
+macro_rules! recent_chats {
+    () => {
+        "WITH connected AS NOT MATERIALIZED (
+    SELECT id,sender,recipient,sender_read,recipient_read,coalesce(last_at,decided) AS activity,last_seq,via_public
     FROM team_invites i WHERE status='accepted'
     AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=i.sender AND blocked=i.recipient)
     AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=i.recipient AND blocked=i.sender)
 ), recent AS (
-    (SELECT id,recipient AS other,sender_read AS seen,activity,last_seq FROM connected
+    (SELECT id,recipient AS other,sender_read AS seen,activity,last_seq,via_public FROM connected
      WHERE sender=$1 ORDER BY activity DESC,last_seq DESC,id DESC LIMIT 50)
     UNION ALL
-    (SELECT id,sender,recipient_read,activity,last_seq FROM connected
+    (SELECT id,sender,recipient_read,activity,last_seq,via_public FROM connected
      WHERE recipient=$1 ORDER BY activity DESC,last_seq DESC,id DESC LIMIT 50)
     ORDER BY activity DESC,last_seq DESC,id DESC LIMIT 50
-)
-SELECT jsonb_build_object('id',r.id,'tag',u.username,'mascot',c.mascot,'at',r.activity,
+) "
+    };
+}
+
+const CHATS: &str = concat!(
+    recent_chats!(),
+    "SELECT jsonb_build_object('id',r.id,'tag',u.username,'mascot',c.mascot,'at',r.activity,
     'text',left(m.body,120),'unread',coalesce(m.sender<>$1 AND m.seq>r.seen,false))
-FROM recent r JOIN account_users u ON u.id=r.other AND u.suspended_at IS NULL JOIN player_cards c ON c.account_id=r.other
+FROM recent r JOIN account_users u ON u.id=r.other AND u.suspended_at IS NULL
+LEFT JOIN player_cards c ON c.account_id=r.other AND (c.visible OR NOT r.via_public)
 LEFT JOIN LATERAL (SELECT seq,sender,body FROM team_messages WHERE invite=r.id ORDER BY seq DESC LIMIT 1) m ON true
-ORDER BY activity DESC,last_seq DESC,r.id DESC LIMIT 50";
+ORDER BY activity DESC,last_seq DESC,r.id DESC LIMIT 50"
+);
+
+/// Boolean SQL for the owner's `me` hint: $1 is the account and $2 the oldest live invite time.
+/// True when INBOX would list an incoming request or CHATS an unread thread. The chat half
+/// only runs without a pending request, and no message text is read.
+pub(crate) const INBOX_ACTIVITY: &str = concat!(
+    "(EXISTS (SELECT 1 FROM (
+        SELECT sender FROM team_invites i WHERE recipient=$1 AND status='pending' AND created >= $2
+        AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=i.sender AND blocked=i.recipient)
+        AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=i.recipient AND blocked=i.sender)
+        ORDER BY created DESC LIMIT 50
+    ) p JOIN account_users u ON u.id=p.sender AND u.suspended_at IS NULL)
+    OR EXISTS (",
+    recent_chats!(),
+    "SELECT 1 FROM recent r JOIN account_users u ON u.id=r.other AND u.suspended_at IS NULL
+        CROSS JOIN LATERAL (SELECT seq,sender FROM team_messages WHERE invite=r.id ORDER BY seq DESC LIMIT 1) m
+        WHERE m.sender<>$1 AND m.seq>r.seen))"
+);
 
 const ALLOWED: &str = "WITH allowed AS (
     SELECT id FROM team_invites i WHERE id=$1 AND status='accepted' AND $2 IN (sender,recipient)
@@ -733,7 +919,10 @@ pub async fn handle(
     now: i64,
 ) -> Result<Value, ActionError> {
     Ok(match op {
-        "team_card_get" => json!({"card":get(db,me).await.map_err(|_|DB_ERROR)?}),
+        "team_card_get" => json!({
+            "card":get(db,me).await.map_err(|_|DB_ERROR)?,
+            "matchingOptions":{"languages":LANGUAGES,"regions":REGIONS}
+        }),
         "team_card_save" => save(db, me, input, now).await?,
         "team_profile" => profile(db, me, input, now).await?,
         "team_post_create" => create_post(db, me, input, now).await?,
@@ -893,9 +1082,19 @@ mod tests {
     #[test]
     fn post_choices_are_bounded() {
         let base = json!({"kind":"need_team","game":"moba","roles":ROLES,"rankBand":"high","times":15,
-            "note":"🎮".repeat(280)});
-        assert!(post(&base).is_ok());
+            "note":"🎮".repeat(2000)});
+        assert!(!post(&base).unwrap().public, "posts are private by default");
+        let mut open = base.clone();
+        open["public"] = json!(true);
+        assert!(post(&open).unwrap().public);
+        open["note"] = json!("Need a flex\r\n\r\nOur achievements\nTop 4");
+        assert_eq!(
+            post(&open).unwrap().note,
+            "Need a flex\n\nOur achievements\nTop 4"
+        );
         for (k, v) in [
+            ("public", json!("true")),
+            ("public", json!(1)),
             ("kind", json!("team")),
             ("game", json!("A!")),
             ("roles", json!([])),
@@ -904,12 +1103,28 @@ mod tests {
             ("rankBand", json!("pro")),
             ("times", json!(0)),
             ("times", json!(16)),
-            ("note", json!("a".repeat(281))),
-            ("note", json!("a\n")),
+            ("headline", json!("a".repeat(101))),
+            ("headline", json!("a\nb")),
+            ("schedule", json!("a".repeat(81))),
+            ("schedule", json!("a\nb")),
+            ("note", json!("🎮".repeat(2001))),
+            ("note", json!("a\t")),
+            ("note", json!("a\r")),
         ] {
             let mut p = base.clone();
             p[k] = v;
             assert!(post(&p).is_err(), "{k}");
+        }
+    }
+
+    #[test]
+    fn explore_game_is_optional() {
+        for all in [json!({}), json!({"game":null}), json!({"game":""})] {
+            assert_eq!(explore_game(&all), Ok(""));
+        }
+        assert_eq!(explore_game(&json!({"game":"moba"})), Ok("moba"));
+        for bad in [json!("A B"), json!(1), json!([]), json!(false)] {
+            assert!(explore_game(&json!({"game":bad})).is_err());
         }
     }
 
@@ -966,6 +1181,33 @@ mod tests {
         assert!(room(&id).len() <= 128);
         assert_eq!(invite_id(&json!({"id":id})), Ok(id.as_str()));
         assert!(invite_id(&json!({"id":room(&id)})).is_err());
+    }
+
+    #[test]
+    fn matching_preferences_are_optional_and_limited_to_the_editor_choices() {
+        for (key, choices) in [
+            ("preferredRole", ROLES.as_slice()),
+            ("language", LANGUAGES),
+            ("region", REGIONS),
+        ] {
+            assert_eq!(preference(&json!({}), key, choices), Ok(None));
+            assert_eq!(preference(&json!({key:null}), key, choices), Ok(None));
+            for &choice in choices {
+                assert_eq!(
+                    preference(&json!({key:choice}), key, choices),
+                    Ok(Some(choice))
+                );
+            }
+            for invalid in [
+                json!(""),
+                json!(true),
+                json!(123),
+                json!([]),
+                json!("custom"),
+            ] {
+                assert!(preference(&json!({key:invalid}), key, choices).is_err());
+            }
+        }
     }
 
     #[test]

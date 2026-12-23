@@ -1,23 +1,29 @@
 # Run after cargo build. Creates a disposable DB in Aegis's isolated local cluster only.
 # -Test picks tests/<name>.mjs. Each run gets a fresh database and server.
-param([ValidatePattern('^[a-z-]+$')][string]$Test = 'market')
+param(
+    [ValidatePattern('^[a-z-]+$')][string]$Test = 'market',
+    # Optional cargo build --target-dir target\<BuildFolder> while a preview holds the default executable.
+    [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$BuildFolder
+)
 $ErrorActionPreference = "Stop"
 . "$PSScriptRoot\local-postgres.ps1"
 $dbName = 'aegis_check_' + [guid]::NewGuid().ToString('N')
 $pgBin = Join-Path $env:ProgramFiles 'PostgreSQL\18\bin'
-$binPath = (Resolve-Path -LiteralPath "$PSScriptRoot\..\target\debug\aegis.exe").Path
+$target = Join-Path $PSScriptRoot '..\target'
+if ($BuildFolder) { $target = Join-Path $target $BuildFolder }
+$binPath = (Resolve-Path -LiteralPath (Join-Path $target 'debug\aegis.exe')).Path
 $env:PGPASSWORD = ([uri]$env:DATABASE_URL).UserInfo.Split(':')[1]
 $env:AEGIS_PORT = '4198'
 # Tests make many calls from one address.
 $env:AEGIS_REQUESTS_PER_MIN = '100000'
-if ($Test -in 'checkout','booking-rules','refunds','records') {
+if ($Test -in 'checkout','booking-rules','refunds','records','payment-ui') {
     $env:AEGIS_PAYMENTS = 'fake'
     $env:AEGIS_LOCAL_HTTP = '1'
     $env:AEGIS_TEST_CHECKOUT_DB = $dbName
 } else {
     Remove-Item Env:AEGIS_PAYMENTS -ErrorAction SilentlyContinue
 }
-if ($Test -eq 'google') {
+if ($Test -in 'google','signin-ui') {
     $env:AEGIS_GOOGLE = 'fake'
     $env:AEGIS_LOCAL_HTTP = '1'
     $env:AEGIS_LOGIN_PER_15_MIN = '60'
@@ -43,7 +49,7 @@ $second = $null
 # live-multi runs a second instance on 4196 with the same ticket secret.
 if ($Test -eq 'live-multi') { $env:AEGIS_TICKET_SECRET = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N') }
 try {
-    if ($Test -in 'booking-rules','refunds','records','google','push') {
+    if ($Test -in 'booking-rules','booking-eligibility','refunds','records','google','push') {
         $previousRegister = $env:AEGIS_REGISTER_PER_HOUR
         $previousWrites = $env:AEGIS_WRITES_PER_MIN
         $env:AEGIS_REGISTER_PER_HOUR = '10'
@@ -65,10 +71,17 @@ try {
             try { Invoke-RestMethod 'http://127.0.0.1:4196/api/market' -Method POST -ContentType 'application/json' -Body '{"action":"browse"}' | Out-Null; break } catch { Start-Sleep -Milliseconds 200 }
         }
     }
-    node "$PSScriptRoot\..\tests\$Test.mjs"
+    # Let fixtures run staff commands with the same executable as the test server.
+    $previousTestBin = $env:AEGIS_TEST_BIN
+    try {
+        $env:AEGIS_TEST_BIN = $binPath
+        node "$PSScriptRoot\..\tests\$Test.mjs"
+    } finally {
+        $env:AEGIS_TEST_BIN = $previousTestBin
+    }
     if ($LASTEXITCODE -ne 0) {throw 'Marketplace check failed.'}
 } finally {
-    if ($Test -in 'booking-rules','refunds','records','google','push') {
+    if ($Test -in 'booking-rules','booking-eligibility','refunds','records','google','push') {
         $env:AEGIS_REGISTER_PER_HOUR = $previousRegister
         $env:AEGIS_WRITES_PER_MIN = $previousWrites
     }

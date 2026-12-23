@@ -88,11 +88,11 @@ BEGIN;
     coach_share, aegis_fee, gst_in_fee, refunded, status, created, updated) ON payments TO aegis_app;
   GRANT SELECT (id, payment_id, amount, reason, status, created, updated) ON refunds TO aegis_app;
   -- 0020. Checkout, held transfers, staff-assisted payouts and receipts.
-  GRANT SELECT, INSERT (account_id, provider, kyc, updated),
+  GRANT SELECT, INSERT (account_id, provider, kyc, updated, checkout_env),
     UPDATE (provider_account, kyc, updated) ON payout_accounts TO aegis_app;
   GRANT SELECT, INSERT (id, player, coach, title, game, slot, units_total, provider, provider_order,
     mode, total, price, player_fee, seller_fee, coach_share, aegis_fee, gst_in_fee, status, created,
-    updated, checkout_env, offer_id, offer_revision, destination, capture_minutes),
+    updated, checkout_env, offer_id, offer_revision, destination, capture_minutes, checkout_terms, invoice_issuer),
     UPDATE (request_id, provider_payment, status, updated, authorised_at, retry_at, slot_lost,
     capture_review) ON payments TO aegis_app;
   GRANT SELECT (id, status, release_after), INSERT (payment_id, coach, amount, status, release_after,
@@ -136,8 +136,16 @@ BEGIN;
     UPDATE (account_id, platform, p256dh, auth, session_hash, family, updated), DELETE ON push_devices TO aegis_app;
   GRANT SELECT, INSERT (account_id, kind, ref, slot, created, due),
     UPDATE (slot, created, due, pending, attempts, sent_at), DELETE ON push_queue TO aegis_app;
+  -- 0029. Email sign-in names, digests only. Rows are set at sign-up and leave with the account.
+  GRANT SELECT, INSERT ON account_emails TO aegis_app;
+  -- 0030. Private marketplace preferences. Rows leave only with the account.
+  GRANT SELECT, INSERT, UPDATE (mascot, games) ON player_profiles TO aegis_app;
+  -- 0036. Only signed-in staff decisions mark a no-show as independently reviewed.
+  GRANT UPDATE (independently_reviewed) ON reports TO aegis_app;
   -- 0012. Profiles, recruitment posts and chat read markers.
   GRANT UPDATE (achievements, links) ON player_cards TO aegis_app;
+  -- 0038. Optional matching preferences are owned by the card holder.
+  GRANT UPDATE (preferred_role, play_language, server_region) ON player_cards TO aegis_app;
   GRANT SELECT, INSERT, UPDATE (expires) ON team_posts TO aegis_app;
   GRANT UPDATE (sender_read, recipient_read, last_at, last_seq) ON team_invites TO aegis_app;
   -- 0013. Training records follow the signed-in account.

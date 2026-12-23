@@ -23,7 +23,7 @@ export async function marketAPI(action, input={}) {
   const res=await fetch('/api/market',{method:'POST', headers:{'Content-Type':'application/json'},
     body:JSON.stringify({...input,action})}).catch(()=>{throw new Error(offline);});
   const data=await res.json().catch(()=>undefined);
-  if (!res.ok || data===undefined) throw new Error(data?.error || offline);
+  if (!res.ok || data===undefined) throw Object.assign(new Error(data?.error || offline),{status:res.status});
   return data;
 }
 export async function loadTraining() {

@@ -19,50 +19,43 @@ below is built and tested first in **test mode, switched off by default**.
 3. **Opening checkout holds nothing.** Several players can be on the payment
    screen for the same slot; it shows how many ("3 others are booking this
    slot right now"). Someone who opens checkout and never pays blocks nobody.
-4. **First to actually pay wins.** Every payment is authorised first. When an
-   authorisation arrives, the server tries to claim the slot in one
-   transaction (a row in `reserved_slots`; the existing overlap constraint
-   allows only one). Claimed → captured and booked. Not claimed → the
-   authorisation is released (voided), never captured, so the player is not
-   charged and no gateway fee is lost (to confirm with Razorpay).
-5. Two payments at the same instant: the database still lets exactly one claim
-   succeed; the other is voided, not refunded.
+4. **The first verified authorisation to claim the time wins.** The signed
+   callback and provider webhook use the same transaction. It reserves one
+   hour for both coach and player in `reserved_slots`. Instant bookings proceed
+   to capture. Approve-first bookings keep both reservations pending a decision.
+5. The database prevents overlapping reservations. If another player wins the
+   race, Aegis voids the losing authorisation without collecting a service fee.
+   An unexpected capture goes to payment review.
 6. The moment a slot is booked, other open checkouts for it close with "This
    slot was just booked" (the page polls the slot every few seconds), so most
    people stop before paying. Razorpay Checkout also closes itself after 5 minutes.
-7. Only if a payment was somehow captured without the slot: full automatic
-   refund; Aegis absorbs the fee and the player is told why.
+7. A player's bank can show a hold or debit until an uncaptured payment
+   expires and the funds are returned. The 24-hour decision window is
+   separate from the bank's return time.
 
-UPI caveat: a voided UPI payment may leave the player's account and come back
-within a few days. They are still not charged.
+[Razorpay's capture settings](https://razorpay.com/docs/payments/payments/capture-settings)
+describe automatic refunds of uncaptured payments after the configured timeout.
+Direct Settlement accounts auto-capture payments regardless of that setting.
+Before launch, verify manual capture with the merchant account and confirm
+applicable provider charges separately from Aegis's player fee.
 
-Checked in Razorpay's docs (December 2026):
-- With the Orders API and manual capture, a payment that is authorised but
-  never captured is auto-refunded after the capture timeout (default 3 days;
-  older pages say 5; set per account in Payment Capture Settings).
-- No processing fee is deducted for such an auto-refund, as long as the refund
-  speed is Normal (Instant refunds carry a fee). Money reaches the player in
-  about 5-7 working days after that.
-- Refunding a payment needs it captured; voiding the full authorised amount
-  early appears to be supported, but this is not clearly documented. Ask
-  Razorpay. If early void is not available, losers simply wait for the timeout.
-
-Offers without a slot (match packs, weekly and monthly plans, gameplay reviews)
-are paid at purchase; units are scheduled afterwards as today. They count
-against the coach's capacity while active.
+Single pro matches and coaching sessions have a start time at checkout.
+Multi-match packs and weekly or monthly plans are scheduled after purchase.
+Gameplay reviews need no time slot. These unscheduled orders count against
+the coach's active order limit.
 
 ### Approve first (optional, per coach)
 
 For coaches who want to vet players (for example team scrims):
 
-- The player pays when sending the request, but the payment is only
-  **authorised, not captured**.
-- Coach accepts → captured and booked. Coach declines, or no reply within
-  24 hours → the authorisation is released and nothing is charged.
-- The slot is not locked while waiting; another player can book it instantly,
-  which auto-declines the waiting request.
-- To confirm with Razorpay: how long an authorisation stays valid, and that no
-  fee is charged when it is released.
+- Payment is authorised on request. A timed request reserves the slot and
+  counts towards the coach's daily and weekly limits. A later switch to instant
+  bookings cannot displace it. Orders without a time reserve no hour.
+- Acceptance keeps both reservations and initiates capture. A player can
+  withdraw for free before acceptance, including the entire service fee.
+  Withdrawal, decline or expiry after 24 hours frees the time and voids
+  the authorisation. The Razorpay adapter relies on provider expiry.
+- Confirm gateway fees and the capture window with Razorpay before launch.
 
 ### Popular coaches
 
@@ -160,9 +153,10 @@ For coaches who want to vet players (for example team scrims):
   inside the WebView, or the Capacitor plugin).
 - The signed checkout callback and signed payment webhooks share an idempotent
   claim. A successful capture response or captured webhook confirms the order.
-- On authorisation: claim the slot in one transaction; claimed → capture, else void.
+- Claim the slot on authorisation. Capture immediately for instant bookings
+  or on seller acceptance for approval requests. Void unsuccessful claims.
 - On capture: booking confirmed, transfer to the coach created
-  with `on_hold=true`. Release is due three days after slot end for sessions
+  with `on_hold=true`. Release is due three days after slot end for sessions and single matches
   or three days after order expiry for packs, plans and reviews.
 - Open checkouts poll every three seconds. Every minute the server retries
   outstanding captures and fails checkouts abandoned for over 30 minutes.
@@ -173,8 +167,8 @@ For coaches who want to vet players (for example team scrims):
 
 ## Phase 4: approve first, capacity and waitlist
 
-- Authorise-only orders; capture on accept; void on decline or after 24 hours;
-  auto-decline when someone books the slot instantly.
+- Authorise the payment and hold the time exclusively while awaiting approval.
+  Capture on acceptance. Void on withdrawal, decline or expiry.
 - Capacity counters and "Fully booked" state in the directory and profile.
 - Waitlist join/leave, in-app notices to the first 5, expiry after 14 days.
 
@@ -215,8 +209,8 @@ For coaches who want to vet players (for example team scrims):
 
 ## Phase 8: screens
 
-- Player: "Returning ₹X · not charged · expected by <date>" for a payment
-  that lost the race, plus a short FAQ entry.
+- Tell the player when another payment wins the slot. Include the estimated
+  return date for any debit or hold.
 - Player: slot picker with "being booked" and "fully booked" states, payment
   step, receipt, waitlist, refund status in "My bookings".
 - Coach: "Get paid" status, booking mode and capacity, earnings (held,
@@ -274,7 +268,10 @@ sandbox before release. An unexpected capture without a booking sets
 **Round 3 built.** Migration 0021 adds approval requests, capacity limits,
 waitlists and in-app notices. In Seller tools, choose Instant or Approve first
 when payments are enabled. The checkout keeps the mode quoted at opening.
-Approval requests hold no slot and have no capture retry until acceptance.
+Migration 0032 adds exclusive reservations for timed approval requests.
+Existing bookings keep their times. Conflicting pending test authorisations
+are processed in authorisation order, breaking ties by creation time and ID.
+There is no capture retry until acceptance.
 Both My bookings and the minute worker expire unanswered requests after
 24 hours. A void is recorded in the same transaction as the decision.
 The server calls the provider after commit and retries outstanding voids
@@ -282,8 +279,8 @@ in the minute worker. Early release by Razorpay still needs confirmation.
 
 Every mode uses the same capacity checks. Days start at midnight in India,
 and weeks start on Monday. A coach can leave all three limits blank.
-Claims lock the coach profile before counting. To bound automatic declines,
-a new paid request is refused if 100 pending starts already overlap its hour.
+Claims lock the coach profile before counting. Approval excludes the request's
+own pending reservation from its capacity check.
 Waitlist ties within a second use insertion order. The first five eligible
 players get notices when a time opens. Joining never holds a time. Entries
 expire in 14 days and notices are purged after 30 days.
