@@ -1,6 +1,24 @@
 # Aegis engineering handoff
 
+<!-- onboarding-concept-start -->
+## Aegi onboarding concept · 24 December 2026
+
+The owner requested a visual onboarding idea with new Aegi colors and poses. The standalone concept for the React Native guest marketplace is ready for review at `../previews/Aegis-App/onboarding/Meet-Aegi.html`. Open directly in a browser. The same folder contains Aegi-preview.png, 18 phone and desktop captures, source, the transparent four-pose sheet and the generation prompt. Goal and game lead to sample sessions with an optional guide choice and warm-up. No live listings, account changes or deployment.
+
+Edge passed 32 journeys at eight viewport sizes from 320×720 to 1440×900 including 740×360 landscape, with no extra scroll. Checked keyboard and touch navigation, skip, retry, sound toggle, replay and goal/game filters. Rerun with `node ../previews/Aegis-App/onboarding/source/check.mjs`. The local Claude review informed the retry and sample results. Next action after design approval is native integration with the games query and filtered directory. No native changes made for this concept.
+<!-- onboarding-concept-end -->
+
 <!-- native-app-start -->
+## Native app status when paused · 24 December 2026
+
+The first iPhone build (c925b49) launched in the simulator against the live server. Real-device use, Google sign-in with a real account, haptics and gestures are not yet checked.
+
+- Finished, each passed its own browser test: recruiting, account, coach tools, teammates and team chat, training.
+- Unfinished when saved: bookings (`booking/`, `book.tsx`), payments (hidden while server payments are off), onboarding (`onboarding/`, not shown on first launch yet) and the iPhone checks.
+- Not done: one test run of all areas together. Register sheets and titles in `app/src/app/_layout.tsx` (`account/report`, `coach-tools/repeat`, `training/{plan,goals,reminder}` as formSheet; `coach-tools/offer`, `training/{setup,homework/add,homework/create}` as modal). Connect checkout to `/book`. Add the onboarding gate and its Profile entry. Add Maestro flows to `app-ios.yml`.
+- Area tests are `app/test/<area>.mjs`; each needs a freshly started lane from `app/test/start.ps1 -Lane N`.
+- Ten Demo* accounts are on the live server. Remove them with `node .aegis/live-demo.mjs remove`.
+
 ## React Native app and automatic releases · 24 December 2026
 
 The owner found the Capacitor app unlike a phone app and chose React Native. There is no Mac: GitHub Actions builds an unsigned IPA and the owner installs it with Sideloadly. The Capacitor app (mobile/, ios/, android/) is unchanged.

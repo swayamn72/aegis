@@ -1,10 +1,11 @@
 import {useMutation, useQuery} from '@tanstack/react-query';
-import {Stack, router, useLocalSearchParams} from 'expo-router';
+import {Stack, router, useLocalSearchParams, type Href} from 'expo-router';
 import {useMemo, useState} from 'react';
 import {ScrollView, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {api} from '@/lib/api';
-import {amount, clock, day, fee, mascotFor, money, needsTime, nowSeconds, openSlots, when} from '@/lib/format';
+import {picksTime} from '@/lib/booking';
+import {amount, clock, day, fee, mascotFor, money, nowSeconds, openSlots, when} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
 import {client, detailQuery, useMe} from '@/lib/queries';
 import {Aegi, Bone, Button, Choice, Icon, Line, Notice, Problem, T} from '@/ui/kit';
@@ -26,7 +27,8 @@ export default function Book() {
     return map;
   }, [q.data, offer]);
   const current = date && days.has(date) ? date : [...days.keys()][0];
-  const timed = !!offer && needsTime(offer);
+  const paid = !!me?.payments;
+  const timed = !!offer && picksTime(offer, paid);
   // A time can be taken while this screen is open.
   const chosen = slot && [...days.values()].some(list => list.includes(slot)) ? slot : undefined;
 
@@ -59,7 +61,6 @@ export default function Book() {
   if (!q.data || !offer) return <View style={{padding: edge, gap: 14}}><Bone height={90} /><Bone height={60} /><Bone height={160} /></View>;
 
   const charge = fee(offer.price, q.data.fees.player);
-  const paid = !!me?.payments;
   const row = (left: string, right: string) => <View style={{flexDirection: 'row', justifyContent: 'space-between', gap: 12}}><T style={{flexShrink: 1}}>{left}</T><T>{right}</T></View>;
   return (
     <View style={{flex: 1}}>
@@ -84,7 +85,7 @@ export default function Book() {
             </View>
             <T v="small">Times are shown in your phone’s time zone.</T>
           </>}
-        </> : <T tint={color.muted}>No time slot needed. Send your recording once the coach accepts.</T>}
+        </> : <T tint={color.muted}>{offer.kind === 'gameplay_review' ? 'No time slot needed. Send your recording once the coach accepts.' : `Agree on times with ${q.data.profile.tag} after you book.`}</T>}
         <T v="small">Play on your own accounts. Account sharing and boosting are not allowed.</T>
         <Line />
         <T v="strong" accessibilityRole="header">Price breakdown</T>
@@ -93,12 +94,14 @@ export default function Book() {
         <Line />
         <View style={{flexDirection: 'row', justifyContent: 'space-between'}}><T v="title">Total</T><T v="title">{money(offer.price + charge)}</T></View>
         <View style={{flexDirection: 'row', gap: 10}}><Icon name="clock" size={20} tint={color.muted} />
-          <T v="small" style={{flex: 1}}>{paid ? 'Paid bookings aren’t in this app yet. Please use the website.' : `${q.data.profile.tag} needs to accept your request. No payment is taken now.`}</T></View>
+          <T v="small" style={{flex: 1}}>{paid ? 'You’ll see the full payment terms before you pay.' : `${q.data.profile.tag} needs to accept your request. No payment is taken now.`}</T></View>
       </ScrollView>
       <View style={{paddingHorizontal: edge, paddingTop: 12, paddingBottom: Math.max(bottom, 12), gap: 10, borderTopWidth: 1, borderColor: color.line}}>
         {chosen && <T tint={color.yellow} style={{fontFamily: font.semi}}>{when(chosen)}</T>}
         <Problem text={book.error?.message} />
-        {me ? <Button title="Request booking" icon="arrow" busy={book.isPending} disabled={paid || (timed && !chosen)} onPress={() => book.mutate()} />
+        {paid ? <Button title="Continue to checkout" icon="arrow" disabled={timed && !chosen}
+          onPress={() => router.push({pathname: '/payments/checkout', params: {coachId, offerId, revision: String(offer?.revision ?? ''), ...(chosen && {slot: String(chosen)})}} as Href)} />
+          : me ? <Button title="Request booking" icon="arrow" busy={book.isPending} disabled={timed && !chosen} onPress={() => book.mutate()} />
           : <Button title="Sign in to book" onPress={() => router.push('/sign-in')} />}
       </View>
     </View>

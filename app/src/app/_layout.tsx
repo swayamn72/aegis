@@ -14,6 +14,7 @@ import {AppState, Platform} from 'react-native';
 import {GestureHandlerRootView} from 'react-native-gesture-handler';
 import {KeyboardProvider} from 'react-native-keyboard-controller';
 import {client} from '@/lib/queries';
+import {OnboardingGate} from '@/ui/onboarding/OnboardingGate';
 import {color, font} from '@/ui/theme';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -57,6 +58,7 @@ export default function Layout() {
               <Stack.Screen name="chat/[id]" options={{title: 'Chat'}} />
               <Stack.Screen name="google" options={{headerShown: false, animation: 'none'}} />
             </Stack>
+            <OnboardingGate />
           </ThemeProvider>
         </QueryClientProvider>
       </KeyboardProvider>
