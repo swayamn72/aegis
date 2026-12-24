@@ -15,7 +15,7 @@ The first iPhone build (c925b49) launched in the simulator against the live serv
 
 - Finished: bookings, recruiting, teammates and team chat, coach tools, training, account, payments. On one combined browser build, flow, booking, recruit, teammates, coach-tools, training and account tests passed. Payments passed its own fake-provider test (packs, plans, reviews and disputes untested) and stays hidden while server payments are off.
 - Onboarding is wired in (`OnboardingGate` in the root layout, `NoMatches` in the coach list, a Profile row). Work stopped before `app/test/onboarding.mjs` passed: last failure was a test assertion about account writes (compare the account mascot before and after instead). Final checks at all five sizes and captures in `../previews/Aegis-App/onboarding-native` are still to do. iPhone build with everything: Actions run 51440964308.
-- Every route is declared in `app/src/app/_layout.tsx`; `node app/test/sheets.mjs` checks it. Maestro flows in `app/test/maestro` run in the simulator job and had not run when this was written.
+- Every route is declared in `app/src/app/_layout.tsx`; `node app/test/sheets.mjs` checks it. Maestro flows in `app/test/maestro` run in the simulator job. On 63e0ff6 tabs, sign-in, recruit and onboarding passed; the booking flow tapped the status bar clock instead of a time, corrected since but not rerun.
 - Area tests are `app/test/<area>.mjs`; each needs a freshly started lane from `app/test/start.ps1 -Lane N`.
 - Ten Demo* accounts are on the live server. Remove them with `node .aegis/live-demo.mjs remove`.
 

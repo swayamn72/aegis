@@ -35,6 +35,7 @@ name: Filter, coach, time, sign-in and back
     timeout: 15000
 - tapOn:
     text: "\\d{1,2}:\\d{2}.[AP]M"
+    below: "Available times" # not the clock in the status bar
     index: 0
 - assertVisible: ".+ · \\d{1,2}:\\d{2}.[AP]M"
 - takeScreenshot: book-4-time
