@@ -118,7 +118,7 @@ await test(async () => {
     await press(page, 'Continue');
     assert.equal(await checked(page, 'Pixel'), 'true');
     await press(page, 'Skip the warm-up');
-    await see(page, 'Pixel is in');
+    await page.getByRole('img', {name: 'Pixel, your Aegi'}).waitFor();
     assert.equal(await page.getByText('Warm-up cleared').count(), 0);
     await press(page, 'Just look around');
     await at(page, '/');

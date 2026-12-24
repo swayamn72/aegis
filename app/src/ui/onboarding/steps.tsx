@@ -152,7 +152,7 @@ export function Reveal({picks, plan, solved, compact, wide, from}: Look & {picks
           </View>
         </View>
         <T maxFontSizeMultiplier={1.25} tint="#d3d2cf" style={{fontSize: compact ? 15 : wide ? 18 : 16, lineHeight: compact ? 20 : wide ? 26 : 22}}>{g.tip}</T>
-        {!compact && <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
+        {!compact && (!plan?.note || plan.open) && <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
           <Chip label={cast[picks.companion].name + ' is in'}><Image source={cast[picks.companion].art} style={{width: 25, height: 25}} contentFit="contain" accessible={false} /></Chip>
           {solved && <Chip label="Warm-up cleared"><Glyph name="check" size={18} tint="#6ff5c2" weight={3} /></Chip>}
         </View>}
