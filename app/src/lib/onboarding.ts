@@ -9,12 +9,13 @@ export type Goal = typeof goalKinds[number];
 /** `game` is null until chosen; an empty slug means all games. */
 export type Picks = {goal: Goal | null; game: string | null; gameName: string; companion: Character | null};
 export type Draft = Picks & {step: number; solved: boolean};
-type Saved = {done: boolean; muted: boolean; picks: Picks; draft: Draft | null};
+/** `guest`: seen on this phone before signing up, so the next new account need not see it again. */
+type Saved = {done: boolean; guest: boolean; muted: boolean; picks: Picks; draft: Draft | null};
 type View = Saved & {status: 'loading' | 'ready'};
 
 const KEY = 'aegis.onboarding';
 export const noPicks: Picks = {goal: null, game: null, gameName: '', companion: null};
-let view: View = {status: 'loading', done: false, muted: false, picks: noPicks, draft: null};
+let view: View = {status: 'loading', done: false, guest: false, muted: false, picks: noPicks, draft: null};
 const listeners = new Set<() => void>();
 let queue: Promise<unknown> = Promise.resolve();
 
@@ -55,7 +56,7 @@ async function read() {
     const text = await AsyncStorage.getItem(KEY);
     let data: any = null;
     try {data = text && JSON.parse(text);} catch {}
-    const record = {done: data?.done === true, muted: data?.muted === true, picks: readPicks(data?.picks), draft: readDraft(data?.draft)};
+    const record = {done: data?.done === true, guest: data?.guest === true, muted: data?.muted === true, picks: readPicks(data?.picks), draft: readDraft(data?.draft)};
     show({...record, status: 'ready', done: record.done || await established()});
     if (view.done && !record.done) save({draft: null});
   } catch {
@@ -77,6 +78,12 @@ export const isMuted = () => view.muted;
 export const saveDraft = (draft: Draft) => {if (!view.done) save({draft});};
 export const savePicks = (picks: Partial<Picks>) => save({picks: {...view.picks, ...picks}});
 export const setMuted = (muted: boolean) => save({muted});
-export const finish = ({goal, game, gameName, companion}: Picks) => save({done: true, draft: null, picks: {goal, game, gameName, companion}});
+export const finish = ({goal, game, gameName, companion}: Picks, guest: boolean) => save({done: true, guest, draft: null, picks: {goal, game, gameName, companion}});
 /** Leaving early keeps what was already remembered, and any answers given so far on a first visit. */
-export const skip = (picks: Picks) => view.done ? undefined : finish(picks);
+export const skip = (picks: Picks, guest: boolean) => view.done ? undefined : finish(picks, guest);
+/** Whether a just-created account should see the onboarding. This phone may have been set up by someone else. */
+export function welcomeNewAccount() {
+  const seen = view.guest;
+  save(seen ? {guest: false} : {picks: noPicks, draft: null});
+  return !seen;
+}

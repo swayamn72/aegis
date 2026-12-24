@@ -21,7 +21,7 @@ import {CompanionOptions, GameOptions, GoalOptions, Reveal, WarmUp, type Check} 
 const home = () => router.dismissTo('/');
 const titles = [['What’s your', 'goal?'], ['Pick your', 'game'], ['Pick your', 'Aegi'], ['Make the', 'call'], ['Your first', 'session']] as const;
 
-export function Flow({again}: {again: boolean}) {
+export function Flow({again, welcome}: {again: boolean; welcome: boolean}) {
   // Finishing marks onboarding as done, which must not change this run half way.
   const [replay] = useState(again);
   const saved = useOnboarding();
@@ -69,18 +69,19 @@ export function Flow({again}: {again: boolean}) {
     to();
   };
   const explore = () => leave(() => {
-    skip(draft);
+    skip(draft, !signedIn);
     if (replay && router.canGoBack()) router.back();
     else home();
   });
   const signIn = () => leave(() => {
-    skip(draft);
+    // They may turn out to need a new account, which starts with the onboarding.
+    skip(draft, false);
     home();
     router.push('/sign-in');
   });
   const done = () => leave(() => {
     haptic.success();
-    finish(draft);
+    finish(draft, !signedIn);
     if (!plan || plan.action === 'Look around') return home();
     router.replace({pathname: '/coaches', params: {kind: plan.kind, game: plan.game}} as Href);
   });
@@ -196,7 +197,7 @@ export function Flow({again}: {again: boolean}) {
       {step === 0 ? signedIn || replay ? null : <Quiet title="I already have an account" onPress={signIn} />
         : step === 2 ? <Quiet title="Skip the warm-up" onPress={() => go(4, {companion: who})} />
         : step === 3 ? check === 'right' ? <View style={{height: 44}} /> : <Quiet title="Skip the warm-up" onPress={() => go(4)} />
-        : step === 4 && plan?.action !== 'Look around' ? <Quiet title="Just look around" onPress={() => leave(() => {finish(draft); home();})} /> : null}
+        : step === 4 && plan?.action !== 'Look around' ? <Quiet title="Just look around" onPress={() => leave(() => {finish(draft, !signedIn); home();})} /> : null}
     </View>
   );
 
@@ -210,7 +211,7 @@ export function Flow({again}: {again: boolean}) {
             onPress={() => {haptic.select(); setMuted(!saved.muted); play('pick');}}>
             <Glyph name={saved.muted ? 'mute' : 'loud'} size={21} tint={saved.muted ? color.dim : color.ivory} weight={2} />
           </Tap>
-          {!reveal && <Quiet title={replay ? 'Close' : 'Skip'} tint={color.muted} onPress={explore} />}
+          {!reveal && <Quiet title={replay && !welcome ? 'Close' : 'Skip'} tint={color.muted} onPress={explore} />}
         </View>
       </View>
       {wide ? (

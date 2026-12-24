@@ -16,7 +16,7 @@ let browser;
 /** Pass `fresh: true` for a genuine first launch, which opens the onboarding. */
 export async function phone({fresh = false, ...options} = {}) {
   const context = await browser.newContext({viewport: {width: 393, height: 852}, deviceScaleFactor: 2, hasTouch: true, isMobile: true, timezoneId: 'Asia/Kolkata', ...options});
-  if (!fresh) await context.addInitScript(() => localStorage.getItem('aegis.onboarding') ?? localStorage.setItem('aegis.onboarding', '{"done":true}'));
+  if (!fresh) await context.addInitScript(() => localStorage.getItem('aegis.onboarding') ?? localStorage.setItem('aegis.onboarding', '{"done":true,"guest":true}'));
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
   page.on('pageerror', e => errors.push(e.message));

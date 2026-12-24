@@ -1,5 +1,5 @@
 import {useMutation} from '@tanstack/react-query';
-import {Stack, router, useLocalSearchParams, useNavigation} from 'expo-router';
+import {Stack, router, useLocalSearchParams, useNavigation, type Href} from 'expo-router';
 import {useRef, useState, type ComponentRef} from 'react';
 import {Linking, TextInput, View} from 'react-native';
 import {KeyboardAwareScrollView} from 'react-native-keyboard-controller';
@@ -9,6 +9,7 @@ import {API_URL, api} from '@/lib/api';
 import {isoDate, typeDate} from '@/lib/format';
 import {signInWithGoogle} from '@/lib/google';
 import {haptic} from '@/lib/haptics';
+import {welcomeNewAccount} from '@/lib/onboarding';
 import {accountChanged, useMe} from '@/lib/queries';
 import type {Me} from '@/lib/types';
 import {PlayerProfileForm} from '@/ui/account/PlayerProfile';
@@ -110,11 +111,15 @@ export default function SignIn() {
     else submit.mutate();
   }
 
-  const close = (title: string) => <Tap hitSlop={12} disabled={locked} onPress={() => router.back()} accessibilityLabel={title}><T style={{fontFamily: font.semi, paddingHorizontal: 8}}>{title}</T></Tap>;
+  const leave = () => {
+    if (codes && joining && welcomeNewAccount()) router.replace('/onboarding?replay=1&welcome=1' as Href);
+    else router.back();
+  };
+  const close = (title: string) => <Tap hitSlop={12} disabled={locked} onPress={leave} accessibilityLabel={title}><T style={{fontFamily: font.semi, paddingHorizontal: 8}}>{title}</T></Tap>;
   if (codes && me) {
     return (
       <KeyboardAwareScrollView key={setup ? 'setup' : 'codes'} contentContainerStyle={{padding: edge, paddingBottom: bottom + 24, gap: 20}}>
-        {setup ? <><Stack.Screen options={{gestureEnabled: true, headerRight: () => close('Skip for now')}} /><PlayerProfileForm me={me} onDone={() => router.back()} /></>
+        {setup ? <><Stack.Screen options={{gestureEnabled: !joining, headerRight: () => close('Skip for now')}} /><PlayerProfileForm me={me} onDone={leave} /></>
           : <RecoveryCodes username={me.username} codes={codes} onDone={() => setSetup(true)} />}
       </KeyboardAwareScrollView>
     );

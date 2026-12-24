@@ -1,5 +1,6 @@
 // First-launch onboarding, its handover, preferences and replay. Usage: node test/onboarding.mjs <lane> [screenshot folder]
 import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
 import {account, origin, passwords, phone, press, see, shot, step, test} from './kit.mjs';
 
 const KEY = 'aegis.onboarding';
@@ -7,7 +8,7 @@ const pick = (page, name) => page.getByRole('radio', {name, exact: true}).filter
 const record = page => page.evaluate(key => JSON.parse(localStorage.getItem(key)), KEY);
 const url = page => {const u = new URL(page.url()); return u.pathname + u.search;};
 const at = (page, path) => page.waitForURL(u => u.pathname + u.search === path);
-const checked = (page, name) => page.getByRole('radio', {name, exact: true}).filter({visible: true}).last().getAttribute('aria-checked');
+const checked = (page, name) => page.getByRole('radio', {name, exact: typeof name === 'string'}).filter({visible: true}).last().getAttribute('aria-checked');
 const fresh = options => phone({fresh: true, ...options});
 const hello = async options => {
   const page = await fresh(options);
@@ -174,6 +175,45 @@ await test(async () => {
     await see(page, /account mascot, which stays the same/);
     assert.equal((await record(page)).picks.companion, 'blaze');
     assert.deepEqual(await api('me'), before, 'The account must not change.');
+    await page.context().close();
+  });
+
+  const join = async (page, name) => {
+    await page.goto(origin + '/sign-in?mode=register');
+    const fill = (label, value) => page.getByLabel(label, {exact: true}).filter({visible: true}).last().fill(value);
+    await fill('Username', name);
+    await fill('Email address', name + '@example.com');
+    await fill('Password', randomBytes(18).toString('base64url'));
+    await fill('Date of birth (18 or over)', '05/05/1995');
+    await page.getByRole('checkbox').click();
+    await press(page, 'Create account', {exact: true});
+    await press(page, 'I’ve saved them');
+    await see(page, 'Choose your mascot');
+    await press(page, 'Skip for now');
+  };
+  const name = () => 'New' + randomBytes(5).toString('hex');
+  await step('a new account sees onboarding on a phone someone else set up', async () => {
+    const page = await fresh();
+    // What an earlier version saved for a signed-in player, with that player's picks.
+    await page.addInitScript(key => localStorage.getItem(key) ?? localStorage.setItem(key, JSON.stringify({done: true, picks: {goal: 'session', game: 'bgmi', gameName: 'BGMI', companion: 'berry'}})), KEY);
+    await join(page, name());
+    await see(page, 'Hey, I’m Aegi!');
+    assert.equal(await checked(page, /^Find a coach/), 'false', 'The last person’s picks must not carry over.');
+    await shot(page, 'new-account');
+    await press(page, 'Skip', {exact: true});
+    await see(page, 'Find a coach');
+    assert.ok(!url(page).startsWith('/onboarding'));
+    await page.context().close();
+  });
+  await step('a guest who saw it is not asked again after signing up', async () => {
+    const page = await hello();
+    await press(page, 'Skip', {exact: true});
+    await see(page, 'Mira');
+    const user = name();
+    await join(page, user);
+    await page.goto(origin + '/profile');
+    await see(page, '@' + user);
+    assert.equal((await record(page)).guest, false);
     await page.context().close();
   });
 
