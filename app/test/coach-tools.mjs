@@ -125,19 +125,16 @@ await test(async () => {
     await press(player, 'Choose a time');
     await see(player, 'Available times');
     await player.getByRole('button', {name: /^\d+:\d\d [AP]M$/}).filter({visible: true}).last().click();
-    await press(player, 'Request booking');
-    await see(player, 'Request sent');
+    await press(player, 'Confirm booking');
+    await see(player, 'You’re booked!');
     await shot(player, '11-player-booked');
   });
-  await step('coach sees the request and accepts', async () => {
+  await step('coach sees the confirmed booking', async () => {
     await coach.goto(tools());
-    await coach.getByRole('button', {name: 'Pending requests, 1'}).waitFor();
     await shot(coach, '12-dashboard');
-    await press(coach, 'Pending requests, 1');
-    await see(coach, /^Expires in 23h/);
-    await shot(coach, '13-requests');
-    await press(coach, 'Accept');
-    await see(coach, 'No pending requests');
+    await press(coach, 'Player bookings, 1');
+    await see(coach, '1 active');
+    assert.equal(await coach.getByRole('button', {name: 'Accept'}).count(), 0);
     await press(coach, 'Active');
     await see(coach, 'Confirmed');
     await shot(coach, '14-active');
@@ -150,14 +147,14 @@ await test(async () => {
     await coach.getByRole('button', {name: '9:00 PM, booked'}).last().scrollIntoViewIfNeeded();
     await shot(coach, '15-booked');
   });
-  await step('a declined request frees the time', async () => {
-    const demo = await account('DemoPlayer');
+  await step('the first player to book a time gets it', async () => {
+    const [demo, aman] = [await account('DemoPlayer'), await account('Aman')];
     const {offers, slots} = await demo('detail', {coachId});
-    await demo('request', {coachId, offerId: offers[0].id, revision: offers[0].revision, slot: slots[0]});
-    await coach.goto(tools('requests?show=pending'));
-    await press(coach, 'Decline');
-    await see(coach, 'No pending requests');
-    assert.ok((await demo('detail', {coachId})).slots.includes(slots[0]));
+    const order = {coachId, offerId: offers[0].id, revision: offers[0].revision, slot: slots[0]};
+    const both = await Promise.allSettled([demo('request', order), aman('request', order)]);
+    assert.deepEqual(both.map(r => r.status).sort(), ['fulfilled', 'rejected']);
+    assert.equal(both.find(r => r.value).value.status, 'accepted');
+    assert.ok(!(await demo('detail', {coachId})).slots.includes(slots[0]));
   });
   await step('booking limits', async () => {
     await coach.goto(tools('settings'));

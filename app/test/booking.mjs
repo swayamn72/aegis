@@ -68,20 +68,17 @@ await test(async () => {
   await signIn(a, 'Aman');
   await signIn(k, 'Kabir');
 
-  await step('request, both sides', async () => {
+  await step('confirmed at once, both sides', async () => {
     await a.goto(origin + '/bookings');
-    await see(a, 'Waiting for reply');
+    await see(a, 'Confirmed');
+    await shot(a, '01-confirmed-player');
     await press(a, /^Booking with Kabir/);
-    await see(a, 'Free to cancel until Kabir accepts.');
-    await shot(a, '01-pending-player');
     await k.goto(origin + '/bookings');
-    await see(k, 'Wants to book you');
+    await see(k, 'Confirmed');
     await shot(k, '02-list-seller');
     await press(k, /^Booking with Aman/);
-    await see(k, /New player|as a player/);
-    await shot(k, '03-pending-seller');
-    await press(k, 'Accept', {exact: true});
     await see(k, 'Confirmed');
+    assert.equal(await k.getByRole('button', {name: 'Accept', exact: true}).count(), 0);
   });
   await step('release a time and agree on another', async () => {
     await a.goto(origin + '/booking/' + id);
@@ -198,7 +195,6 @@ await test(async () => {
 
   const analysis = await offerOf(mira, {kind: 'gameplay_review', title: 'Replay analysis', game: 'valorant', format: 'solo', units: 2, turnaround_days: 2});
   const {id: vod} = await zoya('request', {coachId: miraId, offerId: analysis});
-  await mira('respond', {id: vod, status: 'accepted'});
   const [z, m] = [await phone(), await phone()];
   await signIn(z, 'Zoya');
   await signIn(m, 'Mira');

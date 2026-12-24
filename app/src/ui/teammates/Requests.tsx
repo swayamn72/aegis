@@ -1,10 +1,10 @@
 import {useMutation, useQuery} from '@tanstack/react-query';
 import {Alert, Platform, View} from 'react-native';
 import {api} from '@/lib/api';
-import {mascotFor} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
 import {invitesQuery, openPlayer, openSafety, openTeamChat, openTeammates, ownPostsQuery, refreshTeam, roleRank, title, type Invite} from '@/lib/teammates';
-import {Avatar, Bone, Button, Icon, Notice, Problem, T, Tap} from '@/ui/kit';
+import {Avatar} from '@/ui/Face';
+import {Bone, Button, Icon, Notice, Problem, T, Tap} from '@/ui/kit';
 import {color, font} from '@/ui/theme';
 import {Private} from './parts';
 
@@ -26,7 +26,7 @@ function Row({p, incoming, about}: {p: Invite; incoming?: boolean; about?: strin
     <View style={{backgroundColor: color.surface, borderRadius: 16, borderCurve: 'continuous', padding: 14, gap: 12}}>
       <View style={{flexDirection: 'row', alignItems: 'center', gap: 12}}>
         <Tap disabled={!p.role} onPress={() => openPlayer(p.tag)} accessibilityLabel={`View ${p.tag}’s card`} style={{flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, minWidth: 0}}>
-          <Avatar who={mascotFor(p.tag)} />
+          <Avatar name={p.tag} />
           <View style={{flex: 1, minWidth: 0}}><T v="strong" numberOfLines={1}>@{p.tag}</T>{!!detail && <T v="small">{detail}</T>}</View>
         </Tap>
         <Tap hitSlop={8} accessibilityLabel={`Report or block ${p.tag}`} onPress={() => openSafety({name: '@' + p.tag, tag: p.tag})} style={{padding: 8}}><Icon name="more" /></Tap>

@@ -5,11 +5,11 @@ import {View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {blocksChanged, blocksQuery, confirm, fullDate, type Blocked} from '@/lib/account';
 import {api} from '@/lib/api';
-import {mascotFor} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
 import {usePull} from '@/ui/Screen';
 import {Failed, Gate, Loading} from '@/ui/account/parts';
-import {Avatar, Button, Notice, Problem, T} from '@/ui/kit';
+import {Avatar} from '@/ui/Face';
+import {Button, Notice, Problem, T} from '@/ui/kit';
 import {color, edge} from '@/ui/theme';
 
 function Person({p}: {p: Blocked}) {
@@ -24,7 +24,7 @@ function Person({p}: {p: Blocked}) {
   return (
     <View style={{paddingVertical: 12, borderBottomWidth: 1, borderColor: color.line, gap: 6}}>
       <View style={{flexDirection: 'row', alignItems: 'center', gap: 14}}>
-        <Avatar who={mascotFor(p.username)} size={48} />
+        <Avatar name={p.username} size={48} />
         <View style={{flex: 1, minWidth: 0}}><T v="strong" numberOfLines={1}>@{p.username}</T><T v="small">Blocked {fullDate(p.created)}</T></View>
         <Button outline title="Unblock" busy={undo.isPending} style={{minHeight: 44}}
           onPress={() => confirm(`Unblock @${p.username}?`, 'They may be able to find and message you again.', 'Unblock', () => undo.mutate())} />

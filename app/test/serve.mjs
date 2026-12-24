@@ -101,7 +101,7 @@ const TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
   '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.ico': 'image/x-icon', '.ttf': 'font/ttf',
   '.otf': 'font/otf', '.woff': 'font/woff', '.woff2': 'font/woff2', '.wasm': 'application/wasm', '.glb': 'model/gltf-binary'};
 const isFile = file => statSync(file, {throwIfNoEntry: false})?.isFile() ?? false;
-const proxied = url => /^\/(api|auth)\//.test(url);
+const proxied = url => /^\/(api|auth|photos)\//.test(url);
 
 function serveFile(req, res) {
   const plain = (code, text) => res.writeHead(code, {'content-type': 'text/plain; charset=utf-8'}).end(text);
@@ -175,6 +175,28 @@ async function start() {
     const env = {...cleanEnv, DATABASE_URL: url.href, AEGIS_LOCAL_HTTP: '1', AEGIS_PORT: String(API_PORT),
       AEGIS_GOOGLE: 'fake', AEGIS_PAYMENTS: payments, AEGIS_PUSH: 'off', AEGIS_REGISTER_PER_HOUR: '500',
       AEGIS_LOGIN_PER_15_MIN: '500', AEGIS_WRITES_PER_MIN: '2000', AEGIS_REQUESTS_PER_MIN: '100000', AEGIS_GUESTS_PER_HOUR: '5000'};
+    // A pretend mail server. The last message is kept in a file for the tests.
+    const mail = stateFile.replace(/\.json$/, '-mail.txt'), address = stateFile.replace(/\.json$/, '-smtp.txt');
+    writeFileSync(mail, '');
+    const post = net.createServer(socket => {
+      let text = '', body = false;
+      const say = line => socket.write(line + '\r\n');
+      say('220 test');
+      socket.on('error', () => {}).on('data', chunk => {
+        text += chunk;
+        for (let end; (end = text.indexOf(body ? '\r\n.\r\n' : '\r\n')) >= 0;) {
+          const line = text.slice(0, end);
+          text = text.slice(end + (body ? 5 : 2));
+          if (body) { writeFileSync(mail, line); body = false; say('250 ok'); }
+          else if (line === 'DATA') { body = true; say('354 go'); }
+          else if (line === 'QUIT') { say('221 bye'); socket.end(); }
+          else say('250 ok');
+        }
+      });
+    });
+    await new Promise((done, fail) => post.once('error', fail).listen(0, '127.0.0.1', done));
+    writeFileSync(address, `smtp://127.0.0.1:${post.address().port}`);
+    Object.assign(env, {AEGIS_SMTP_FILE: address, AEGIS_MAIL_FROM: 'Aegis <test@example.com>'});
     const run = (file, args, extra) => spawn(file, args, {cwd: root, env: {...env, ...extra}, stdio: ['ignore', 2, 2], windowsHide: true});
     const server = run(exe, []);
     server.on('error', err => stop(1, `The server did not start: ${err.message}`));

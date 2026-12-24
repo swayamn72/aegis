@@ -2,10 +2,10 @@ import {View, useWindowDimensions} from 'react-native';
 import {GestureDetector, usePanGesture} from 'react-native-gesture-handler';
 import Animated, {interpolate, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue} from 'react-native-reanimated';
 import {scheduleOnRN} from 'react-native-worklets';
-import {mascotFor} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
 import {openPlayer, roleRank, sharedTimes, title, type Match} from '@/lib/teammates';
-import {AMark, Aegi, Button, Icon, T, Tap} from '@/ui/kit';
+import {Face as Portrait} from '@/ui/Face';
+import {AMark, Button, Icon, T, Tap} from '@/ui/kit';
 import {color, font} from '@/ui/theme';
 import {Tag} from './parts';
 
@@ -19,7 +19,7 @@ function Face({p, onOpen}: {p: Match; onOpen?: () => void}) {
     <Tap onPress={onOpen} accessibilityLabel={`${p.tag}, ${roleRank(p)}, ${p.score}% match. View profile`} style={{padding: 18, gap: 12}}>
       <View style={{height: 170, alignItems: 'center', justifyContent: 'flex-end'}}>
         <View style={{position: 'absolute', top: 0}}><AMark width={200} height={166} /></View>
-        <Aegi who={mascotFor(p.tag)} size={158} />
+        <Portrait name={p.tag} size={158} />
       </View>
       <View style={{flexDirection: 'row', alignItems: 'flex-end', gap: 12}}>
         <View style={{flex: 1, minWidth: 0}}>

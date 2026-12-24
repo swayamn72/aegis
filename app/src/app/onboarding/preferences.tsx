@@ -2,6 +2,8 @@ import {Stack, router, type Href} from 'expo-router';
 import {useEffect, useState} from 'react';
 import {ScrollView, View, useWindowDimensions} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
+import {saveMascot} from '@/lib/faces';
+import {asMascot} from '@/lib/format';
 import {savePicks, setMuted, useOnboarding} from '@/lib/onboarding';
 import {useMe} from '@/lib/queries';
 import {Group, Row} from '@/ui/account/parts';
@@ -27,7 +29,7 @@ export default function Preferences() {
   useEffect(openSounds, []);
   if (status !== 'ready') return <Stack.Screen options={{title: 'Your Aegi and picks'}} />;
   const {goal, game} = picks;
-  const who = picks.companion ?? (goal ? goals[goal].buddy : 'mint');
+  const who = asMascot(me?.mascot) ?? picks.companion ?? (goal ? goals[goal].buddy : 'mint');
   const column = Math.min(width, 600) - edge * 2;
   const compact = width < 371;
   const cheer = () => {play('pick'); setAct(a => ({mood: 'cheer', beat: a.beat + 1}));};
@@ -36,10 +38,9 @@ export default function Preferences() {
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{width: column, alignSelf: 'center', paddingBottom: bottom + 32, gap: 14}}>
       <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14, marginLeft: -10, marginVertical: 8}}>
         <Scene who={who} size={column * 0.5} mood={act.mood} beat={act.beat} />
-        <Bubble tail="left" title={act.beat ? cast[who].line : `I’m ${cast[who].name}!`} text={act.beat ? cast[who].hint : `${cast[who].trait}, right here on this phone.`} style={{flexShrink: 1, maxWidth: 270}} />
+        <Bubble tail="left" title={act.beat ? cast[who].line : `I’m ${cast[who].name}!`} text={act.beat ? cast[who].hint : `${cast[who].trait}${me ? '. Other players see me too' : ''}.`} style={{flexShrink: 1, maxWidth: 270}} />
       </View>
-      <CompanionOptions compact={compact} wide={false} value={who} onPick={companion => {savePicks({companion}); cheer();}} />
-      {me?.adult && <Group note="Your Aegi here guides you on this phone. Other players see your account mascot, which stays the same."><Row title="Change account mascot" onPress={() => go('/account/player-profile')} /></Group>}
+      <CompanionOptions compact={compact} wide={false} value={who} onPick={companion => {savePicks({companion}); if (me?.adult) saveMascot(companion).catch(() => {}); cheer();}} />
       <Heading text="Your goal" />
       <GoalOptions compact={compact} wide={false} value={goal} onPick={next => {savePicks({goal: next}); play('pick');}} />
       <Heading text="Your game" />
@@ -49,7 +50,7 @@ export default function Preferences() {
         <Row title="Sound effects" value={muted ? 'Off' : 'On'} onPress={() => {setMuted(!muted); play('pick');}} />
         <Row title="Replay the intro" onPress={() => go('/onboarding?replay=1')} />
       </Group>
-      <T v="small" tint={color.dim} style={{textAlign: 'center'}}>Saved on this phone.</T>
+      <T v="small" tint={color.dim} style={{textAlign: 'center'}}>Your goal and game are saved on this phone.</T>
     </ScrollView>
   </>;
 }

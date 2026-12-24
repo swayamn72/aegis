@@ -5,11 +5,11 @@ import {View} from 'react-native';
 import {KeyboardAwareScrollView} from 'react-native-keyboard-controller';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {api} from '@/lib/api';
-import {mascotFor} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
 import {client} from '@/lib/queries';
 import {cardQuery, invitesQuery, leave, matchesQuery, oneLine, refreshTeam} from '@/lib/teammates';
-import {Avatar, Button, Choice, Field, Problem, T} from '@/ui/kit';
+import {Avatar} from '@/ui/Face';
+import {Button, Choice, Field, Problem, T} from '@/ui/kit';
 import {Private} from '@/ui/teammates/parts';
 import {color, edge} from '@/ui/theme';
 
@@ -37,7 +37,7 @@ export default function Connect() {
     <KeyboardAwareScrollView bottomOffset={90} keyboardShouldPersistTaps="handled" contentContainerStyle={{padding: edge, paddingTop: 24, paddingBottom: Math.max(bottom, 16), gap: 16}}>
       <Stack.Screen options={{presentation: 'formSheet', sheetAllowedDetents: [0.68, 1], sheetGrabberVisible: true, headerShown: false}} />
       <View style={{flexDirection: 'row', alignItems: 'center', gap: 14}}>
-        <Avatar who={mascotFor(tag)} size={64} />
+        <Avatar name={tag} size={64} />
         <View style={{flex: 1}}>
           <T v="slant" accessibilityRole="header" style={{fontSize: 30, lineHeight: 34}} numberOfLines={2}>{recruiting ? 'Invite' : applying ? 'Apply to' : 'Connect with'} @{tag}</T>
           {!!detail && <T v="small">{detail}</T>}

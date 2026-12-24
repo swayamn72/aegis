@@ -73,7 +73,7 @@ export function createBooking({coach,offer,fees,games=[],paid,preferredSlot,open
   const review=offer.kind==='gameplay_review';
   const noSlot=!needsTime(offer,paid);
 
-  const submit=el('button','bk-submit',el('span',null,paid?'Continue to checkout':'Request booking'),icon('arrow'));
+  const submit=el('button','bk-submit',el('span',null,paid?'Continue to checkout':'Confirm booking'),icon('arrow'));
   submit.type='submit';
   submit.disabled=!noSlot;
 
@@ -126,7 +126,7 @@ export function createBooking({coach,offer,fees,games=[],paid,preferredSlot,open
   const bill=el('section','dir-bill',el('h3',null,'Price breakdown'),selected,line(offer.title,offer.price),service,hint,
     el('div','bk-foot',line('Total',offer.price+amount,'dir-total'),
       el('p','bk-note',icon('clock'),el('span',null,!paid?
-        coach.tag+' needs to accept your request. No payment is taken now. You can cancel for free until they accept.':
+        'Your booking is confirmed straight away. No payment is taken now.':
         noSlot?'Your booking is placed only after your payment is confirmed.':
         'The first payment we verify reserves this time. Opening checkout doesn’t hold it.')),message,submit));
 
@@ -142,29 +142,27 @@ export function createBooking({coach,offer,fees,games=[],paid,preferredSlot,open
   return {form,submit,message,title};
 }
 
-// Receipt for an unpaid request the coach hasn't answered yet. The total includes the service fee.
+// Receipt for a confirmed booking without a payment. The total includes the service fee.
 export function createRequestSent({coach,offer,slot,total,games=[],nudge,onClose,onView,onExplore}) {
   const {kicker,lead,details}=heroText(offer,games);
 
-  const title=el('h2',null,'Request sent');
+  const title=el('h2',null,'You’re booked!');
   title.tabIndex=-1;
   const mascot=Object.assign(el('img'),{src:'./aegi-yellow.webp',alt:'',width:512,height:512});
   const art=el('div','bk-art',mascot);
   art.setAttribute('aria-hidden','true');
   const hero=el('div','bk-hero',art,el('div','bk-who',el('p','bk-kicker',kicker),title,
-    el('p','rs-wait','Waiting for '+coach.tag+' to accept.')));
+    el('p','rs-wait','Your booking with '+coach.tag+' is confirmed.')));
 
   const step=(text,mark)=>el('li',null,el('span','rs-dot',mark && icon(mark)),el('span','rs-label',text));
-  const pending=step('Pending','clock');
-  pending.setAttribute('aria-current','step');
-  const steps=el('ol','rs-steps',step('Sent','check'),pending,step('Confirmed'));
-  steps.setAttribute('aria-label','Request status');
+  const steps=el('ol','rs-steps',step('Booked','check'),step('Confirmed','check'));
+  steps.setAttribute('aria-label','Booking status');
 
   const heading=el('h3',null,lead+' '+coach.tag);
   if (coach.verified) heading.append(icon('verified'),el('span','bk-hidden',' Verified'));
   let when;
   if (offer.kind==='gameplay_review') {
-    when=el('p','rs-review','No time slot needed. Send your recording link from My bookings if '+coach.tag+' accepts.');
+    when=el('p','rs-review','No time slot needed. Send your recording link from My bookings.');
   } else if (slot!=null) {
     const date=dateOf(slot);
     // Packs and plans only have their first start time so far.
@@ -183,9 +181,9 @@ export function createRequestSent({coach,offer,slot,total,games=[],nudge,onClose
       button('rs-close','Close',()=>onClose(),icon('close'))),
     el('div','rs-body',el('div','rs-status',hero,steps),
       el('div','rs-details',ticket,
-        el('p','rs-lock',icon('lock'),el('span',null,'Chat opens if '+coach.tag+' accepts.')),
+        el('p','rs-lock',icon('lock'),el('span',null,'Your chat with '+coach.tag+' is open.')),
         nudge,
-        button('bk-submit rs-view','View request',()=>onView(),el('span',null,'View request'),icon('arrow')),
+        button('bk-submit rs-view','View booking',()=>onView(),el('span',null,'View booking'),icon('arrow')),
         button('rs-more',more,()=>onExplore(),more))));
   return {screen,title,mascot};
 }

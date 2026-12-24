@@ -1,10 +1,11 @@
 import {router} from 'expo-router';
 import {memo} from 'react';
 import {View} from 'react-native';
-import {availability, duration, fee, gameName, mascotFor, money} from '@/lib/format';
+import {availability, duration, fee, gameName, money} from '@/lib/format';
 import {client, detailQuery} from '@/lib/queries';
 import type {Kind, Listing} from '@/lib/types';
-import {Avatar, Icon, T, Tap, Verified} from './kit';
+import {Avatar} from '@/ui/Face';
+import {Icon, T, Tap, Verified} from './kit';
 import {color} from './theme';
 
 /** Start loading on touch down, so the profile is usually there when the slide ends. */
@@ -17,7 +18,7 @@ export const CoachRow = memo(function CoachRow({coach, kind, percent}: {coach: L
   return (
     <Tap onPressIn={() => warm(coach.id)} onPress={() => openCoach(coach)} accessibilityLabel={`${coach.tag}, ${coach.specialty ?? ''}, ${total}`}
       style={{flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: color.line}}>
-      <Avatar who={mascotFor(coach.tag)} size={60} />
+      <Avatar name={coach.tag} size={60} />
       <View style={{flex: 1, minWidth: 0, gap: 1}}>
         <View style={{flexDirection: 'row', alignItems: 'center', gap: 6}}>
           <T v="strong" numberOfLines={1} style={{flexShrink: 1}}>{coach.tag}</T>{coach.verified && <Verified />}

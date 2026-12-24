@@ -1,0 +1,123 @@
+// Photos, the twelve Aegi and emailed reset codes. Usage: node test/faces.mjs <lane> [screenshot folder]
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {account, origin, passwords, phone, press, see, shot, signIn, step, test} from './kit.mjs';
+
+const lane = Number(process.argv[2] || 0);
+const mail = () => readFileSync(new URL(`../../.aegis/app-test${lane ? '-' + lane : ''}-mail.txt`, import.meta.url), 'utf8').replace(/=\r\n/g, '');
+const photos = page => page.getByTestId('photo').filter({visible: true});
+
+await test(async () => {
+  const page = await phone(), guest = await phone();
+  const mira = await account('Mira');
+  await signIn(page, 'Mira');
+  await step('twelve Aegi to choose from', async () => {
+    await page.goto(origin + '/account/player-profile');
+    await see(page, 'Choose your Aegi');
+    assert.equal(await page.getByRole('radio').filter({visible: true}).count(), 12);
+    await shot(page, '1-profile');
+    await page.getByRole('radio', {name: 'Cosmo'}).filter({visible: true}).click();
+    await press(page, 'Save profile');
+    await page.waitForTimeout(800);
+    assert.equal((await mira('me')).mascot, 'cosmo');
+  });
+  await step('a photo is cropped, cleaned and shown', async () => {
+    await page.goto(origin + '/account/player-profile');
+    const chosen = page.waitForEvent('filechooser');
+    await press(page, 'Add a photo');
+    await (await chosen).setFiles(new URL('../assets/icon.png', import.meta.url).pathname.slice(process.platform === 'win32' ? 1 : 0));
+    await page.getByRole('button', {name: 'Change photo'}).filter({visible: true}).waitFor();
+    await photos(page).first().waitFor();
+    await shot(page, '2-photo');
+    const {photo} = await mira('me');
+    const res = await fetch(`${origin}/photos/${photo}.jpg`);
+    assert.equal(res.headers.get('content-type'), 'image/jpeg');
+    const bytes = Buffer.from(await res.arrayBuffer());
+    assert.ok(bytes.length > 1000 && !bytes.includes('Exif') && !bytes.includes('JFIF'));
+  });
+  await step('others see it in lists, on the coach page and in chat', async () => {
+    await guest.goto(origin + '/coaches?kind=session');
+    await see(guest, 'Mira');
+    await photos(guest).first().waitFor();
+    await shot(guest, '3-coaches');
+    await press(guest, /^Mira/);
+    await see(guest, 'Player reviews');
+    await photos(guest).first().waitFor();
+    assert.equal(await guest.getByText(/Free during/).count(), 0);
+    await shot(guest, '4-coach');
+    await press(guest, 'Offer details');
+    await see(guest, 'Type');
+    await shot(guest, '5-offer');
+    const [player, aman] = [await phone(), await account('Aman')];
+    const coachId = (await aman('browse', {kind: 'session', limit: 50})).coaches.find(c => c.tag === 'Mira').id;
+    const {offers, slots} = await aman('detail', {coachId});
+    const offer = offers.find(o => o.kind === 'session');
+    const {id} = await aman('request', {coachId, offerId: offer.id, slot: slots.at(-1)});
+    await mira('post', {id, text: 'See you there!'});
+    await signIn(player, 'Aman');
+    await player.goto(origin + '/chat/' + id);
+    await see(player, 'See you there!');
+    await photos(player).first().waitFor();
+    await shot(player, '6-chat');
+  });
+  await step('bad uploads are refused', async () => {
+    for (const image of ['', 'PHN2Zz4=', Buffer.from('\x89PNG').toString('base64')]) await assert.rejects(account('Mira').then(() => fetch(origin + '/api/photo', {method: 'POST',
+      headers: {'content-type': 'application/json'}, body: JSON.stringify({image})})).then(r => {throw new Error(r.status);}), /401/);
+    assert.equal((await fetch(origin + '/photos/' + 'a'.repeat(32) + '.jpg')).status, 404);
+  });
+  await step('removing a photo brings the Aegi back', async () => {
+    const {photo} = await mira('me');
+    await page.goto(origin + '/account/player-profile');
+    await press(page, 'Remove', {exact: true});
+    await page.getByRole('button', {name: 'Add a photo'}).filter({visible: true}).waitFor();
+    assert.equal((await fetch(`${origin}/photos/${photo}.jpg`)).status, 404);
+  });
+  await step('new sign-up screens and an emailed reset code', async () => {
+    const p = await phone(), name = 'Mail' + Date.now().toString(36), email = name.toLowerCase() + '@example.com';
+    const fill = (label, value) => p.getByLabel(label, {exact: true}).filter({visible: true}).last().fill(value);
+    await p.goto(origin + '/sign-in?mode=register');
+    await fill('Email address', email);
+    await fill('Password', 'first password 1');
+    await shot(p, '7-join');
+    await press(p, 'Continue', {exact: true});
+    await see(p, 'Who’s playing?');
+    await shot(p, '8-details');
+    await fill('Username', name);
+    await fill('Day', '31');
+    await fill('Month', '2');
+    await fill('Year', '1995');
+    await see(p, /That date doesn’t exist/);
+    await fill('Day', '14');
+    await see(p, 'You’re all set. Let’s go!');
+    await p.getByRole('checkbox').click();
+    await shot(p, '9-details-done');
+    await press(p, 'Create account', {exact: true});
+    await press(p, 'I’ve saved them');
+    await p.goto(origin + '/profile');
+    await press(p, 'Sign out');
+    await see(p, 'Join Aegis');
+    await p.goto(origin + '/sign-in');
+    await press(p, 'Forgot password?');
+    await fill('Email address', email);
+    await shot(p, '10-forgot');
+    await press(p, 'Email me a code');
+    await see(p, /a code is on its way/);
+    await p.waitForTimeout(1500);
+    const code = /\b([0-9A-Z]{5}-[0-9A-Z]{5})\b/.exec(mail())?.[1];
+    assert.ok(code, 'The email must carry a code.');
+    assert.ok(mail().includes(email));
+    await fill('Code from your email', code);
+    await fill('New password', 'second password 2');
+    await shot(p, '11-reset');
+    await press(p, 'Reset password', {exact: true});
+    await p.waitForURL(u => !u.pathname.startsWith('/sign-in'));
+    await p.goto(origin + '/profile');
+    await see(p, '@' + name);
+    passwords[name] = 'second password 2';
+    await account(name);
+    const again = await fetch(origin + '/api/market', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({action: 'recover', username: email, code, password: 'third password 3'})});
+    assert.equal(again.status, 401, 'A code works once.');
+    const nobody = await fetch(origin + '/api/market', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({action: 'reset_email', email: 'nobody@example.com'})});
+    assert.deepEqual(await nobody.json(), {sent: true}, 'The answer must not reveal who has an account.');
+  });
+});

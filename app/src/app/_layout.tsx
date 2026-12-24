@@ -13,6 +13,7 @@ import {useEffect, type ComponentProps} from 'react';
 import {AppState, Platform} from 'react-native';
 import {GestureHandlerRootView} from 'react-native-gesture-handler';
 import {KeyboardProvider} from 'react-native-keyboard-controller';
+import {usePush} from '@/lib/push';
 import {client} from '@/lib/queries';
 import {OnboardingGate} from '@/ui/onboarding/OnboardingGate';
 import {color, font} from '@/ui/theme';
@@ -44,7 +45,7 @@ const routes: Record<string, ComponentProps<typeof Stack.Screen>['options']> = {
   'booking/[id]': {title: 'Booking'},
   'booking/feedback': {title: 'Feedback', presentation: 'modal'},
   'booking/history': {title: 'Previous feedback'},
-  'booking/offer': {title: 'Offer details', presentation: 'formSheet', sheetAllowedDetents: 'fitToContents', sheetGrabberVisible: true},
+  'booking/offer': {title: '', presentation: 'formSheet', headerShown: false, sheetAllowedDetents: 'fitToContents', sheetGrabberVisible: true},
   'booking/problem': {title: '', presentation: 'modal'},
   'booking/report': {title: 'Report or block', presentation: 'modal'},
   'booking/time': {title: 'Pick a time', presentation: 'formSheet', sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true},
@@ -97,6 +98,11 @@ const sheet = {sheetCornerRadius: 24, contentStyle: {backgroundColor: color.surf
 const styled = (options: (typeof routes)[string]) =>
   Platform.OS === 'android' && typeof options === 'object' && options.presentation === 'formSheet' ? {...options, ...sheet} : options;
 
+function Push() {
+  usePush();
+  return null;
+}
+
 export const unstable_settings = {initialRouteName: '(tabs)'};
 
 export default function Layout() {
@@ -133,6 +139,7 @@ export default function Layout() {
               {Object.entries(routes).map(([name, options]) => <Stack.Screen key={name} name={name} options={styled(options)} />)}
             </Stack>
             <OnboardingGate />
+            <Push />
           </ThemeProvider>
         </QueryClientProvider>
       </KeyboardProvider>

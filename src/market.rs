@@ -247,8 +247,8 @@ async fn action(
     // Share the existing per-IP and per-session write budget.
     let bucket = match op {
         "booking_settings" | "waitlist_join" | "waitlist_leave" | "notices_seen" => "post",
-        "notices" | "player_profile" | "support_decisions" => "read",
-        "player_profile_save" | "availability_save" => "post",
+        "notices" | "player_profile" | "support_decisions" | "faces" => "read",
+        "player_profile_save" | "availability_save" | "mascot_save" | "photo_remove" => "post",
         "checkout_start" => "checkout",
         "checkout_confirm" | "checkout_fake" | "payout_request" | "staff_payout" => "post",
         "checkout_status" | "staff_payouts" | "earnings" | "receipt" | "payment_history"
@@ -258,7 +258,7 @@ async fn action(
         | "staff_listing" | "staff_resolve" | "staff_suspend" | "staff_unsuspend" => "post",
         "staff_overview" | "staff_accounts" | "staff_account" | "staff_reports" | "staff_pros"
         | "staff_log" | "staff_payments" => "read",
-        "recover" | "refresh" | "google_start" => "login",
+        "recover" | "refresh" | "google_start" | "reset_email" => "login",
         "google_register" => "register",
         "google_unlink" | "push_register" | "push_unregister" => "post",
         "offer" | "offer_pause" | "offer_delete" | "pro_apply" | "unit" => "post",
@@ -286,7 +286,15 @@ async fn action(
         return Ok(accounts::logout(db, token, native, now).await?);
     }
     if op == "google_options" {
-        return Ok(crate::google::options());
+        let mut options = crate::google::options();
+        options["resetEmail"] = crate::mail::ready().into();
+        return Ok(options);
+    }
+    if op == "reset_email" {
+        return accounts::email_code(db, &body, now).await;
+    }
+    if op == "faces" {
+        return Ok(crate::faces::faces(db, &body).await?);
     }
     if op == "google_register" {
         let _permit = HASHERS
@@ -311,20 +319,25 @@ async fn action(
         };
         // Owner-only presentation hints. Do not load a full booking history for a dashboard link.
         let mut me = json!(user);
-        let (mascot, pro, inbox): (Option<String>, bool, bool) = sqlx::query_as(&format!(
-            "SELECT (SELECT mascot FROM player_profiles WHERE account_id=$1),
+        let (mascot, photo, pro, inbox): (Option<String>, Option<String>, bool, bool) =
+            sqlx::query_as(&format!(
+                "SELECT (SELECT mascot FROM player_profiles WHERE account_id=$1),
+             (SELECT id FROM account_photos WHERE account_id=$1),
              EXISTS (SELECT 1 FROM coach_profiles WHERE account_id=$1 AND pro_status='approved'),
              CASE WHEN $3 THEN {} ELSE false END",
-            crate::teammates::INBOX_ACTIVITY
-        ))
-        .bind(id)
-        .bind(now - crate::teammates::EXPIRY)
-        .bind(user.adult)
-        .fetch_one(db)
-        .await
-        .map_err(|_| DB_ERROR)?;
+                crate::teammates::INBOX_ACTIVITY
+            ))
+            .bind(id)
+            .bind(now - crate::teammates::EXPIRY)
+            .bind(user.adult)
+            .fetch_one(db)
+            .await
+            .map_err(|_| DB_ERROR)?;
         if let Some(mascot) = mascot {
             me["mascot"] = mascot.into();
+        }
+        if let Some(photo) = photo {
+            me["photo"] = photo.into();
         }
         if pro {
             me["pro"] = true.into();
@@ -429,6 +442,12 @@ async fn action(
     if op == "player_profile" {
         return Ok(player_profile::get(db, &id, &name).await?);
     }
+    if op == "mascot_save" {
+        return Ok(crate::faces::choose(db, &id, &body).await?);
+    }
+    if op == "photo_remove" {
+        return Ok(crate::faces::remove(db, &id).await?);
+    }
     if op == "player_profile_save" {
         return Ok(player_profile::save(db, &id, &name, &body).await?);
     }
@@ -531,7 +550,7 @@ async fn action(
     Ok(payments::decorate(db, op, Some(&id), &body, data).await?)
 }
 
-fn problem(status: u16, text: &str) -> Response<Body> {
+pub(crate) fn problem(status: u16, text: &str) -> Response<Body> {
     response(
         StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
         JSON,

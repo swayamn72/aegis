@@ -20,8 +20,8 @@ export default function OfferDetails() {
     ['Price with service fee', money(o.price + fee(o.price, d.fees.player))],
   ].filter(([, value]) => value) : [];
   return (
-    <View style={{padding: edge, paddingBottom: bottom + 24, gap: 12}}>
-      <Stack.Screen options={{title: 'Offer details', presentation: 'formSheet', sheetAllowedDetents: 'fitToContents', sheetGrabberVisible: true}} />
+    <View style={{padding: edge, paddingTop: 32, paddingBottom: bottom + 24, gap: 12}}>
+      <Stack.Screen options={{title: '', headerShown: false, presentation: 'formSheet', sheetAllowedDetents: 'fitToContents', sheetGrabberVisible: true}} />
       {o ? <>
         <T v="title" accessibilityRole="header">{o.title}</T>
         {!!o.description && <T tint={color.muted}>{o.description}</T>}

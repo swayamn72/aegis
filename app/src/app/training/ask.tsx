@@ -6,14 +6,14 @@ import {useRef, useState, type ComponentRef} from 'react';
 import {ScrollView, TextInput, View} from 'react-native';
 import {KeyboardAvoidingView, useKeyboardState} from 'react-native-keyboard-controller';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import {mascotFor} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
 import {useMe} from '@/lib/queries';
 import {localReply} from '@/lib/training/assistant';
 import {askClaude, cloudQuery} from '@/lib/training/cloud';
 import {commit} from '@/lib/training/store';
 import {changePlan, maxChats, maxTurns, recordTurn, type ChatMessage} from '@/lib/training/training';
-import {Avatar, Button, Choice, Icon, Problem, T, Tap} from '@/ui/kit';
+import {Buddy} from '@/ui/Face';
+import {Button, Choice, Icon, Problem, T, Tap} from '@/ui/kit';
 import {Gate, Glyph, Toggle, useSave, type Ready} from '@/ui/training/parts';
 import {color, edge, font} from '@/ui/theme';
 
@@ -38,7 +38,7 @@ function Ask({state, profile, data}: Ready) {
   const turnsLeft = maxTurns - messages.length / 2;
   const blocked = !turnsLeft || (!thread && !chatsLeft);
   const last = messages.at(-1);
-  const who = mascotFor(me?.username ?? profile.handle);
+  const who = me?.username ?? profile.handle;
 
   function send(input: string) {
     const text = input.trim();
@@ -78,7 +78,7 @@ function Ask({state, profile, data}: Ready) {
 
   const bubble = (key: string, text: string, mine: boolean) => (
     <View key={key} style={{flexDirection: mine ? 'row-reverse' : 'row', alignItems: 'flex-end', gap: 8}}>
-      {!mine && <Avatar who={who} size={32} />}
+      {!mine && <Buddy name={who} size={32} />}
       <View style={{maxWidth: '80%', backgroundColor: mine ? color.raised : color.surface, borderRadius: 18, borderCurve: 'continuous', paddingHorizontal: 14, paddingVertical: 10}}><T selectable>{text}</T></View>
     </View>
   );

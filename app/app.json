@@ -25,6 +25,7 @@
       "expo-image",
       "expo-web-browser",
       ["expo-audio", { "microphonePermission": false, "recordAudioAndroid": false, "enableBackgroundRecording": false, "enableBackgroundPlayback": false }],
+      ["expo-image-picker", { "photosPermission": "Choose a photo for your Aegis profile.", "cameraPermission": false, "microphonePermission": false }],
       "expo-status-bar",
       ["expo-secure-store", { "faceIDPermission": false }],
       ["expo-notifications", { "enableRemoteNotifications": false }],

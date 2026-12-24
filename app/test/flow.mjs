@@ -33,15 +33,14 @@ await test(async () => {
     await see(player, 'Available times');
     await player.getByRole('button', {name: /^\d+:\d\d [AP]M$/}).filter({visible: true}).last().click();
     await shot(player, '4-book');
-    await press(player, 'Request booking');
-    await see(player, 'Request sent');
+    await press(player, 'Confirm booking');
+    await see(player, 'You’re booked!');
     await shot(player, '5-sent');
     await press(player, 'View my bookings');
-    await see(player, 'Waiting for reply');
+    await see(player, 'Confirmed');
   });
-  await step('pro accepts', async () => {
+  await step('pro sees it confirmed', async () => {
     await pro.goto(origin + '/bookings');
-    await press(pro, 'Accept');
     await see(pro, 'Confirmed');
   });
   await step('live chat both ways', async () => {

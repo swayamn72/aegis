@@ -1,18 +1,21 @@
 import {useMutation, useQuery} from '@tanstack/react-query';
 import {useState} from 'react';
-import {Modal, Platform, ScrollView, View} from 'react-native';
+import {Modal, Platform, ScrollView, View, useWindowDimensions} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {playerProfileQuery, type PlayerProfile} from '@/lib/account';
 import {api} from '@/lib/api';
-import type {Mascot} from '@/lib/format';
+import {changePhoto, removePhoto} from '@/lib/faces';
+import {asMascot, mascotFor} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
 import {client} from '@/lib/queries';
 import type {Me} from '@/lib/types';
+import {Face} from '@/ui/Face';
 import {AMark, Aegi, Button, Icon, Problem, T, Tap} from '@/ui/kit';
+import type {Character} from '@/ui/mascot/characters';
+import {CompanionOptions} from '@/ui/onboarding/steps';
 import {color, edge, font} from '@/ui/theme';
 import {Failed, Glyph, Group, Loading} from './parts';
 
-const mascots: [Mascot, string][] = [['play', 'Blue'], ['yellow', 'Yellow'], ['orange', 'Orange'], ['red', 'Red']];
 const LIMIT = 10;
 type Pick = {title: string; value?: string; options: {id: string; name: string}[]};
 
@@ -42,8 +45,9 @@ function Picker({pick, onPick, onClose}: {pick: Pick | null; onPick: (id: string
 }
 
 function Form({me, saved, onDone}: {me: Me; saved: PlayerProfile; onDone: () => void}) {
-  const [mascot, setMascot] = useState<Mascot>(mascots.some(([id]) => id === saved.mascot) ? saved.mascot : 'play');
+  const [mascot, setMascot] = useState<Character>(asMascot(me.mascot) ?? mascotFor(me.username));
   const [games, setGames] = useState(saved.games);
+  const {width} = useWindowDimensions();
   // Empty while choosing a game, then the game whose rank is being chosen.
   const [picking, setPicking] = useState<string | null>(null);
   const title = (slug: string) => saved.catalog.find(g => g.slug === slug);
@@ -55,9 +59,12 @@ function Form({me, saved, onDone}: {me: Me; saved: PlayerProfile; onDone: () => 
       client.setQueryData(playerProfileQuery.queryKey, {...saved, mascot, games});
       void client.invalidateQueries({queryKey: ['player_profile']});
       void client.invalidateQueries({queryKey: ['me']});
+      void client.invalidateQueries({queryKey: ['face']});
     },
     onError: () => haptic.error(),
   });
+  const photo = useMutation({mutationFn: changePhoto, onSuccess: done => {if (done) haptic.success();}, onError: () => haptic.error()});
+  const drop = useMutation({mutationFn: removePhoto, onError: () => haptic.error()});
   const pick: Pick | null = picking === null ? null
     : !picking ? {title: 'Choose a game', options: free.map(g => ({id: g.slug, name: g.name}))}
     : {title: 'Your rank in ' + (title(picking)?.name ?? picking), value: games.find(g => g.slug === picking)?.rank, options: (title(picking)?.ranks ?? []).map(r => ({id: r, name: r}))};
@@ -74,20 +81,19 @@ function Form({me, saved, onDone}: {me: Me; saved: PlayerProfile; onDone: () => 
         <T v="slant" accessibilityRole="header" style={{fontSize: 46, lineHeight: 48}}>{'Player\nprofile'}</T>
         <T tint={color.muted}>@{me.username}</T>
       </View>
-      <Aegi who={mascot} size={160} />
+      {me.photo ? <Face name={me.username} size={140} /> : <Aegi who={mascot} size={160} />}
     </View>
     <View style={{gap: 10}}>
-      <T v="strong" accessibilityRole="header">Choose your mascot</T>
       <View style={{flexDirection: 'row', gap: 10}}>
-        {mascots.map(([id, name]) => (
-          <Tap key={id} accessibilityRole="radio" accessibilityLabel={name} accessibilityState={{checked: id === mascot}} onPress={() => {haptic.select(); setMascot(id);}}
-            style={{flex: 1, aspectRatio: 1, borderRadius: 14, borderCurve: 'continuous', borderWidth: 2, borderColor: id === mascot ? color.yellow : 'transparent', backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center'}}>
-            <Aegi who={id} size={66} />
-            {id === mascot && <View style={{position: 'absolute', top: 5, right: 5, width: 20, height: 20, borderRadius: 10, backgroundColor: color.yellow, alignItems: 'center', justifyContent: 'center'}}>
-              <Glyph name="check" size={14} tint={color.ink} weight={3} /></View>}
-          </Tap>
-        ))}
+        <Button outline title={me.photo ? 'Change photo' : 'Add a photo'} busy={photo.isPending} disabled={drop.isPending} onPress={() => photo.mutate()} style={{flex: 1}} />
+        {me.photo && <Button outline title="Remove" busy={drop.isPending} disabled={photo.isPending} onPress={() => drop.mutate()} />}
       </View>
+      <T v="small">Everyone on Aegis can see your photo. Without one, they see your Aegi.</T>
+      <Problem text={photo.error?.message ?? drop.error?.message} />
+    </View>
+    <View style={{gap: 10}}>
+      <T v="strong" accessibilityRole="header">Choose your Aegi</T>
+      <CompanionOptions compact={width < 371} wide={false} value={mascot} onPick={setMascot} />
     </View>
     <View style={{gap: 10}}>
       <T v="strong" accessibilityRole="header">Your games</T>

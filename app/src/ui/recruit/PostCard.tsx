@@ -1,11 +1,11 @@
 import {router} from 'expo-router';
 import {memo} from 'react';
 import {View, type StyleProp, type ViewStyle} from 'react-native';
-import {mascotFor} from '@/lib/format';
 import {inviting, openApply, openPost, playTimes, postTitle, rolesAndRank, useRelation, visit, type Post} from '@/lib/recruit';
 import {ago, openCard, openSafety, openTeamChat} from '@/lib/teammates';
 import {useMe} from '@/lib/queries';
-import {Avatar, Button, Icon, T, Tap} from '@/ui/kit';
+import {Avatar} from '@/ui/Face';
+import {Button, Icon, T, Tap} from '@/ui/kit';
 import {color, font} from '@/ui/theme';
 import {Fact} from './bits';
 
@@ -29,7 +29,7 @@ export function PostAction({post, short, solid, style}: {post: Post; short?: boo
 export function Author({post, children}: {post: Post; children?: React.ReactNode}) {
   return (
     <View style={{flexDirection: 'row', alignItems: 'center', gap: 10}}>
-      <Avatar who={mascotFor(post.tag)} size={44} />
+      <Avatar name={post.tag} size={44} />
       <View style={{flex: 1, minWidth: 0}}>
         <T v="strong" numberOfLines={1}>@{post.tag}</T>
         <T v="small" numberOfLines={1}>{post.game} · {ago(post.created)}</T>

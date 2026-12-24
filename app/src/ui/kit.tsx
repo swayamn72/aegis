@@ -5,8 +5,8 @@ import {
   type PressableProps, type StyleProp, type TextInputProps, type TextProps, type ViewStyle,
 } from 'react-native';
 import Svg, {Path} from 'react-native-svg';
-import type {Mascot} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
+import {cast, type Character} from './mascot/characters';
 import {color, font} from './theme';
 
 const paths = {
@@ -40,17 +40,8 @@ export function AMark({width, height}: {width: number; height: number}) {
   );
 }
 
-const art: Record<Mascot, number> = {
-  yellow: require('@assets/images/aegi-yellow.webp'), orange: require('@assets/images/aegi-orange.webp'),
-  red: require('@assets/images/aegi-red.webp'), play: require('@assets/images/aegi-play.webp'),
-};
-export const Aegi = ({who, size}: {who: Mascot; size: number}) =>
-  <Image source={art[who]} style={{width: size, height: size}} contentFit="contain" accessible={false} />;
-export const Avatar = ({who, size = 56}: {who: Mascot; size?: number}) => (
-  <View style={{width: size, height: size, borderRadius: size > 44 ? 12 : size / 2, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center'}}>
-    <Aegi who={who} size={size * 0.86} />
-  </View>
-);
+export const Aegi = ({who, size}: {who: Character; size: number}) =>
+  <Image source={cast[who].art} style={{width: size, height: size}} contentFit="contain" accessible={false} />;
 // The logo file is a square with wide margins, so show only its middle band.
 export const Logo = ({width = 96}: {width?: number}) => (
   <View style={{width, height: width / 3.15, overflow: 'hidden'}} accessibilityLabel="Aegis" accessibilityRole="image">
@@ -125,7 +116,7 @@ export const Bone = ({height, style}: {height: number; style?: StyleProp<ViewSty
 export function Notice({title, text, action, onPress, children}: {title: string; text?: string; action?: string; onPress?: () => void; children?: ReactNode}) {
   return (
     <View style={{alignItems: 'center', gap: 10, paddingVertical: 48, paddingHorizontal: 24}}>
-      <Aegi who="yellow" size={110} />
+      <Aegi who="sunny" size={110} />
       <T v="title" style={{textAlign: 'center'}}>{title}</T>
       {text && <T tint={color.muted} style={{textAlign: 'center'}}>{text}</T>}
       {action && onPress && <Button title={action} onPress={onPress} style={{marginTop: 8, paddingHorizontal: 28}} />}

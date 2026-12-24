@@ -296,14 +296,15 @@ pub(super) async fn request(db: &PgPool, me: &str, v: &Value, now: i64) -> Res {
         .map_err(fail)?;
     if sqlx::query_scalar::<_, bool>(
         "SELECT count(*)=5 FROM (SELECT 1 FROM coach_requests
-        WHERE player_id=$1 AND status='pending' LIMIT 5) pending",
+        WHERE player_id=$1 AND (status='pending' OR (status='accepted' AND created>$2)) LIMIT 5) open",
     )
     .bind(me)
+    .bind(now - DAY)
     .fetch_one(&mut *tx)
     .await
     .map_err(fail)?
     {
-        return Err((409, "You already have 5 pending bookings."));
+        return Err((409, "You can make 5 bookings a day. Try again tomorrow."));
     }
     // Lock in a stable order before the offer. Suspension must either see
     // and cancel this booking or finish before we check eligibility.
@@ -353,8 +354,8 @@ pub(super) async fn request(db: &PgPool, me: &str, v: &Value, now: i64) -> Res {
     let key = uuid::Uuid::new_v4().to_string();
     let saved = sqlx::query(
         "INSERT INTO coach_requests(id,coach_id,player_id,slot,kind,price,status,created,
-        offer_id,offer_kind,title,units_total,valid_days,turnaround_days,player_fee,seller_fee,game)
-        SELECT $1,$2,$3,$4,$5,$6,'pending',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16
+        offer_id,offer_kind,title,units_total,valid_days,turnaround_days,player_fee,seller_fee,game,expires)
+        SELECT $1,$2,$3,$4,$5,$6,'accepted',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17
         WHERE NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=$2 AND blocked=$3)
           AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker=$3 AND blocked=$2)",
     )
@@ -374,6 +375,7 @@ pub(super) async fn request(db: &PgPool, me: &str, v: &Value, now: i64) -> Res {
     .bind(fee(f.price, PLAYER))
     .bind(fee(f.price, SELLER))
     .bind(f.game)
+    .bind(now + DAY * i64::from(f.valid_days))
     .execute(&mut *tx)
     .await
     .map_err(booked)?;
@@ -385,7 +387,7 @@ pub(super) async fn request(db: &PgPool, me: &str, v: &Value, now: i64) -> Res {
         reserve(&mut tx, coach, me, &key, s).await?;
     }
     tx.commit().await.map_err(booked)?;
-    Ok(json!({"id":key,"status":"pending"}))
+    Ok(json!({"id":key,"status":"accepted"}))
 }
 
 // Never follow a link. Rebuild from the provider and a single safe identifier.

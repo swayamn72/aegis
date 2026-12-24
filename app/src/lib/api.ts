@@ -20,7 +20,7 @@ async function send(action: string, input: object, bearer: string): Promise<Repl
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), 15000);
   try {
-    const res = await fetch(API_URL + '/api/market', {
+    const res = await fetch(API_URL + (action === 'photo_save' ? '/api/photo' : '/api/market'), {
       method: 'POST',
       credentials: 'omit',
       headers: {

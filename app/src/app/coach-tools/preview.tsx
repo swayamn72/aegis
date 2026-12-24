@@ -4,9 +4,10 @@ import {ScrollView, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {ApiError, api} from '@/lib/api';
 import {profileText, refreshSeller, saveDraft, textConflicts, textProblems, useDraft, type Seller, type SellerProfile} from '@/lib/coach-tools';
-import {mascotFor, nowSeconds} from '@/lib/format';
+import {nowSeconds} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
-import {AMark, Aegi, Button, Icon, Line, Problem, T, Verified} from '@/ui/kit';
+import {Face} from '@/ui/Face';
+import {AMark, Button, Icon, Line, Problem, T, Verified} from '@/ui/kit';
 import {color, edge} from '@/ui/theme';
 import {Gate} from '@/ui/coach-tools/parts';
 
@@ -35,7 +36,7 @@ function Preview({data, p, user}: {data: Seller; p: SellerProfile | null; user: 
       <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{paddingHorizontal: edge, paddingBottom: 24, gap: 14}}>
         <T v="small">This is what players will see.</T>
         <View style={{minHeight: 176, justifyContent: 'center'}}>
-          <View pointerEvents="none" style={{position: 'absolute', right: -edge, top: 0}}><AMark width={190} height={174} /><View style={{position: 'absolute', right: 16, bottom: 4}}><Aegi who={mascotFor(user)} size={146} /></View></View>
+          <View pointerEvents="none" style={{position: 'absolute', right: -edge, top: 0}}><AMark width={190} height={174} /><View style={{position: 'absolute', right: 16, bottom: 4}}><Face name={user} size={146} /></View></View>
           <View style={{width: '58%', gap: 4}}>
             <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}><T v="slant" accessibilityRole="header" adjustsFontSizeToFit minimumFontScale={0.5} numberOfLines={1} style={{fontSize: 48, lineHeight: 52, flexShrink: 1}}>{user}</T>{data.accountVerified && <Verified size={20} />}</View>
             <T v="strong">{text.game.trim()}</T><T tint={color.muted}>{[text.achievement, text.specialty].map(t => t.trim()).filter(Boolean).join(' · ')}</T>

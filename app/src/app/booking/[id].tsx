@@ -6,12 +6,13 @@ import {
   ask, bookingNoun, cancelText, describe, failure, isComplete, isFree, isOpen, isReview, needsMe, otherSide, paymentNote, problems, replyBy, status, tracker,
   unitNoun, useAct, useBooking, useNow, useUnit, type Order,
 } from '@/lib/booking';
-import {mascotFor, money, when} from '@/lib/format';
+import {money, when} from '@/lib/format';
 import {usePull} from '@/ui/Screen';
 import {Delivery} from '@/ui/booking/Delivery';
 import {Reviews} from '@/ui/booking/Reviews';
 import {Fact, Hero, LinkRow, Panel, Progress} from '@/ui/booking/parts';
-import {Avatar, Bone, Button, Line, Notice, Problem, T, Verified} from '@/ui/kit';
+import {Avatar} from '@/ui/Face';
+import {Bone, Button, Line, Notice, Problem, T, Verified} from '@/ui/kit';
 import {color, edge, font} from '@/ui/theme';
 
 export default function BookingScreen() {
@@ -46,7 +47,7 @@ function Details({r, now}: {r: Order; now: number}) {
     {complete && <Hero title={bookingNoun(r) + ' complete'}
       text={r.units_total > 1 ? `All ${r.units_total} ${noun === 'match' ? 'matches' : noun + 's'} confirmed.` : isReview(r) ? 'Feedback delivered.' : `You and ${other} both confirmed.`} />}
     <View style={{flexDirection: 'row', gap: 14, alignItems: 'center'}}>
-      <Avatar who={mascotFor(other)} size={64} />
+      <Avatar name={other} size={64} />
       <View style={{flex: 1, gap: 2}}>
         <View style={{flexDirection: 'row', alignItems: 'center', gap: 6}}>
           <T v="title" accessibilityRole="header" numberOfLines={1} style={{flexShrink: 1}}>{r.incoming ? other : (r.offer_kind === 'match_pack' ? 'Play with ' : 'Train with ') + other}</T>
@@ -132,7 +133,7 @@ function Price({r}: {r: Order}) {
     <View style={{gap: 4}}>
       <View style={{flexDirection: 'row', justifyContent: 'space-between'}}><T v="strong">{r.incoming ? 'Price' : 'Total'}</T><T v="strong">{money(r.price + charge)}</T></View>
       {charge > 0 && <T v="small">Includes {money(charge)} service fee</T>}
-      {isFree(r) ? <T v="small">No payment taken. Free beta.</T>
+      {isFree(r) ? <T v="small">No payment was taken.</T>
         : r.incoming && !r.paid && isOpen(r) && <T v="small">You receive {money(r.price - (r.seller_fee ?? 0))}</T>}
       {!!note && <T v="small">{note}</T>}
     </View>

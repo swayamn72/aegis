@@ -37,7 +37,7 @@ export const Hero = ({title, text}: {title: string; text: string}) => (
       <T v="slant" accessibilityRole="header" style={{fontSize: 44, lineHeight: 46}}>{title}</T>
       <T tint={color.muted}>{text}</T>
     </View>
-    <Aegi who="yellow" size={120} />
+    <Aegi who="sunny" size={120} />
   </View>
 );
 export const LinkRow = ({icon, title, onPress}: {icon: keyof typeof paths; title: string; onPress: () => void}) => (

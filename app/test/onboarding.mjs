@@ -154,7 +154,7 @@ await test(async () => {
     await page.context().close();
   });
 
-  await step('signed-in players are never asked, and keep their account mascot', async () => {
+  await step('signed-in players are never asked, and their Aegi follows them', async () => {
     const page = await hello();
     await press(page, 'I already have an account');
     await page.getByLabel('Email or username').fill('DemoPlayer');
@@ -172,24 +172,25 @@ await test(async () => {
     await page.goto(origin + '/onboarding/preferences');
     await pick(page, 'Blaze');
     await see(page, 'Game plan ready!');
-    await see(page, /account mascot, which stays the same/);
     assert.equal((await record(page)).picks.companion, 'blaze');
-    assert.deepEqual(await api('me'), before, 'The account must not change.');
+    await page.waitForTimeout(600);
+    assert.deepEqual(await api('me'), {...before, mascot: 'blaze'}, 'Only the Aegi changes.');
     await page.context().close();
   });
 
   const join = async (page, name) => {
     await page.goto(origin + '/sign-in?mode=register');
     const fill = (label, value) => page.getByLabel(label, {exact: true}).filter({visible: true}).last().fill(value);
-    await fill('Username', name);
     await fill('Email address', name + '@example.com');
     await fill('Password', randomBytes(18).toString('base64url'));
-    await fill('Date of birth (18 or over)', '05/05/1995');
+    await press(page, 'Continue', {exact: true});
+    await fill('Username', name);
+    await fill('Day', '5');
+    await fill('Month', '5');
+    await fill('Year', '1995');
     await page.getByRole('checkbox').click();
     await press(page, 'Create account', {exact: true});
     await press(page, 'I’ve saved them');
-    await see(page, 'Choose your mascot');
-    await press(page, 'Skip for now');
   };
   const name = () => 'New' + randomBytes(5).toString('hex');
   await step('a new account sees onboarding on a phone someone else set up', async () => {

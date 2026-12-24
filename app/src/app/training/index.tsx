@@ -1,13 +1,13 @@
 import {useInfiniteQuery} from '@tanstack/react-query';
 import {Stack, router} from 'expo-router';
 import {View, ScrollView} from 'react-native';
-import {mascotFor} from '@/lib/format';
 import {bookingsQuery, useMe} from '@/lib/queries';
 import {nextAction, weekSummary} from '@/lib/training/home';
 import {clockLabel, greeting} from '@/lib/training/planner';
 import {useTraining} from '@/lib/training/store';
 import {focuses} from '@/lib/training/training';
-import {AMark, Aegi, Button, Icon, Line, Problem, T, Tap} from '@/ui/kit';
+import {Buddy} from '@/ui/Face';
+import {AMark, Button, Icon, Line, Problem, T, Tap} from '@/ui/kit';
 import {Setup} from '@/ui/training/Setup';
 import {Check, Gate, Glyph, Heading, LinkRow, Meter, Panel, completeTask, go, useSave, type Ready} from '@/ui/training/parts';
 import {color, edge, font} from '@/ui/theme';
@@ -31,7 +31,7 @@ function Home({state, profile, data}: Ready) {
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{paddingHorizontal: edge, paddingBottom: 40, gap: 14}}>
       <View style={{minHeight: 116, justifyContent: 'center'}}>
         <View pointerEvents="none" style={{position: 'absolute', right: -6, top: 0}}><AMark width={140} height={116} /></View>
-        <View pointerEvents="none" style={{position: 'absolute', right: 8, top: 0}}><Aegi who={mascotFor(me?.username ?? profile.handle)} size={112} /></View>
+        <View pointerEvents="none" style={{position: 'absolute', right: 8, top: 0}}><Buddy name={me?.username ?? profile.handle} size={112} /></View>
         <T v="slant" accessibilityRole="header" style={{fontSize: 46, lineHeight: 50}}>Training</T>
         <T tint={color.muted} style={{paddingRight: 140}}>{greeting(profile)}</T>
       </View>

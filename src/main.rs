@@ -1,9 +1,11 @@
 mod accounts;
 mod claude;
 mod coaches;
+mod faces;
 mod google;
 mod limits;
 mod live;
+mod mail;
 mod market;
 mod payments;
 mod player_profile;
@@ -57,6 +59,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         payments::init()?;
         google::init()?;
         push::init()?;
+        mail::init()?;
     }
     if args.first().is_some_and(|cmd| cmd == "migrate") {
         if args.len() != 1 {
@@ -162,6 +165,10 @@ async fn serve(req: Request<Body>, peer: IpAddr) -> Result<Response<Body>, Infal
         handle_profile(req, peer).await
     } else if req.uri().path() == "/api/market" {
         market::route(req, peer).await
+    } else if req.uri().path() == "/api/photo" {
+        faces::upload(req, peer).await
+    } else if req.uri().path().starts_with("/photos/") && req.method() == Method::GET {
+        faces::serve(req.uri().path()).await
     } else if req.uri().path() == "/api/live" {
         live::upgrade(req).await
     } else if matches!(req.uri().path(), "/api/training" | "/api/chat") {

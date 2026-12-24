@@ -4,12 +4,13 @@ import {router, useFocusEffect} from 'expo-router';
 import {useCallback, useState} from 'react';
 import {View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import {mascotFor, nowSeconds, when} from '@/lib/format';
+import {nowSeconds, when} from '@/lib/format';
 import {bookingsQuery, client, useMe} from '@/lib/queries';
 import {ago, invitesQuery, openTeamChat, openTeammates, refreshTeam, teamChatsQuery, type TeamChat} from '@/lib/teammates';
 import type {Booking} from '@/lib/types';
 import {TabScreen, usePull} from '@/ui/Screen';
-import {Avatar, Bone, Button, Choice, Icon, Notice, Problem, T, Tap} from '@/ui/kit';
+import {Avatar} from '@/ui/Face';
+import {Bone, Button, Choice, Icon, Notice, Problem, T, Tap} from '@/ui/kit';
 import {Requests} from '@/ui/teammates/Requests';
 import {color, edge, font} from '@/ui/theme';
 import {openChat} from './bookings';
@@ -26,7 +27,7 @@ function Item({row}: {row: Row}) {
   return (
     <Tap onPress={row.open} accessibilityLabel={(row.unread ? 'Unread chat with ' : 'Chat with ') + row.name}
       style={{flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, borderBottomWidth: 1, borderColor: color.line}}>
-      <Avatar who={mascotFor(row.name)} />
+      <Avatar name={row.name} />
       <View style={{flex: 1, minWidth: 0}}>
         <View style={{flexDirection: 'row', alignItems: 'baseline', gap: 8}}>
           <T v="strong" numberOfLines={1} style={{flex: 1}}>{row.name}</T>{row.time && <T v="small" tint={color.dim}>{row.time}</T>}

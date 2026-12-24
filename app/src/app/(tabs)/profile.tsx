@@ -6,11 +6,12 @@ import {KeyboardAwareScrollView} from 'react-native-keyboard-controller';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {confirm, noticesQuery, openPage} from '@/lib/account';
 import {api} from '@/lib/api';
-import {isoDate, mascotFor, typeDate, type Mascot} from '@/lib/format';
 import {accountChanged, useMe} from '@/lib/queries';
 import type {Me} from '@/lib/types';
 import {usePull} from '@/ui/Screen';
 import {Group, Row} from '@/ui/account/parts';
+import {Face} from '@/ui/Face';
+import {BirthFields, birthDate} from '@/ui/account/Join';
 import {AMark, Aegi, Bone, Button, Field, Notice, Problem, T, Tap, Verified} from '@/ui/kit';
 import {color, edge} from '@/ui/theme';
 
@@ -31,20 +32,19 @@ function Screen({refresh, children}: {refresh: ReactElement<any>; children: Reac
 function ConfirmAge() {
   const [birth, setBirth] = useState('');
   const save = useMutation({
-    mutationFn: () => api('confirm_age', {birthDate: isoDate(birth)}),
+    mutationFn: () => api('confirm_age', {birthDate: birthDate(birth)}),
     onSuccess: async () => accountChanged(await api<Me | null>('me')),
   });
   return (
     <View style={{gap: 12, backgroundColor: color.surface, borderRadius: 16, padding: 16}}>
-      <T v="strong">Confirm your age</T><T v="small">Aegis is for players aged 18 and over.</T>
-      <Field label="Date of birth" placeholder="DD/MM/YYYY" keyboardType="number-pad" value={birth} onChangeText={t => setBirth(typeDate(t))} />
+      <T v="strong">Confirm your age</T>
+      <BirthFields value={birth} onChange={setBirth} />
       <Problem text={save.error?.message} />
-      <Button title="Confirm" busy={save.isPending} disabled={!isoDate(birth)} onPress={() => save.mutate()} />
+      <Button title="Confirm" busy={save.isPending} disabled={!birthDate(birth)} onPress={() => save.mutate()} />
     </View>
   );
 }
 
-const mascots = ['play', 'orange', 'red', 'yellow'];
 const go = (to: string) => router.push(to as Href);
 
 export default function Profile() {
@@ -63,14 +63,14 @@ export default function Profile() {
             <View style={{position: 'absolute', right: -edge, top: -6}}><AMark width={170} height={146} /></View>
             <View style={{flex: 1, minWidth: 0, gap: 4}}>
               <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}><T v="title" numberOfLines={1} style={{flexShrink: 1}}>@{me.username}</T>{me.verified && <Verified />}</View>
-              {me.adult && <T v="small" tint={color.yellow}>Edit profile and mascot</T>}
+              {me.adult && <T v="small" tint={color.yellow}>Edit photo, Aegi and games</T>}
             </View>
-            <Aegi who={(mascots.includes(me.mascot ?? '') ? me.mascot : mascotFor(me.username)) as Mascot} size={136} />
+            <View style={{marginRight: me.photo ? 8 : 0}}><Face name={me.username} size={me.photo ? 116 : 136} /></View>
           </Tap>
           {me.adult ? <>
             <Group>
               <Row icon="card" title="My player card" text="How teammates find you" onPress={() => go('/teammates/card')} />
-              <Row icon="case" title={me.pro ? 'Pro tools' : 'Coach tools'} text="Offers, times and requests" onPress={() => go('/coach-tools')} />
+              <Row icon="case" title={me.pro ? 'Pro tools' : 'Coach tools'} text="Offers, times and bookings" onPress={() => go('/coach-tools')} />
               <Row icon="target" title="Training" onPress={() => go('/training')} />
               {me.payments && <Row icon="chart" title="Payments" text="Receipts and refunds" onPress={() => go('/payments')} />}
             </Group>

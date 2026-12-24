@@ -185,7 +185,7 @@ export function mountPublicProfile(target,{api,user,coach,detail,games=[],initia
   aboutToggle.setAttribute('aria-expanded','false');
   aboutToggle.setAttribute('aria-controls',about.id);
   const booking=el('section','pp-booking',heading,...(offers.length?[list,
-    el('div','pp-note',el('p',null,freeCoach?'Free during beta':'Prices include the '+percent+'% service fee.'),aboutToggle),about]:
+    el('div','pp-note',el('p',null,freeCoach?'No payment is taken yet':'Prices include the '+percent+'% service fee.'),aboutToggle),about]:
     [el('p','pp-empty','No active offers.')]));
   booking.setAttribute('aria-labelledby',heading.id);
   const blockedNote=el('p','pp-empty','You blocked '+coach.tag+'. Unblock them from the menu above to book.');

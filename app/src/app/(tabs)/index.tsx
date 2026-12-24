@@ -59,7 +59,7 @@ export default function Explore() {
       <View style={{marginTop: 8}}>
         <View pointerEvents="none" style={{position: 'absolute', right: -edge, top: 22, width: width * 0.56, height: 226}}>
           <View style={{position: 'absolute', right: -14}}><AMark width={width * 0.6} height={222} /></View>
-          <View style={{position: 'absolute', right: 6, bottom: 0}}><Aegi who="yellow" size={Math.min(width * 0.5, 220)} /></View>
+          <View style={{position: 'absolute', right: 6, bottom: 0}}><Aegi who="sunny" size={Math.min(width * 0.5, 220)} /></View>
         </View>
         <Heading slant title="Play with a pro" onAll={() => all('match_pack')} />
         <View style={{minHeight: 208, width: '54%', gap: 12, paddingTop: 8}}>

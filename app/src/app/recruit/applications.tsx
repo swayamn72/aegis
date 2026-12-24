@@ -4,13 +4,13 @@ import {useState} from 'react';
 import {Alert, Platform, ScrollView, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {api} from '@/lib/api';
-import {mascotFor} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
 import {client, useMe} from '@/lib/queries';
 import {ago, invitesQuery, openPlayer, openTeamChat, teamChatsQuery, type Invite} from '@/lib/teammates';
 import {inviting, myPostsQuery, postTitle, recruitChanged, rolesAndRank, visit} from '@/lib/recruit';
 import {usePull} from '@/ui/Screen';
-import {Avatar, Bone, Button, Icon, Notice, Problem, T, Tap} from '@/ui/kit';
+import {Avatar} from '@/ui/Face';
+import {Bone, Button, Icon, Notice, Problem, T, Tap} from '@/ui/kit';
 import {More} from '@/ui/recruit/PostCard';
 import {Fact, Tabs} from '@/ui/recruit/bits';
 import {color, edge, font} from '@/ui/theme';
@@ -33,7 +33,7 @@ function Request({r, incoming}: {r: Invite; incoming?: boolean}) {
   return (
     <View style={{paddingVertical: 14, gap: 10, borderBottomWidth: 1, borderColor: color.line}}>
       <View style={{flexDirection: 'row', alignItems: 'center', gap: 10}}>
-        <Avatar who={mascotFor(r.tag)} size={44} />
+        <Avatar name={r.tag} size={44} />
         <T v="strong" numberOfLines={1} style={{flexShrink: 1}}>@{r.tag}</T>
         {!!r.role && <Tap hitSlop={6} accessibilityLabel={'View player card of ' + r.tag} onPress={() => openPlayer(r.tag)}
           style={{flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 44}}><T v="small" tint={color.ivory}>View card</T><Icon name="right" size={16} /></Tap>}
@@ -100,7 +100,7 @@ export default function Applications() {
           : threads.data.map(t => (
             <Tap key={t.id} accessibilityLabel={(t.unread ? 'Unread chat with ' : 'Chat with ') + t.tag} onPress={() => openTeamChat(t.id, t.tag)}
               style={{flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderColor: color.line}}>
-              <Avatar who={mascotFor(t.tag)} size={52} />
+              <Avatar name={t.tag} size={52} />
               <View style={{flex: 1, minWidth: 0}}>
                 <T v="strong" numberOfLines={1}>@{t.tag}</T>
                 <T v="small" tint={t.unread ? color.ivory : color.muted} numberOfLines={1}>{t.text || 'Say hello!'}</T>

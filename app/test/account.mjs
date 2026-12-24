@@ -72,8 +72,8 @@ await test(async () => {
   });
   await step('player profile', async () => {
     await press(page, /Edit player profile/);
-    await see(page, 'Choose your mascot');
-    await page.getByRole('radio', {name: 'Orange'}).click();
+    await see(page, 'Choose your Aegi');
+    await page.getByRole('radio', {name: 'Blaze'}).click();
     await press(page, 'Add game');
     await press(page, 'VALORANT');
     await see(page, 'Your rank in VALORANT');
@@ -85,7 +85,7 @@ await test(async () => {
     await see(page, 'My player card');
     const {token} = await call('login', a);
     const saved = await call('player_profile', {}, token);
-    assert.equal(saved.mascot, 'orange');
+    assert.equal(saved.mascot, 'blaze');
     assert.deepEqual(saved.games, [{slug: 'valorant', rank: 'Diamond 2'}]);
   });
   await step('recovery codes', async () => {
@@ -205,7 +205,7 @@ await test(async () => {
     await shot(page, '17-data');
     const copy = JSON.parse(await page.evaluate(() => window.shared.at(-1).text));
     assert.equal(copy.account.username, a.username);
-    assert.equal(copy.player_profile.mascot, 'orange');
+    assert.equal(copy.player_profile.mascot, 'blaze');
     assert.equal(copy.notices.length, 1);
   });
   await step('delete account', async () => {
@@ -227,17 +227,16 @@ await test(async () => {
   await step('google sign-up in the browser', async () => {
     await page.goto(origin + '/sign-in');
     await googlePopup(page, () => press(page, 'Continue with Google'), 'ui-' + run);
-    await see(page, 'Pick a username');
+    await see(page, 'Who’s playing?');
     await fill(page, 'Username', g);
-    await fill(page, 'Date of birth (18 or over)', '05/05/1995');
+    await fill(page, 'Day', '5');
+    await fill(page, 'Month', '5');
+    await fill(page, 'Year', '1995');
     await page.getByRole('checkbox').click();
     await shot(page, '20-google-username');
     await press(page, 'Create account', {exact: true});
     await see(page, 'Save these codes');
     await press(page, 'I’ve saved them');
-    await see(page, 'Choose your mascot');
-    await shot(page, '21-setup');
-    await press(page, 'Skip for now');
     await open(page, '/profile', '@' + g);
   });
   await step('google-only account confirms with Google', async () => {

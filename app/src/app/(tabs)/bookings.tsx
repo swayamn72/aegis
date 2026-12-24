@@ -5,12 +5,13 @@ import {useMemo, useState} from 'react';
 import {ActivityIndicator, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {ask, failure, isComplete, isOpen, isReview, needsMe, otherSide, replyBy, status, tracker, useAct, useNow, type Order} from '@/lib/booking';
-import {mascotFor, money, when} from '@/lib/format';
+import {money, when} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
 import {bookingsQuery, useMe} from '@/lib/queries';
 import type {Booking} from '@/lib/types';
 import {TabScreen, usePull} from '@/ui/Screen';
-import {Avatar, Bone, Button, Choice, Icon, Notice, Problem, T, Tap, Verified} from '@/ui/kit';
+import {Avatar} from '@/ui/Face';
+import {Bone, Button, Choice, Icon, Notice, Problem, T, Tap, Verified} from '@/ui/kit';
 import {color, edge, font} from '@/ui/theme';
 
 export function openChat(b: Booking) {
@@ -27,7 +28,7 @@ function Card({r, now}: {r: Order; now: number}) {
     <View style={{backgroundColor: color.surface, borderRadius: 16, borderCurve: 'continuous', padding: 14, gap: 12}}>
       <Tap onPress={open} accessibilityLabel={`Booking with ${other}, ${status(r, now)}`} style={{gap: 12}}>
         <View style={{flexDirection: 'row', gap: 12, alignItems: 'center'}}>
-          <Avatar who={mascotFor(other)} />
+          <Avatar name={other} />
           <View style={{flex: 1}}>
             <View style={{flexDirection: 'row', alignItems: 'center', gap: 6}}>
               <T v="strong" numberOfLines={1} style={{flexShrink: 1}}>{other}</T>{(r.incoming ? r.playerVerified : r.coachVerified) && <Verified />}

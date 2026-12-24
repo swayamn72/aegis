@@ -382,7 +382,7 @@ coachTest('overview skips a time held by a paid request and explains the hold', 
     hour:'numeric',minute:'2-digit',timeZoneName:'short',
   });
   assert.ok(form('Next open · Tomorrow, ' + next));
-  assert.match(allText(form('main')), /first verified payment reserves the time.*up to 24 hours/);
+  assert.match(allText(form('main')), /first player to book a time gets it/);
 });
 
 coachTest('dashboard respects server capacity even when a listed time looks free', async () => {

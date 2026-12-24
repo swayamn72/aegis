@@ -5,14 +5,14 @@ import {useState} from 'react';
 import {Alert, Platform, View} from 'react-native';
 import {KeyboardAwareScrollView} from 'react-native-keyboard-controller';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import {mascotFor} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
 import {gamesQuery, useMe} from '@/lib/queries';
 import {
   cardMascot, cardQuery, leave, oneLine, profileUrl, ranks, roles, saveCard, sites, times, title, vibes, type Card, type Site,
 } from '@/lib/teammates';
 import type {Game} from '@/lib/types';
-import {Aegi, Bone, Button, Choice, Field, Icon, Notice, Problem, T, Tap} from '@/ui/kit';
+import {Face} from '@/ui/Face';
+import {Bone, Button, Choice, Field, Icon, Notice, Problem, T, Tap} from '@/ui/kit';
 import {Chips, Pick, Section, Toggle} from '@/ui/teammates/parts';
 import {color, edge} from '@/ui/theme';
 
@@ -86,7 +86,7 @@ function Editor({username, card, games, languages, regions}: {username: string; 
         <View style={{flex: 1}}>
           <T v="slant" accessibilityRole="header">{card ? 'Edit player card' : 'Create player card'}</T><T v="strong">@{username}</T>
         </View>
-        <Aegi who={mascotFor(username)} size={104} />
+        <Face name={username} size={104} />
       </View>
       <Pick label="Game" options={gone ? [...listed, gone] : listed} name={s => games.find(g => g.slug === s)?.name ?? s + ' (unavailable)'} value={f.game} onPick={game => set({game})} />
       <Pick label="Your role" options={roles} name={title} value={f.role} onPick={role => set({role})} />

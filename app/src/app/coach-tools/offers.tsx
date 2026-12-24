@@ -56,7 +56,7 @@ function Offers({data, user}: {data: Seller; user: string}) {
   return (
     <ScrollView contentInsetAdjustmentBehavior="automatic" refreshControl={refresh} contentContainerStyle={{paddingHorizontal: edge, paddingBottom: bottom + 24, gap: 12}}>
       <View><T v="slant" accessibilityRole="header">Your offers</T><T tint={color.muted}>{active} of {MAX_ACTIVE} active · {rows.length - active} paused</T></View>
-      {!data.payments && <T v="small">Free during the beta. Your prices are shown, but no payment is taken.</T>}
+      {!data.payments && <T v="small">Payments aren’t switched on yet. Players see your prices, but nothing is charged.</T>}
       {!rows.length ? <Notice title="No offers yet" text="Add one so players can book you." action="Add offer" onPress={() => edit()} /> : <>
         <Button title="Add offer" onPress={() => edit()} />
         {full && <T v="small" tint={color.yellow}>Pause an offer to activate another one.</T>}

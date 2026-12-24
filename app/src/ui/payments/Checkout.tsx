@@ -6,7 +6,7 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {openPage} from '@/lib/account';
 import {API_URL, ApiError, api} from '@/lib/api';
 import {isReview, picksTime, useNow, type Profile} from '@/lib/booking';
-import {fee, mascotFor, openSlots, when} from '@/lib/format';
+import {fee, openSlots, when} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
 import {
   LIMIT, TERMS, ending, expired, keep, lost, once, othersLine, receiptHref, refundTerms, rupees, sameTarget, savedQuery, statusQuery,
@@ -14,7 +14,8 @@ import {
 } from '@/lib/payments';
 import {client, detailQuery} from '@/lib/queries';
 import type {Booking, Kind} from '@/lib/types';
-import {Aegi, Bone, Button, Icon, Notice, Problem, T, Tap} from '@/ui/kit';
+import {Face} from '@/ui/Face';
+import {Bone, Button, Icon, Notice, Problem, T, Tap} from '@/ui/kit';
 import {Bill, TestNote} from './parts';
 import {color, edge, font} from '@/ui/theme';
 
@@ -38,7 +39,7 @@ function Item({tag, title, kind, slot}: {tag: string; title: string; kind: Kind;
         <T tint={slot ? color.yellow : color.muted} style={slot ? {fontFamily: font.semi} : undefined}>{slot ? when(slot)
           : review(kind) ? 'No time slot needed. Send your recording from your bookings.' : `Arrange times with @${tag} in your bookings.`}</T>
       </View>
-      <Aegi who={mascotFor(tag)} size={96} />
+      <Face name={tag} size={96} />
     </View>
   );
 }

@@ -97,7 +97,7 @@ function Editor({data, user, id}: {data: Seller; user: string; id?: string}) {
               <Line />
               <Row left={`Aegis commission (${data.fees.seller}%)`} right={'− ' + money(fee(price, data.fees.seller))} />
               <Row strong left={data.payments ? 'You receive' : 'Your share'} right={money(price - fee(price, data.fees.seller))} tint={color.yellow} />
-              {!data.payments && <T v="small">Bookings are free during the beta, so no money moves yet.</T>}
+              {!data.payments && <T v="small">Payments aren’t switched on yet, so no money moves.</T>}
             </View>)}
         </View>
         <View style={{gap: 4}}>

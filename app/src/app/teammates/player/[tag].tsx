@@ -5,14 +5,14 @@ import {useState} from 'react';
 import {ScrollView, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {ApiError} from '@/lib/api';
-import {mascotFor} from '@/lib/format';
 import {gamesQuery, useMe} from '@/lib/queries';
 import {
   cardGame, cardQuery, currentMatch, invitesQuery, joinTimes, maskTimes, matchesQuery, openCard, openConnect, openRequests, openSafety, openTeamChat,
   playerQuery, profileUrl, refreshTeam, roleRank, sharedTimes, sites, teamChatsQuery, title, type Player, type Site,
 } from '@/lib/teammates';
 import {usePull} from '@/ui/Screen';
-import {AMark, Aegi, Bone, Button, Icon, Notice, T, Tap} from '@/ui/kit';
+import {Face} from '@/ui/Face';
+import {AMark, Bone, Button, Icon, Notice, T, Tap} from '@/ui/kit';
 import {Breakdown, Glyph, Private} from '@/ui/teammates/parts';
 import {color, edge, font} from '@/ui/theme';
 
@@ -72,7 +72,7 @@ export default function PlayerProfile() {
           <T v="slant" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit style={{fontSize: 46, lineHeight: 52}}>@{p.tag}</T>
           <T v="strong">{p.game}</T><T tint={color.muted}>{roleRank(p)}</T>
         </View>
-        <Aegi who={mascotFor(p.tag)} size={150} />
+        <Face name={p.tag} size={150} />
       </View>
       {match && <View style={{borderTopWidth: 1, borderBottomWidth: 1, borderColor: color.line, paddingVertical: 12, gap: 8}}>
         <Tap accessibilityLabel={`${match.score}% match. How you match`} accessibilityState={{expanded: open}} onPress={() => setOpen(!open)} style={{flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44}}>

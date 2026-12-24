@@ -1,13 +1,13 @@
 import {useEffect, useState} from 'react';
 import {BackHandler, View} from 'react-native';
 import {KeyboardAwareScrollView} from 'react-native-keyboard-controller';
-import {mascotFor} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
 import {useMe} from '@/lib/queries';
 import {TAG_PATTERN} from '@/lib/training/homework';
 import {TAG_HELP, steps, type Profile} from '@/lib/training/profile';
 import {saveProfile} from '@/lib/training/store';
-import {Aegi, Button, Choice, Field, Icon, Problem, T, Tap} from '@/ui/kit';
+import {Buddy} from '@/ui/Face';
+import {Button, Choice, Field, Icon, Problem, T, Tap} from '@/ui/kit';
 import {color, edge} from '@/ui/theme';
 import {Meter, useSave} from './parts';
 
@@ -44,7 +44,7 @@ export function Setup() {
           <T v="display" accessibilityRole="header">{step?.title ?? 'Make it yours'}</T>
           <T tint={color.muted}>{step?.hint ?? 'Pick the tag Aegi will greet you with.'}</T>
         </View>
-        <Aegi who={mascotFor(tag || 'aegis')} size={110} />
+        <Buddy name={tag || 'aegis'} size={110} />
       </View>
       <Meter value={index + 1} max={4} label="Setup progress" />
       {step ? step.options.map(o => {

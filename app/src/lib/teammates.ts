@@ -1,3 +1,4 @@
+import {characters} from '@/ui/mascot/characters';
 import {queryOptions} from '@tanstack/react-query';
 import {router, type Href} from 'expo-router';
 import {useSyncExternalStore} from 'react';
@@ -55,8 +56,7 @@ export async function saveCard(card: Card) {
 }
 /** The server still stores a card mascot. The app shows everyone by username. */
 export const cardMascot = (username: string) => {
-  const art = mascotFor(username);
-  return art === 'play' ? 'blue' : art;
+  return (['blue', 'orange', 'red', 'yellow'] as const)[characters.indexOf(mascotFor(username)) % 4];
 };
 
 export const title = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

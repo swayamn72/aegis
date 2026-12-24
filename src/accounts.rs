@@ -163,7 +163,7 @@ pub fn attempt_key<'a>(op: &str, name: &'a str, body: &Value) -> std::borrow::Co
             let digest = token_hash(body["refreshToken"].as_str().unwrap_or_default());
             hex::encode(&digest[..10]).into()
         }
-        "login" | "recover" => {
+        "login" | "recover" | "reset_email" => {
             let name = identifier(body);
             // Never keep an address in the limiter. The digest prefix has the shape of a username.
             match normalize_email(name) {
@@ -483,6 +483,71 @@ pub(crate) async fn issue_codes(db: &mut PgConnection, id: &str, now: i64) -> Ou
     Ok(json!(codes))
 }
 
+/// Emails a short-lived code to an address that signs in to an account. The answer never says
+/// whether one was sent, and the lookup and sending happen after it.
+pub async fn email_code(db: &PgPool, body: &Value, now: i64) -> Result<Value, ActionError> {
+    if !crate::mail::ready() {
+        return Err((
+            404,
+            "Reset emails are not available yet. Use a saved recovery code.",
+        )
+            .into());
+    }
+    let email = body["email"]
+        .as_str()
+        .and_then(normalize_email)
+        .ok_or(BAD_EMAIL)?;
+    let db = db.clone();
+    tokio::spawn(async move {
+        if send_code(&db, &email, now).await.is_err() {
+            eprintln!("A reset code could not be prepared.");
+        }
+    });
+    Ok(json!({"sent":true}))
+}
+
+const EMAIL_CODE_SECS: i64 = 15 * 60;
+
+async fn send_code(db: &PgPool, email: &str, now: i64) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    let found: Option<(String, String)> = sqlx::query_as(
+        "SELECT u.id, u.username FROM account_emails e JOIN account_users u ON u.id=e.account_id
+         WHERE e.email_hash=$1 AND u.username_key IS NOT NULL AND u.suspended_at IS NULL FOR UPDATE OF u",
+    )
+    .bind(email_hash(email))
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((id, name)) = found else {
+        return Ok(());
+    };
+    sqlx::query("DELETE FROM account_recovery_codes WHERE account_id=$1 AND expires IS NOT NULL AND created<=$2")
+        .bind(&id)
+        .bind(now - 86_400)
+        .execute(&mut *tx)
+        .await?;
+    // At most one a minute and five a day, so nobody's inbox can be flooded.
+    let (sent, last): (i64, Option<i64>) = sqlx::query_as(
+        "SELECT count(*), max(created) FROM account_recovery_codes WHERE account_id=$1 AND expires IS NOT NULL",
+    )
+    .bind(&id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if sent >= 5 || last.is_some_and(|t| t > now - 60) {
+        return Ok(());
+    }
+    let code = new_code();
+    sqlx::query("INSERT INTO account_recovery_codes(account_id,code_hash,created,expires) VALUES ($1,$2,$3,$4)")
+        .bind(&id)
+        .bind(code_hash(&code))
+        .bind(now)
+        .bind(now + EMAIL_CODE_SECS)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let _ = crate::mail::send_code(email, &name, &code).await;
+    Ok(())
+}
+
 async fn recover(
     db: &PgPool,
     name: &str,
@@ -503,10 +568,12 @@ async fn recover(
     let account: Option<(String, String, bool, bool, bool)> = sqlx::query_as(
         "SELECT u.id, u.username, u.verified, u.adult_confirmed_at IS NOT NULL, u.suspended_at IS NOT NULL
          FROM account_users u JOIN account_recovery_codes c ON c.account_id=u.id
-         WHERE u.id=$1 AND c.code_hash=$2 AND c.used_at IS NULL FOR UPDATE OF u",
+         WHERE u.id=$1 AND c.code_hash=$2 AND c.used_at IS NULL
+         AND (c.expires IS NULL OR c.expires>$3) FOR UPDATE OF u",
     )
     .bind(id)
     .bind(&digest)
+    .bind(now)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|_| FAILED)?;
@@ -531,6 +598,13 @@ async fn recover(
     if used.rows_affected() != 1 {
         return Err(WRONG_CODE.into());
     }
+    // Other emailed codes stop working, but still count towards the daily limit.
+    sqlx::query("UPDATE account_recovery_codes SET used_at=$2 WHERE account_id=$1 AND expires IS NOT NULL AND used_at IS NULL")
+        .bind(&id)
+        .bind(now)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| FAILED)?;
     // password_reset removes all sessions and refresh tokens before issuing the replacement.
     sqlx::query("UPDATE account_users SET password_hash=$2 WHERE id=$1")
         .bind(&id)
@@ -709,7 +783,7 @@ pub async fn safety(db: &PgPool, id: &str, token: &str, body: &Value, now: i64) 
     match body["action"].as_str() {
         Some("recovery_status") => {
             let remaining: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM account_recovery_codes WHERE account_id=$1 AND used_at IS NULL",
+                "SELECT count(*) FROM account_recovery_codes WHERE account_id=$1 AND used_at IS NULL AND expires IS NULL",
             ).bind(id).fetch_one(db).await.map_err(|_| FAILED)?;
             let google: Option<Value> = sqlx::query_scalar(
                 "SELECT jsonb_build_object('linked',true,'passwordSet',NOT password_unset)
@@ -829,11 +903,13 @@ pub async fn export(db: &PgPool, id: &str, body: &Value) -> Outcome {
                 || coalesce((SELECT jsonb_build_object('google_linked_at',linked_at,'password_set',NOT password_unset)
                     FROM account_google WHERE account_id=u.id),'{}'::jsonb),
             'recovery', (SELECT jsonb_build_object('remaining',count(*) FILTER (WHERE used_at IS NULL),
-                         'created',max(created)) FROM account_recovery_codes WHERE account_id=u.id),
+                         'created',max(created)) FROM account_recovery_codes WHERE account_id=u.id AND expires IS NULL),
             'coach', (SELECT to_jsonb(p) FROM coach_profiles p WHERE p.account_id=u.id),
             'player_card', (SELECT to_jsonb(c) - 'account_id' FROM player_cards c WHERE c.account_id=u.id),
             'player_profile', (SELECT jsonb_build_object('mascot',mascot,'games',games)
                 FROM player_profiles WHERE account_id=u.id),
+            'photo', (SELECT jsonb_build_object('created',created,'jpeg_base64',encode(image,'base64'))
+                FROM account_photos WHERE account_id=u.id),
             'usage', (SELECT jsonb_build_object('day',day,'calls',calls,'threads',threads) FROM ai_usage WHERE actor=u.id))
          FROM account_users u WHERE u.id=$1 AND u.username_key IS NOT NULL",
     )

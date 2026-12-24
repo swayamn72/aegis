@@ -156,7 +156,6 @@ test('search during loading keeps the placeholder, then matches CS2 locally with
   await setImmediate();
   assert.equal(results.childElementCount,1);
   assert.equal(results.find('dir-card').dataset.coach,'second');
-  assert.equal(root.find('dir-beta').hidden,false);
   assert.doesNotMatch(words(results),/₹/);
   query.value='  mira ';
   query.dispatchEvent(new Event('input'));
@@ -164,19 +163,17 @@ test('search during loading keeps the placeholder, then matches CS2 locally with
   assert.deepEqual(calls.map(c=>c.action),['browse','games']);
 });
 
-test('a paid directory hides the beta label and preserves fee display across pages',async ()=>{
+test('a paid directory preserves fee display across pages',async ()=>{
   const {root,calls,results,pager}=browseDirectory();
   calls[0].resolve({coaches:[listing],fees:detail.fees,payments:'fake',next:'next'});
   await setImmediate();
   calls[1].resolve(catalog);
   await setImmediate();
-  assert.equal(root.find('dir-beta').hidden,true);
   assert.match(words(results.find('dir-price')),/From ₹475\s+\+ ₹24 fee/);
   pager.firstElementChild.click();
   assert.deepEqual(calls[2].input,{cursor:'next'});
   calls[2].resolve({coaches:[{...listing,id:'second',price:200}],fees:detail.fees});
   await setImmediate();
-  assert.equal(root.find('dir-beta').hidden,true);
   assert.match(words(results.lastElementChild.find('dir-price')),/From ₹200\s+\+ ₹10 fee/);
 });
 
@@ -200,7 +197,7 @@ test('direct coach page uses the published copy and quoted session, then returns
   assert.equal(words(page.find('pp-bio')),profile.bio);
   assert.equal(words(page.find('pp-record')),'Aim & mechanics\nImmortal 3 peak');
   assert.match(words(page),/Verified.*24 sessions completed/s);
-  assert.match(words(page),/Coaching offers.*1 recording · Feedback in 2 days.*1-on-1 session · 60 min.*Free during beta/s);
+  assert.match(words(page),/Coaching offers.*1 recording · Feedback in 2 days.*1-on-1 session · 60 min.*No payment is taken yet/s);
   assert.doesNotMatch(words(page),/₹|service fee|Pro player|outdated/);
   assert.equal(page.find('pp-offers').children[1].firstElementChild.checked,true);
   page.find('pp-cta').click();

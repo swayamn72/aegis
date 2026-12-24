@@ -1,12 +1,12 @@
 import {Stack} from 'expo-router';
 import {ScrollView, View} from 'react-native';
-import {mascotFor} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
 import {useMe} from '@/lib/queries';
 import {clockLabel, dayKey, weekDays} from '@/lib/training/planner';
 import {commit} from '@/lib/training/store';
 import {focuses} from '@/lib/training/training';
-import {Aegi, Problem, T, Tap} from '@/ui/kit';
+import {Buddy} from '@/ui/Face';
+import {Problem, T, Tap} from '@/ui/kit';
 import {Check, Gate, Glyph, Heading, Meter, Panel, completeTask, go, useSave, type Ready} from '@/ui/training/parts';
 import {color, edge, font} from '@/ui/theme';
 
@@ -46,7 +46,7 @@ function Week({state, profile, data}: Ready) {
         {state.week.goal ? <Check last title={state.week.goal} on={state.week.done} onPress={() => save.run(() => commit(s => {s.week.done = !s.week.done;}), haptic.tap)} />
           : <Tap onPress={() => go('/training/goals')} style={{flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44}}><Glyph name="plus" size={20} tint={color.yellow} /><T tint={color.yellow} style={{fontFamily: font.semi}}>Add a personal goal</T></Tap>}
         {(met || !next) && <View style={{flexDirection: 'row', alignItems: 'center', gap: 12}}>
-          <Aegi who={mascotFor(me?.username ?? profile.handle)} size={64} /><T style={{flex: 1}}>{met ? 'Nice work! You reached your weekly goal.' : 'Time for a well-earned break.'}</T></View>}
+          <Buddy name={me?.username ?? profile.handle} size={64} /><T style={{flex: 1}}>{met ? 'Nice work! You reached your weekly goal.' : 'Time for a well-earned break.'}</T></View>}
       </Panel>
       <Problem text={save.error} />
       <Panel>

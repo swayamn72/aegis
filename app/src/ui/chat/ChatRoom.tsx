@@ -6,13 +6,14 @@ import {ActivityIndicator, FlatList, TextInput, View} from 'react-native';
 import {KeyboardAvoidingView, useKeyboardState} from 'react-native-keyboard-controller';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {api} from '@/lib/api';
-import {clock, day, mascotFor, nowSeconds, when} from '@/lib/format';
+import {clock, day, nowSeconds, when} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
 import {client, useMe} from '@/lib/queries';
 import {openPlayer, openSafety, teamChatsQuery} from '@/lib/teammates';
 import type {Message} from '@/lib/types';
 import {chatKey, isClosed, useChat} from '@/lib/useChat';
-import {Avatar, Icon, Notice, Problem, T, Tap} from '@/ui/kit';
+import {Avatar} from '@/ui/Face';
+import {Icon, Notice, Problem, T, Tap} from '@/ui/kit';
 import {color, edge, font} from '@/ui/theme';
 
 type Row = Message & {key: string; pending?: boolean};
@@ -106,7 +107,7 @@ export function ChatRoom({id, name, team = false}: {id: string; name: string; te
               const last = newer?.author !== m.author || newer.at - m.at > 300;
               return (
                 <View style={{flexDirection: mine ? 'row-reverse' : 'row', alignItems: 'flex-end', gap: 8, marginBottom: last ? 10 : 0, opacity: m.pending ? 0.6 : 1}}>
-                  {last && !mine ? <Avatar who={mascotFor(m.author)} size={32} /> : !mine && <View style={{width: 32}} />}
+                  {last && !mine ? <Avatar name={m.author} size={32} /> : !mine && <View style={{width: 32}} />}
                   <View style={{maxWidth: '78%', gap: 3}}>
                     <View style={{backgroundColor: mine ? color.raised : '#17181a', borderRadius: 18, borderCurve: 'continuous', paddingHorizontal: 14, paddingVertical: 9}}>
                       <T selectable>{m.text}</T>

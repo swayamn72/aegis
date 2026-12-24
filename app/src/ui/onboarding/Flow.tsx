@@ -4,6 +4,7 @@ import {useCallback, useEffect, useRef, useState, type ComponentRef} from 'react
 import {AccessibilityInfo, BackHandler, Platform, ScrollView, View, useWindowDimensions} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import Svg, {Defs, LinearGradient, Rect, Stop} from 'react-native-svg';
+import {saveMascot} from '@/lib/faces';
 import {haptic} from '@/lib/haptics';
 import {finish, saveDraft, setMuted, skip, useOnboarding, type Draft} from '@/lib/onboarding';
 import {gamesQuery, useMe} from '@/lib/queries';
@@ -36,7 +37,10 @@ export function Flow({again, welcome}: {again: boolean; welcome: boolean}) {
   const [party, setParty] = useState(0);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const leaving = useRef(false);
-  const signedIn = !!useMe().data;
+  const me = useMe().data;
+  const signedIn = !!me;
+  // The Aegi they picked is the one other players see.
+  const wear = () => {if (me?.adult && draft.companion) saveMascot(draft.companion).catch(() => {});};
   useQuery(gamesQuery);
 
   const {step, goal, game} = draft;
@@ -70,6 +74,7 @@ export function Flow({again, welcome}: {again: boolean; welcome: boolean}) {
   };
   const explore = () => leave(() => {
     skip(draft, !signedIn);
+    wear();
     if (replay && router.canGoBack()) router.back();
     else home();
   });
@@ -82,6 +87,7 @@ export function Flow({again, welcome}: {again: boolean; welcome: boolean}) {
   const done = () => leave(() => {
     haptic.success();
     finish(draft, !signedIn);
+    wear();
     if (!plan || plan.action === 'Look around') return home();
     router.replace({pathname: '/coaches', params: {kind: plan.kind, game: plan.game}} as Href);
   });
@@ -197,7 +203,7 @@ export function Flow({again, welcome}: {again: boolean; welcome: boolean}) {
       {step === 0 ? signedIn || replay ? null : <Quiet title="I already have an account" onPress={signIn} />
         : step === 2 ? <Quiet title="Skip the warm-up" onPress={() => go(4, {companion: who})} />
         : step === 3 ? check === 'right' ? <View style={{height: 44}} /> : <Quiet title="Skip the warm-up" onPress={() => go(4)} />
-        : step === 4 && plan?.action !== 'Look around' ? <Quiet title="Just look around" onPress={() => leave(() => {finish(draft, !signedIn); home();})} /> : null}
+        : step === 4 && plan?.action !== 'Look around' ? <Quiet title="Just look around" onPress={() => leave(() => {finish(draft, !signedIn); wear(); home();})} /> : null}
     </View>
   );
 

@@ -3,10 +3,11 @@ import {router, type Href} from 'expo-router';
 import {ScrollView, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {HOUR, earningsQuery, limitSummary, nextOpening, onDay, refreshSeller, today, useSellerAction, type Seller, type SellerProfile} from '@/lib/coach-tools';
-import {clock, day, mascotFor, money, nowSeconds} from '@/lib/format';
+import {clock, day, money, nowSeconds} from '@/lib/format';
 import type {Me} from '@/lib/types';
 import {usePull} from '@/ui/Screen';
-import {AMark, Aegi, Avatar, Bone, Button, Icon, Line, Problem, T, Tap, Verified} from '@/ui/kit';
+import {Avatar, Face} from '@/ui/Face';
+import {AMark, Bone, Button, Icon, Line, Problem, T, Tap, Verified} from '@/ui/kit';
 import {color, edge, font} from '@/ui/theme';
 import {Gate, HIDDEN, Header, LinkRow} from '@/ui/coach-tools/parts';
 
@@ -71,7 +72,7 @@ function Dashboard({data, me}: {data: Seller & {application: SellerProfile | nul
     <ScrollView contentInsetAdjustmentBehavior="automatic" refreshControl={refresh} contentContainerStyle={{paddingHorizontal: edge, paddingBottom: bottom + 24}}>
       <View style={{minHeight: 150, justifyContent: 'center'}}>
         <View pointerEvents="none" style={{position: 'absolute', right: -edge, top: 0}}>
-          <AMark width={150} height={146} /><View style={{position: 'absolute', right: 20, bottom: 4}}><Aegi who={mascotFor(me.username)} size={124} /></View>
+          <AMark width={150} height={146} /><View style={{position: 'absolute', right: 20, bottom: 4}}><Face name={me.username} size={124} /></View>
         </View>
         <View style={{width: '64%', gap: 3}}>
           <T v="slant" accessibilityRole="header">{pro ? 'Pro dashboard' : 'Coach dashboard'}</T>
@@ -92,13 +93,13 @@ function Dashboard({data, me}: {data: Seller & {application: SellerProfile | nul
       </View>}
       {next && <Tap onPress={() => router.push(`/booking/${next.id}` as Href)} accessibilityLabel={`Next session with ${next.player}`}
         style={{flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: color.surface, borderRadius: 16, borderCurve: 'continuous', padding: 14, marginBottom: 14}}>
-        <Avatar who={mascotFor(next.player)} />
+        <Avatar name={next.player} />
         <View style={{flex: 1}}><T v="small" tint={color.yellow} style={{fontFamily: font.semi}}>{(next.slot ?? 0) <= now ? 'Happening now' : 'Next session'}</T>
           <T v="strong" numberOfLines={1}>{next.player}</T><T v="small" numberOfLines={1}>{isToday ? 'Today' : day(next.slot ?? 0)}, {clock(next.slot ?? 0)} · {next.title || 'Coaching session'}</T></View>
         <Icon name="right" size={18} tint={color.muted} />
       </Tap>}
       {(p || incoming.length > 0) && <>
-        <Line /><Metric main count={count('pending')} label="Pending requests" onPress={() => go('requests?show=pending')} />
+        <Line /><Metric main count={count('accepted') + count('pending')} label="Player bookings" onPress={() => go('requests')} />
         <Line />
         <View style={{flexDirection: 'row', gap: 16}}>
           <Metric count={count('accepted')} label="Active bookings" onPress={() => go('requests?show=accepted')} />

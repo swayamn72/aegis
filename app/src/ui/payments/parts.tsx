@@ -11,7 +11,7 @@ import {color, font} from '@/ui/theme';
 /** Money screens open only while the server takes payments. */
 export const PayGate = ({title, children}: {title: string; children: (me: Me, mode: string) => ReactNode}) => (
   <Gate title={title}>{me => me.payments && me.payments !== 'off' ? children(me, me.payments)
-    : <Page title={title}><Notice title="No payments yet" text="Aegis is free during the beta, so there is nothing to pay and there are no receipts." action="Go back"
+    : <Page title={title}><Notice title="No payments yet" text="Payments aren’t switched on yet. Receipts will appear here." action="Go back"
         onPress={() => router.canGoBack() ? router.back() : router.replace('/profile')} /></Page>}</Gate>
 );
 export const TestNote = ({mode}: {mode?: string}) => (

@@ -268,10 +268,8 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
   const pager=node('div',null,'dir-pager');
   const more=action('Show more',()=>{if (!loading) loadPage();});
   const right=node('div',null,'dir-results');
-  const beta=node('span','Free during beta','dir-beta');
-  beta.hidden=true;
   const summaryRow=node('div',null,'dir-summary');
-  if (carbon) summaryRow.append(count,beta);
+  if (carbon) summaryRow.append(count);
   right.append(carbon?summaryRow:count,results,pager);
   const layout=node('div',null,'dir-layout');
   layout.append(column,right);
@@ -340,7 +338,6 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
       if (token!==load) return;
       // Later pages may leave out the payment mode.
       if (!cursor || payments!==undefined) paid=payments;
-      beta.hidden=Boolean(paid);
       if (fees) {
         playerFee=fees.player;
         catalog??=loadGames();
@@ -681,7 +678,7 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
     }
     const {screen,title,mascot:aegi}=createRequestSent({
       coach,offer,slot,games,total:offer.price+fee(offer.price,fees.player),
-      nudge:alertNudge(api,user.username,'Get an alert when '+coach.tag+' answers.'),
+      nudge:alertNudge(api,user.username,'Get alerts from '+coach.tag+' about this booking.'),
       onClose() {
         if (!onExplore) return explore();
         leave();
@@ -695,7 +692,7 @@ export function mountDirectory(root,{api,user,mascot,openAccount,openApplication
     });
     leaveBooking=leave;
     home?.classList.add('sent-open');
-    document.title='Aegis · Request sent';
+    document.title='Aegis · Booked';
     root.replaceChildren(screen);
     title.focus({preventScroll:true});
     window.scrollTo(0,0);

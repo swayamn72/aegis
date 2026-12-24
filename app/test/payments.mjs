@@ -98,7 +98,7 @@ await test(async () => {
       await (await account(tag))('payout_request');
       await send('staff_payout', {id: ids[tag], kyc: 'active', providerAccount: 'acc_TestCoach00' + String(i).padStart(3, '0'), note: 'Test'});
     }
-    await (await account('Rishi'))('booking_settings', {booking_mode: 'approve_first'});
+    await assert.rejects((await account('Rishi'))('booking_settings', {booking_mode: 'approve_first'}), /confirmed straight away/);
     await mira.reload();
     await see(mira, 'No payouts yet. Paid bookings appear here.');
     assert.equal(await mira.getByText('Waiting for setup').count(), 0);
@@ -176,15 +176,13 @@ await test(async () => {
     await see(player, 'You’re booked');
     await player.unroute('**/api/market');
   });
-  await step('approve first reserves the money', async () => {
+  await step('every coach is booked as soon as payment clears', async () => {
     await player.goto((await target('Rishi')).url);
-    await see(player, /has 24 hours to accept/);
+    assert.equal(await player.getByText(/24 hours to accept/).count(), 0);
     await agree(player);
-    await player.getByRole('button', {name: /^Reserve ₹/}).filter({visible: true}).last().click();
-    await see(player, 'Request sent');
-    await shot(player, '9-reserved');
-    await press(player, 'View my bookings');
-    await see(player, 'Waiting for reply');
+    await player.getByRole('button', {name: /^Pay ₹/}).filter({visible: true}).last().click();
+    await see(player, 'You’re booked');
+    await shot(player, '9-booked');
   });
   await step('someone else takes the time first', async () => {
     const t = await target('Dev');

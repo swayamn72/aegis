@@ -2,7 +2,7 @@ import {infiniteQueryOptions, queryOptions} from '@tanstack/react-query';
 import * as WebBrowser from 'expo-web-browser';
 import {Alert, Platform, Share} from 'react-native';
 import {API_URL, ApiError, api} from './api';
-import type {Mascot} from './format';
+import type {Character} from '@/ui/mascot/characters';
 import {client} from './queries';
 
 export type News = {unseen: number; notices: {id: string; kind: string; coach: string; tag: string; created: number; seen: boolean}[]};
@@ -11,7 +11,7 @@ export type Device = {family: string; label: string; created: number; lastUsed: 
 export type Blocked = {id: string; username: string; created: number};
 export type Decision = {id: number; at: number; kind: string; reason: string; role: string};
 export type PlayerProfile = {
-  username: string; mascot: Mascot; games: {slug: string; rank: string}[];
+  username: string; mascot: Character; games: {slug: string; rank: string}[];
   catalog: {slug: string; name: string; ranks: string[]; hidden?: boolean}[];
 };
 

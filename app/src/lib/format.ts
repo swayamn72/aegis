@@ -1,3 +1,4 @@
+import {characters, type Character} from '@/ui/mascot/characters';
 import type {Kind, Listing, Offer} from './types';
 
 export const money = (value: number) => '₹' + value.toLocaleString('en-IN');
@@ -42,21 +43,17 @@ export function amount(kind: Kind, units: number) {
 export const duration = (units?: number) => !units ? '' : units === 1 ? '60 min' : units + ' × 60 min';
 export const needsTime = (offer: Pick<Offer, 'kind'>) => offer.kind !== 'gameplay_review';
 
-const art = ['play', 'orange', 'red', 'yellow'] as const;
-export type Mascot = typeof art[number];
+const old: Record<string, Character> = {play: 'pixel', yellow: 'sunny', orange: 'blaze', red: 'berry'};
+/** A mascot saved on an account. The website still uses the first four names. */
+export const asMascot = (name?: string | null) => name ? old[name] ?? characters.find(c => c === name) : undefined;
 /** Always the same mascot for the same person. */
-export function mascotFor(id: string): Mascot {
+export function mascotFor(id: string): Character {
   let n = 2166136261;
   for (const c of id) n = Math.imul(n ^ c.charCodeAt(0), 16777619) >>> 0;
   n ^= n >>> 15;
-  return art[(n >>> 0) % art.length];
+  return characters[(n >>> 0) % characters.length];
 }
 
-/** 05041999 → 05/04/1999 while typing. */
-export function typeDate(text: string) {
-  const d = text.replace(/\D/g, '').slice(0, 8);
-  return [d.slice(0, 2), d.slice(2, 4), d.slice(4)].filter(Boolean).join('/');
-}
 export function isoDate(text: string) {
   const m = /^(\d\d)\/(\d\d)\/(\d{4})$/.exec(text);
   if (!m) return null;

@@ -4,13 +4,14 @@ import {useEffect} from 'react';
 import {View} from 'react-native';
 import {noticesQuery, type News} from '@/lib/account';
 import {api} from '@/lib/api';
-import {mascotFor, when} from '@/lib/format';
+import {when} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
 import {client} from '@/lib/queries';
 import type {Me} from '@/lib/types';
 import {usePull} from '@/ui/Screen';
 import {Failed, Gate, Group, Loading, Page, Row} from '@/ui/account/parts';
-import {Avatar, Icon, T, Tap} from '@/ui/kit';
+import {Avatar} from '@/ui/Face';
+import {Icon, T, Tap} from '@/ui/kit';
 import {color, font} from '@/ui/theme';
 
 function Notices({me}: {me: Me}) {
@@ -32,7 +33,7 @@ function Notices({me}: {me: Me}) {
             return (
               <Tap key={n.id} accessibilityLabel={(n.seen ? '' : 'New. ') + text} onPress={() => {haptic.select(); router.push({pathname: '/coach/[id]', params: {id: n.coach, tag: n.tag}});}}
                 style={{flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, minHeight: 68}}>
-                <Avatar who={mascotFor(n.tag)} size={44} />
+                <Avatar name={n.tag} size={44} />
                 <View style={{flex: 1, minWidth: 0}}><T style={{fontFamily: n.seen ? font.body : font.semi}}>{text}</T><T v="small">{when(n.created)}</T></View>
                 {!n.seen && <View style={{width: 9, height: 9, borderRadius: 5, backgroundColor: color.yellow}} />}
                 <Icon name="right" size={17} tint={color.dim} />

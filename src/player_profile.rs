@@ -9,7 +9,11 @@ type Fail = (u16, &'static str);
 type Res = Result<Value, Fail>;
 
 const MAX_GAMES: usize = 10;
-const MASCOTS: [&str; 4] = ["play", "yellow", "orange", "red"];
+// The website draws the first four. The app draws the rest and maps the old names to them.
+const MASCOTS: [&str; 16] = [
+    "play", "yellow", "orange", "red", "mint", "violet", "berry", "blaze", "pixel", "sunny",
+    "frost", "shadow", "lime", "royal", "rosie", "cosmo",
+];
 /// Broad categories from before named titles. They have no ranks of their own.
 const GENRES: [&str; 8] = [
     "tactical-fps",
@@ -79,11 +83,15 @@ impl Title {
     }
 }
 
-fn parse(input: &Value) -> Result<(&str, Vec<Game>), Fail> {
-    let mascot = input["mascot"]
+pub fn mascot(input: &Value) -> Result<&str, Fail> {
+    input["mascot"]
         .as_str()
         .filter(|s| MASCOTS.contains(s))
-        .ok_or((400, "Choose an Aegi."))?;
+        .ok_or((400, "Choose an Aegi."))
+}
+
+fn parse(input: &Value) -> Result<(&str, Vec<Game>), Fail> {
+    let mascot = mascot(input)?;
     let bad: Fail = (400, "Choose a game and rank for each entry.");
     let items = input["games"].as_array().ok_or(bad)?;
     if items.len() > MAX_GAMES {

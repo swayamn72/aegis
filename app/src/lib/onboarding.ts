@@ -73,6 +73,7 @@ function subscribe(tell: () => void) {
   return () => {listeners.delete(tell);};
 }
 export const useOnboarding = () => useSyncExternalStore(subscribe, () => view, () => view);
+export const currentPicks = () => view.picks;
 export const isMuted = () => view.muted;
 
 export const saveDraft = (draft: Draft) => {if (!view.done) save({draft});};

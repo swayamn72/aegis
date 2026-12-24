@@ -1,4 +1,4 @@
-export type Me = {username: string; verified: boolean; adult: boolean; mascot?: string; payments?: string; inboxActivity?: boolean};
+export type Me = {username: string; verified: boolean; adult: boolean; mascot?: string; photo?: string; payments?: string; inboxActivity?: boolean};
 export type Kind = 'session' | 'match_pack' | 'monthly_plan' | 'weekly_plan' | 'gameplay_review';
 export type Fees = {player: number; seller: number};
 export type Listing = {

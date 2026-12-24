@@ -1019,17 +1019,7 @@ export function mountApplication(root, { api, user, openDirectory, openRequests,
   function bookingSettings() {
     const form=el('form',{class:'ds-card ds-stack booking-settings','aria-label':'Booking settings'},
       el('h3',{text:'Booking settings'}));
-    if (data.payments) {
-      const mode=el('fieldset',{},el('legend',{text:'Booking mode'}));
-      for (const [value,title,help] of [
-        ['instant','Instant','Players book and pay straight away'],
-        ['approve_first','Approve first','The first verified payment reserves the time. You have up to 24 hours to accept before the request expires.'],
-      ]) {
-        const radio=el('input',{type:'radio',name:'booking_mode',value,checked:value===application.booking_mode});
-        mode.append(el('label',{},radio,el('span',{text:title},el('small',{text:help}))));
-      }
-      form.append(mode);
-    }
+    form.append(el('p',{text:'The first player to book a time gets it, and the booking is confirmed straight away.'}));
     form.append(el('small',{text:'Days and weeks follow India time. Weeks start on Monday. Leave a limit blank for no limit.'}));
     const limits=el('div',{class:'booking-limits'});
     for (const [name,title,max] of [['max_per_day','Sessions per day',20],['max_per_week','Sessions per week',50],
@@ -1043,7 +1033,7 @@ export function mountApplication(root, { api, user, openDirectory, openRequests,
       event.preventDefault();
       const input={};
       for (const [key,value] of new FormData(form)) {
-        input[key]=key==='booking_mode'?value:value?Number(value):null;
+        input[key]=value?Number(value):null;
       }
       save('booking_settings',input,error);
     };
@@ -1177,7 +1167,7 @@ export function mountApplication(root, { api, user, openDirectory, openRequests,
     const rows=el('div',{class:'mo-rows'});
     const list=el('div',{class:'mo-list'},
       el('div',{class:'mo-toolbar'},
-        !data.payments && el('span',{class:'mo-beta'},icon('info'),'Free during beta'),add),
+        add),
       el('p',{class:'mo-note',role:'status',text:[note,full && 'Pause one offer to activate another.',
         partial && 'Counts marked + cover loaded offers only.'].filter(Boolean).join(' ')}),
       rows);
@@ -1270,7 +1260,7 @@ export function mountApplication(root, { api, user, openDirectory, openRequests,
     const form=el('form',{class:'coach-form'});
     const error=el('p',{class:'error',role:'alert'});
     leaveView=mountManageOffers(root,{nav,title:f.id?'Edit offer':'New offer',
-      summary:data.payments?'Offer details':'Free during beta',
+      summary:'Offer details',
       back:()=>{if (!busy) showForm(f.id?offerSelector(f.id):'.mo-add');},
       content:el('div',{class:'coach-tools mo-editor'},form,error)});
     function add(label,name,input) {
@@ -1299,7 +1289,7 @@ export function mountApplication(root, { api, user, openDirectory, openRequests,
       const amount=price.valueAsNumber;
       receive.textContent=!price.validity.valid?'Enter ₹50 to ₹50,000':
         data.payments?'You receive '+money(amount-fee(amount,data.fees.seller))+' after '+data.fees.seller+'% commission':
-        'This price is saved. Players book for free during beta.';
+        'This price is saved. Payments aren’t switched on yet, so nothing is charged.';
     };
     price.oninput();
     const days=number('Valid days from acceptance','valid_days',7,90,30);

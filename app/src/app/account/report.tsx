@@ -4,10 +4,10 @@ import {useState} from 'react';
 import {View} from 'react-native';
 import {blocksChanged, confirm} from '@/lib/account';
 import {api} from '@/lib/api';
-import {mascotFor} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
 import {Gate, Page} from '@/ui/account/parts';
-import {Avatar, Button, Choice, Field, Notice, Problem, T, Tap} from '@/ui/kit';
+import {Avatar} from '@/ui/Face';
+import {Button, Choice, Field, Notice, Problem, T, Tap} from '@/ui/kit';
 import {color, font} from '@/ui/theme';
 
 const reasons = [['harassment', 'Harassment'], ['scam_or_payment', 'Scam or payment'], ['inappropriate', 'Inappropriate content'], ['no_show', 'No-show'], ['other', 'Something else']];
@@ -34,7 +34,7 @@ function Report() {
         </Notice>;
   }
   return <>
-    <View style={{flexDirection: 'row', alignItems: 'center', gap: 14}}><Avatar who={mascotFor(name)} /><T v="title" numberOfLines={1} style={{flex: 1}}>@{name}</T></View>
+    <View style={{flexDirection: 'row', alignItems: 'center', gap: 14}}><Avatar name={name} /><T v="title" numberOfLines={1} style={{flex: 1}}>@{name}</T></View>
     <View style={{gap: 10}}>
       <T v="strong" accessibilityRole="header">What happened?</T>
       <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>{reasons.map(([id, text]) => <Choice key={id} on={reason === id} label={text} onPress={() => setReason(id)} />)}</View>

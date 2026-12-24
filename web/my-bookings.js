@@ -153,7 +153,7 @@ function panel(r,now,total,details) {
     el('div','mb-cost',
       el('div','mb-total',el('span',null,'Total'),el('strong',null,money(total))),
       r.player_fee>0 && el('p','mb-fee','Includes '+money(r.player_fee)+' fee'),
-      free && el('p','mb-beta','No payment taken. Free beta.')),
+      free && el('p','mb-beta','No payment was taken.')),
     waiting && el('p','mb-lock',icon('lock'),el('span',null,'Chat opens if '+r.coach+' accepts.')),
     controls,
     waiting && el('p','mb-free','Free to cancel until '+r.coach+' accepts.'));

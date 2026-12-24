@@ -140,6 +140,8 @@ BEGIN;
   GRANT SELECT, INSERT ON account_emails TO aegis_app;
   -- 0030. Private marketplace preferences. Rows leave only with the account.
   GRANT SELECT, INSERT, UPDATE (mascot, games) ON player_profiles TO aegis_app;
+  -- 0040. Public profile photos.
+  GRANT SELECT, INSERT, UPDATE (id, image, created), DELETE ON account_photos TO aegis_app;
   -- 0036. Only signed-in staff decisions mark a no-show as independently reviewed.
   GRANT UPDATE (independently_reviewed) ON reports TO aegis_app;
   -- 0012. Profiles, recruitment posts and chat read markers.

@@ -2,12 +2,12 @@ import {Stack, router, type Href} from 'expo-router';
 import {useEffect, useState} from 'react';
 import {ScrollView, View} from 'react-native';
 import Svg, {Circle} from 'react-native-svg';
-import {mascotFor} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
 import {useMe} from '@/lib/queries';
 import {setTimer, useTraining} from '@/lib/training/store';
 import {begin, countdown, pause, remaining, resume} from '@/lib/training/timer';
-import {Aegi, Button, Notice, Problem, T} from '@/ui/kit';
+import {Buddy} from '@/ui/Face';
+import {Button, Notice, Problem, T} from '@/ui/kit';
 import {Gate, completeTask, useSave, type Ready} from '@/ui/training/parts';
 import {color, edge, font} from '@/ui/theme';
 
@@ -61,7 +61,7 @@ function Session({state, profile, data}: Ready) {
           <Circle cx={SIZE / 2} cy={SIZE / 2} r={R} stroke={color.raised} strokeWidth={12} fill="none" />
           {left > 0 && <Circle cx={SIZE / 2} cy={SIZE / 2} r={R} stroke={color.yellow} strokeWidth={12} strokeLinecap="round" fill="none" strokeDasharray={`${AROUND}`} strokeDashoffset={AROUND * (1 - left / total)} />}
         </Svg>
-        <Aegi who={mascotFor(me?.username ?? profile.handle)} size={92} />
+        <Buddy name={me?.username ?? profile.handle} size={92} />
         <T accessibilityRole="timer" maxFontSizeMultiplier={1.1} style={{fontFamily: font.display, fontSize: 58, lineHeight: 64, fontVariant: ['tabular-nums']}}>{countdown(left)}</T>
         <T v="small">{over ? 'Time’s up' : running ? 'Stay with it' : timer ? 'Paused' : task.minutes + ' minutes'}</T>
       </View>

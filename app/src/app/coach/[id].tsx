@@ -5,12 +5,13 @@ import {Platform, ScrollView, Share, View, useWindowDimensions} from 'react-nati
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {API_URL, ApiError, api} from '@/lib/api';
 import {DAY, picksTime, plural, useNow, type Profile} from '@/lib/booking';
-import {amount, fee, indiaTime, mascotFor, money, openSlots} from '@/lib/format';
+import {amount, fee, indiaTime, money, openSlots} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
 import {client, detailQuery, useMe} from '@/lib/queries';
 import {usePull} from '@/ui/Screen';
 import {Glyph, LongText, TextLink} from '@/ui/booking/parts';
-import {AMark, Aegi, Bone, Button, Icon, Line, Notice, Problem, T, Tap, Verified} from '@/ui/kit';
+import {Face} from '@/ui/Face';
+import {AMark, Bone, Button, Icon, Line, Notice, Problem, T, Tap, Verified} from '@/ui/kit';
 import {color, edge, font} from '@/ui/theme';
 
 export default function Coach() {
@@ -67,7 +68,7 @@ export default function Coach() {
         <View style={{minHeight: 190, justifyContent: 'center'}}>
           <View pointerEvents="none" style={{position: 'absolute', right: -edge, top: 0}}>
             <AMark width={width * 0.5} height={186} />
-            <View style={{position: 'absolute', right: 16, bottom: 6}}><Aegi who={mascotFor(name || id)} size={width * 0.38} /></View>
+            <View style={{position: 'absolute', right: 16, bottom: 6}}><Face name={name || id} size={width * 0.38} /></View>
           </View>
           <View style={{width: '58%', gap: 4}}>
             <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
@@ -105,7 +106,7 @@ export default function Coach() {
         })}
         {d && <>
           {offer && <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12}}>
-            <T v="small" style={{flexShrink: 1}}>{paid ? '' : 'Free during beta. '}Prices include the {d.fees.player}% service fee.</T>
+            <T v="small" style={{flexShrink: 1}}>Prices include the {d.fees.player}% service fee.</T>
             <TextLink title="Offer details" onPress={() => router.push({pathname: '/booking/offer', params: {coachId: id, offerId: offer?.id ?? ''}})} />
           </View>}
           <Line />

@@ -5,10 +5,11 @@ import {memo, useEffect, useState} from 'react';
 import {View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {KINDS, answerBy, plural, timeLeft, unitNoun, useSellerAction, type SellerRequest} from '@/lib/coach-tools';
-import {gameName, mascotFor, money, nowSeconds, when} from '@/lib/format';
+import {gameName, money, nowSeconds, when} from '@/lib/format';
 import {bookingsQuery, gamesQuery} from '@/lib/queries';
 import {usePull} from '@/ui/Screen';
-import {Avatar, Bone, Button, Choice, Icon, Notice, Problem, T, Tap, Verified} from '@/ui/kit';
+import {Avatar} from '@/ui/Face';
+import {Bone, Button, Choice, Icon, Notice, Problem, T, Tap, Verified} from '@/ui/kit';
 import {color, edge, font} from '@/ui/theme';
 import {Gate, Glyph, confirm} from '@/ui/coach-tools/parts';
 
@@ -31,7 +32,7 @@ const Request = memo(function Request({r, game, now, paid}: {r: SellerRequest; g
     <View style={{backgroundColor: color.surface, borderRadius: 16, borderCurve: 'continuous', padding: 14, gap: 10, marginBottom: 12}}>
       <Tap onPress={() => router.push(`/booking/${r.id}` as Href)} accessibilityLabel={`View booking, ${title} for ${r.player}`} style={{gap: 8}}>
         <View style={{flexDirection: 'row', alignItems: 'center', gap: 12}}>
-          <Avatar who={mascotFor(r.player)} />
+          <Avatar name={r.player} />
           <View style={{flex: 1}}>
             <View style={{flexDirection: 'row', alignItems: 'center', gap: 6}}><T v="strong" numberOfLines={1} style={{flexShrink: 1}}>{r.player}</T>{r.playerVerified && <Verified />}</View>
             <T v="small" numberOfLines={1}>{[game, title].filter(Boolean).join(' · ')}</T>
@@ -74,13 +75,13 @@ function List({paid}: {paid: boolean}) {
     <FlashList data={rows} keyExtractor={r => r.id} refreshControl={refresh} contentInsetAdjustmentBehavior="automatic" extraData={now}
       contentContainerStyle={{paddingHorizontal: edge, paddingBottom: bottom + 24}}
       ListHeaderComponent={<View style={{gap: 12, paddingBottom: 14}}>
-        <View><T v="slant" accessibilityRole="header">Booking requests</T>{q.data && <T tint={color.muted}>{count('pending')} pending · {count('accepted')} active</T>}</View>
-        <View style={{flexDirection: 'row', gap: 8}}>{(Object.keys(shows) as Show[]).map(s => <Choice key={s} on={s === show} label={shows[s]} onPress={() => setShow(s)} />)}</View>
+        <View><T v="slant" accessibilityRole="header">Player bookings</T>{q.data && <T tint={color.muted}>{count('accepted')} active{count('pending') ? ` · ${count('pending')} waiting for you` : ''}</T>}</View>
+        <View style={{flexDirection: 'row', gap: 8}}>{(Object.keys(shows) as Show[]).filter(s => s !== 'pending' || show === s || count(s)).map(s => <Choice key={s} on={s === show} label={shows[s]} onPress={() => setShow(s)} />)}</View>
       </View>}
       renderItem={({item}) => <Request r={item} now={now} paid={paid} game={gameName(item.game, games)} />}
       ListEmptyComponent={q.isPending ? <View style={{gap: 12}}><Bone height={170} /><Bone height={170} /></View>
         : q.isError ? <Notice title="Couldn’t load requests" text={q.error.message} action="Try again" onPress={() => void q.refetch()} />
-        : <Notice title={show === 'pending' ? 'No pending requests' : show === 'accepted' ? 'No active bookings' : 'No requests yet'} text="New requests appear here. You have up to 24 hours to answer each one." />}
+        : <Notice title={show === 'pending' ? 'No pending requests' : show === 'accepted' ? 'No active bookings' : 'No bookings yet'} text="New bookings appear here as soon as a player books." />}
       ListFooterComponent={<View style={{gap: 12}}>
         {rows.some(r => r.status === 'pending') && <View style={{flexDirection: 'row', gap: 8, alignItems: 'center'}}><Glyph name="lock" size={18} tint={color.muted} /><T v="small">Session chat opens after you accept.</T></View>}
         {q.hasNextPage && <Button outline title="Load older" busy={q.isFetchingNextPage} onPress={() => void q.fetchNextPage()} />}

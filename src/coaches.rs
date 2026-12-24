@@ -78,11 +78,10 @@ pub async fn handle(
 }
 
 async fn settings(db: &PgPool, me: &str, v: &Value) -> Res {
-    let mode = match v.get("booking_mode") {
-        None => None,
-        Some(m) if matches!(m.as_str(), Some("instant" | "approve_first")) => m.as_str(),
-        _ => return Err((400, "Choose instant or approve first.")),
-    };
+    // The first player to book a time gets it, so sellers no longer pick between requests.
+    if v.get("booking_mode").is_some_and(|m| m != "instant") {
+        return Err((400, "Bookings are confirmed straight away now."));
+    }
     let limit = |key: &str, max: i64| -> Result<Option<i32>, Fail> {
         if v[key].is_null() {
             return Ok(None);
@@ -94,14 +93,13 @@ async fn settings(db: &PgPool, me: &str, v: &Value) -> Res {
             .ok_or((400, "Check the booking limits."))
     };
     let saved = sqlx::query(
-        "UPDATE coach_profiles SET booking_mode=coalesce($2,booking_mode),
-        max_per_day=CASE WHEN $6 THEN $3 ELSE max_per_day END,
-        max_per_week=CASE WHEN $7 THEN $4 ELSE max_per_week END,
-        max_active_orders=CASE WHEN $8 THEN $5 ELSE max_active_orders END
+        "UPDATE coach_profiles SET
+        max_per_day=CASE WHEN $5 THEN $2 ELSE max_per_day END,
+        max_per_week=CASE WHEN $6 THEN $3 ELSE max_per_week END,
+        max_active_orders=CASE WHEN $7 THEN $4 ELSE max_active_orders END
         WHERE account_id=$1 AND status='approved'",
     )
     .bind(me)
-    .bind(mode)
     .bind(limit("max_per_day", 20)?)
     .bind(limit("max_per_week", 50)?)
     .bind(limit("max_active_orders", 50)?)
