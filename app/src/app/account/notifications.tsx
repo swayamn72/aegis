@@ -1,18 +1,37 @@
-import {useQuery} from '@tanstack/react-query';
+import {useMutation, useQuery} from '@tanstack/react-query';
 import {router} from 'expo-router';
 import {useEffect} from 'react';
-import {View} from 'react-native';
+import {Linking, View} from 'react-native';
 import {noticesQuery, type News} from '@/lib/account';
 import {api} from '@/lib/api';
 import {when} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
+import {pushState, registerPush} from '@/lib/push';
 import {client} from '@/lib/queries';
 import type {Me} from '@/lib/types';
 import {usePull} from '@/ui/Screen';
 import {Failed, Gate, Group, Loading, Page, Row} from '@/ui/account/parts';
 import {Avatar} from '@/ui/Face';
-import {Icon, T, Tap} from '@/ui/kit';
+import {Button, Icon, Problem, T, Tap} from '@/ui/kit';
 import {color, font} from '@/ui/theme';
+
+/** Hidden when alerts are on, or when this kind of phone can’t get them yet. */
+function TurnOn() {
+  const state = useQuery({queryKey: ['push'], queryFn: pushState, staleTime: 0, retry: false});
+  const ask = useMutation({
+    mutationFn: async () => {if (!await registerPush(true)) await Linking.openSettings();},
+    onSuccess: () => haptic.success(), onSettled: () => state.refetch(),
+  });
+  if (state.data !== 'off') return null;
+  return (
+    <View style={{gap: 10, backgroundColor: color.surface, borderRadius: 16, padding: 16}}>
+      <T v="strong">Never miss a session</T>
+      <T v="small">Get an alert for new bookings, time changes and messages.</T>
+      <Button title="Turn on alerts" busy={ask.isPending} onPress={() => ask.mutate()} />
+      <Problem text={ask.error ? 'Couldn’t turn on alerts. Please try again.' : undefined} />
+    </View>
+  );
+}
 
 function Notices({me}: {me: Me}) {
   const q = useQuery({...noticesQuery, staleTime: 0});
@@ -25,6 +44,7 @@ function Notices({me}: {me: Me}) {
   }, [unseen]);
   return (
     <Page title="Notifications" refresh={refresh}>
+      <TurnOn />
       {q.isPending ? <Loading /> : !q.data ? <Failed q={q} /> : !q.data.notices.length
         ? <View style={{gap: 6}}><T v="title">You’re all caught up</T><T tint={color.muted}>When a coach you’re waiting for opens a time, you’ll see it here.</T></View>
         : <Group title="Last 30 days">

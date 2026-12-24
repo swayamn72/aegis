@@ -26,6 +26,11 @@ export async function registerPush(ask: boolean) {
   return true;
 }
 
+export async function pushState(): Promise<'on' | 'off' | 'unavailable'> {
+  if (!await pushReady()) return 'unavailable';
+  return (await Notifications.getPermissionsAsync()).granted ? 'on' : 'off';
+}
+
 function open(response: Notifications.NotificationResponse | null) {
   const request = response?.notification.request;
   const trigger = request?.trigger as {payload?: Record<string, unknown>} | null | undefined;

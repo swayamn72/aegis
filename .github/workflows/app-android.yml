@@ -56,8 +56,16 @@ jobs:
 
       - run: npm run typecheck
 
+      # Firebase's public app settings turn on alerts. Without them the app builds with alerts off.
       - name: Generate the Android project
-        run: npx expo prebuild --platform android --no-install
+        env:
+          SERVICES: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$SERVICES" ]; then
+            printf '%s' "$SERVICES" > "$RUNNER_TEMP/google-services.json"
+            export GOOGLE_SERVICES_JSON="$RUNNER_TEMP/google-services.json"
+          fi
+          npx expo prebuild --platform android --no-install
 
       - uses: actions/cache@v6
         with:
