@@ -47,17 +47,13 @@ name: Filter, coach, time, sign-in and back
     visible: "Available times"
     timeout: 5000
 - takeScreenshot: book-6-closed
-# iOS back gesture: from the left edge, through both pushed screens.
-- swipe:
-    start: "0%, 50%"
-    end: "85%, 50%"
+# The iOS back gesture from the left edge, or the Android back button.
+- runFlow: shared/back.yaml
 - extendedWaitUntil:
     visible: "Choose a time"
     timeout: 5000
-- takeScreenshot: book-7-swiped-back
-- swipe:
-    start: "0%, 50%"
-    end: "85%, 50%"
+- takeScreenshot: book-7-back
+- runFlow: shared/back.yaml
 - extendedWaitUntil:
     visible: ".+, .+, ₹.+"
     timeout: 5000

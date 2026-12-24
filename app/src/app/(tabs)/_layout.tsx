@@ -1,11 +1,15 @@
 import {NativeTabs} from 'expo-router/native-tabs';
+import {Platform} from 'react-native';
 import {useMe} from '@/lib/queries';
 import {color, font} from '@/ui/theme';
+
+// iOS draws its own glass bar. Material would otherwise pick colours from the wallpaper.
+const material = Platform.OS === 'android' && {backgroundColor: color.ink, indicatorColor: color.surface, rippleColor: color.line, labelVisibilityMode: 'labeled' as const, iconColor: {default: color.muted, selected: color.yellow}};
 
 export default function Tabs() {
   const me = useMe().data;
   return (
-    <NativeTabs tintColor={color.yellow} labelStyle={{fontFamily: font.semi}} minimizeBehavior="onScrollDown" disableTransparentOnScrollEdge>
+    <NativeTabs tintColor={color.yellow} labelStyle={{fontFamily: font.semi}} minimizeBehavior="onScrollDown" disableTransparentOnScrollEdge {...material}>
       <NativeTabs.Trigger name="index">
         <NativeTabs.Trigger.Label>Explore</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf={{default: 'safari', selected: 'safari.fill'}} md="explore" />

@@ -35,16 +35,14 @@ name: Recruit filters sheet and a tryout
 - runFlow:
     when:
       visible: ".+, by .+"
-    label: "Open a tryout and swipe back"
+    label: "Open a tryout and go back"
     commands:
       - tapOn:
           text: ".+, by .+"
           index: 0
       - assertVisible: "Apply for tryout|Invite to tryout"
       - takeScreenshot: recruit-4-tryout
-      - swipe:
-          start: "0%, 50%"
-          end: "85%, 50%"
+      - runFlow: shared/back.yaml
       - extendedWaitUntil:
           visible: "Filters: .*"
           timeout: 5000

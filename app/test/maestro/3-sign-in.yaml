@@ -14,11 +14,20 @@ name: Open and dismiss sign-in
 - assertVisible: "Join Aegis"
 - tapOn: "Sign in or create account"
 - assertVisible: "Welcome back"
-# A sheet also closes when it is pulled down.
-- swipe:
-    from:
-      text: "Welcome back"
-    direction: DOWN
+# An iOS sheet also closes when it is pulled down. On Android it is a full page.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - swipe:
+          from:
+            text: "Welcome back"
+          direction: DOWN
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
 - extendedWaitUntil:
     notVisible: "Welcome back"
     timeout: 5000

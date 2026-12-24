@@ -1,0 +1,185 @@
+name: App Android (Expo)
+
+# Builds the Expo app in app/ on demand.
+#   apk       an installable Release .apk for phones. It is signed with the public debug key
+#             from the React Native template: fine for testers, never for Google Play.
+#   emulator  the same .apk on an Android emulator, running the Maestro flows in
+#             app/test/maestro. They stay signed out and only read.
+on:
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: Public HTTPS origin of the Aegis server (built into the app)
+        required: true
+        default: https://16-179-232-219.sslip.io
+
+permissions:
+  contents: read
+
+env:
+  # Inlined into index.android.bundle when Gradle bundles the JavaScript.
+  EXPO_PUBLIC_API_URL: ${{ inputs.api_url }}
+  APP_ID: app.aegis.play
+
+defaults:
+  run:
+    shell: bash
+    working-directory: app
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - run: npm ci
+
+      # Writes expo-env.d.ts and the typed routes, which are not in git.
+      - name: Generate types
+        run: npx expo customize tsconfig.json
+
+      - run: npm run typecheck
+
+      - name: Generate the Android project
+        run: npx expo prebuild --platform android --no-install
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: app-gradle-${{ hashFiles('app/package-lock.json') }}
+          restore-keys: app-gradle-
+
+      # x86_64 is only for the emulator, so that it tests the very file people install.
+      - name: Build the .apk
+        working-directory: app/android
+        run: |
+          ./gradlew :app:assembleRelease --no-daemon --console=plain \
+            -PreactNativeArchitectures=arm64-v8a,armeabi-v7a,x86_64
+          mkdir "$RUNNER_TEMP/apk"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/apk/Aegis.apk"
+
+      - name: Verify the .apk
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          apk="$RUNNER_TEMP/apk/Aegis.apk"
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          ls -l "$apk"
+          "$tools/apksigner" verify --print-certs "$apk" | grep -i sha-256
+          "$tools/aapt2" dump badging "$apk" > badging.txt
+          grep -E "^package|sdkVersion|native-code" badging.txt
+          grep -q "package: name='$APP_ID'" badging.txt || fail "Wrong package id"
+          grep "^uses-permission" badging.txt
+          for no in RECORD_AUDIO SYSTEM_ALERT_WINDOW EXTERNAL_STORAGE CAMERA LOCATION READ_CONTACTS; do
+            ! grep "^uses-permission" badging.txt | grep -q "$no" || fail "Unexpected permission: $no"
+          done
+          unzip -q "$apk" assets/index.android.bundle -d "$RUNNER_TEMP/check"
+          test -n "$EXPO_PUBLIC_API_URL" || fail "api_url is empty"
+          grep -aqF "$EXPO_PUBLIC_API_URL" "$RUNNER_TEMP/check/assets/index.android.bundle" || fail "The API URL is not in the bundle"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Aegis-android-apk
+          path: ${{ runner.temp }}/apk/Aegis.apk
+          retention-days: 14
+          if-no-files-found: error
+
+  emulator:
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: Aegis-android-apk
+          path: ${{ runner.temp }}/apk
+
+      # The checksum is the one published with the release as checksums_sha256.txt.
+      - name: Install Maestro
+        env:
+          VERSION: 2.14.0
+          SHA256: 8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500
+        run: |
+          zip="$RUNNER_TEMP/maestro.zip"
+          curl -fsSL --retry 3 -o "$zip" \
+            "https://github.com/mobile-dev-inc/maestro/releases/download/cli-$VERSION/maestro.zip"
+          echo "$SHA256  $zip" | sha256sum -c -
+          unzip -q "$zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Start an Android phone
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-36;google_apis;x86_64"
+          yes | "$sdk/sdkmanager" --licenses > /dev/null || true
+          "$sdk/sdkmanager" emulator platform-tools "$image" > /dev/null
+          echo no | "$sdk/avdmanager" create avd -n ci -k "$image" -d pixel_7
+          mkdir -p "$RUNNER_TEMP/screens"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/screens/emulator.log" 2>&1 &
+          adb="$ANDROID_HOME/platform-tools/adb"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          timeout 300 "$adb" wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done'
+          for scale in window_animation_scale transition_animation_scale; do "$adb" shell settings put global $scale 0.5; done
+
+      - name: Launch
+        run: |
+          out="$RUNNER_TEMP/screens"
+          adb install "$RUNNER_TEMP/apk/Aegis.apk"
+          adb logcat -c
+          adb shell monkey -p "$APP_ID" -c android.intent.category.LAUNCHER 1
+          sleep 20
+          adb exec-out screencap -p > "$out/01-launch.png"
+          adb shell pidof "$APP_ID" || { echo "::error::The app is not running"; adb logcat -d -b crash; exit 1; }
+
+      - name: Run the UI flows
+        timeout-minutes: 30
+        env:
+          MAESTRO_CLI_NO_ANALYTICS: 1
+          MAESTRO_DISABLE_UPDATE_CHECK: "true"
+          MAESTRO_DRIVER_STARTUP_TIMEOUT: 180000
+        run: |
+          out="$RUNNER_TEMP/screens"
+          maestro test \
+            --format junit --output "$out/maestro-report.xml" \
+            --test-output-dir "$out/maestro" \
+            --debug-output "$out/maestro-debug" \
+            test/maestro/
+
+      - name: Collect logs
+        if: always()
+        run: |
+          adb logcat -d -b crash > "$RUNNER_TEMP/screens/crash.log" || true
+          adb logcat -d ReactNative:V ReactNativeJS:V AndroidRuntime:E '*:S' > "$RUNNER_TEMP/screens/app.log" || true
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: app-android-screens
+          path: ${{ runner.temp }}/screens
+          retention-days: 14

@@ -1,0 +1,14 @@
+appId: app.aegis.play
+---
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - swipe:
+          start: "0%, 50%"
+          end: "85%, 50%"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back

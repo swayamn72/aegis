@@ -15,6 +15,7 @@
     },
     "android": {
       "package": "app.aegis.play",
+      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW", "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE", "android.permission.RECORD_AUDIO"],
       "adaptiveIcon": { "backgroundColor": "#0a0b0d", "foregroundImage": "./assets/icon.png" }
     },
     "web": { "output": "single", "bundler": "metro" },
