@@ -12,7 +12,9 @@ const root = fileURLToPath(new URL('../..', import.meta.url));
 const lane = Number(process.env.APP_TEST_LANE || 0);
 if (!Number.isInteger(lane) || lane < 0 || lane > 9) throw new Error('APP_TEST_LANE must be 0 to 9.');
 const payments = process.env.APP_TEST_PAYMENTS || 'off';
-if (!['off', 'fake'].includes(payments)) throw new Error('APP_TEST_PAYMENTS must be off or fake.');
+if (!['off', 'fake', 'test'].includes(payments)) throw new Error('APP_TEST_PAYMENTS must be off, fake or test.');
+// Razorpay's own test mode. The keys stay in this private file and no real money moves.
+const razorpay = payments === 'test' ? JSON.parse(readFileSync(path.join(root, '.aegis', 'razorpay-test.json'), 'utf8')) : null;
 const suffix = lane ? `-${lane}` : '';
 const dist = lane ? path.join(root, 'target', `app-dist-${lane}`) : path.join(root, 'app', 'dist');
 const stateFile = path.join(root, '.aegis', `app-test${suffix}.json`);
@@ -175,6 +177,7 @@ async function start() {
     const env = {...cleanEnv, DATABASE_URL: url.href, AEGIS_LOCAL_HTTP: '1', AEGIS_PORT: String(API_PORT),
       AEGIS_GOOGLE: 'fake', AEGIS_PAYMENTS: payments, AEGIS_PUSH: 'off', AEGIS_REGISTER_PER_HOUR: '500',
       AEGIS_LOGIN_PER_15_MIN: '500', AEGIS_WRITES_PER_MIN: '2000', AEGIS_REQUESTS_PER_MIN: '100000', AEGIS_GUESTS_PER_HOUR: '5000'};
+    if (razorpay) Object.assign(env, {AEGIS_RAZORPAY_KEY_ID: razorpay.id, AEGIS_RAZORPAY_KEY_SECRET: razorpay.secret, AEGIS_RAZORPAY_WEBHOOK_SECRET: 'local-test-webhook'});
     // A pretend mail server. The last message is kept in a file for the tests.
     const mail = stateFile.replace(/\.json$/, '-mail.txt'), address = stateFile.replace(/\.json$/, '-smtp.txt');
     writeFileSync(mail, '');

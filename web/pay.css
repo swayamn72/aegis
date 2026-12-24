@@ -1,0 +1,4 @@
+html,body { height:100%; margin:0; background:#08090B; color:#F7F1E9; font-family:'DM Sans',system-ui,sans-serif; }
+main { min-height:100%; box-sizing:border-box; padding:24px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:20px; text-align:center; }
+h1,p { margin:0; }
+a { min-height:48px; box-sizing:border-box; padding:13px 24px; border-radius:14px; background:#F7F1E9; color:#0B0C0E; font-weight:700; text-decoration:none; }

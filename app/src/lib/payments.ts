@@ -1,7 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {infiniteQueryOptions, queryOptions} from '@tanstack/react-query';
 import type {Href} from 'expo-router';
-import {api} from './api';
+import * as WebBrowser from 'expo-web-browser';
+import {API_URL, api} from './api';
 import {money} from './format';
 import {client} from './queries';
 import type {Kind} from './types';
@@ -21,15 +22,23 @@ export const person = (name: string) => name === 'deleted user' ? name : '@' + n
 export const testText = (mode?: string) => (mode === 'fake' ? 'Simulated payment.' : 'Test payment.') + ' No real money moves.';
 
 type Signed = {paymentId: string; providerPayment: string; signature: string};
-export type Order = {paymentId: string; amount: number; request: boolean; breakdown: {price: number; playerFee: number; total: number}; others: number};
+export type Order = {paymentId: string; orderId?: string; keyId?: string; amount: number; request: boolean; breakdown: {price: number; playerFee: number; total: number}; others: number};
 export type Status = {
   state: 'open' | 'pending' | 'booked' | 'slot_taken' | 'voided' | 'failed'; processing?: boolean; review?: boolean; taken?: boolean;
   others?: number; message?: string; returnBy?: number; invoice?: string;
 };
 /** The one checkout this account has open. It survives leaving the screen or closing the app, so nobody pays twice to find out what happened. */
 export type Saved = Target & {
-  paymentId: string; tag: string; title: string; kind: Kind; request: boolean; breakdown: Order['breakdown']; opened: number; tried?: boolean; signed?: Signed;
+  paymentId: string; orderId?: string; keyId?: string; amount?: number; tag: string; title: string; kind: Kind; request: boolean; breakdown: Order['breakdown']; opened: number; tried?: boolean; signed?: Signed;
 };
+/** Razorpay opens in a secure window over the app. Null when it was closed, though the payment may still have gone through. */
+export async function openRazorpay({paymentId, orderId, keyId, amount}: Saved): Promise<Signed | null> {
+  if (!orderId || !keyId || !amount) throw new Error('Could not open the payment window. Nothing was charged.');
+  const result = await WebBrowser.openAuthSessionAsync(`${API_URL}/pay.html#${new URLSearchParams({order: orderId, key: keyId, amount: String(amount)})}`, 'app.aegis.play://pay');
+  const value = (name: string) => decodeURIComponent((result.type === 'success' && new RegExp(`[?&]${name}=([^&#]+)`).exec(result.url)?.[1]) || '');
+  const providerPayment = value('payment'), signature = value('signature');
+  return providerPayment && signature ? {paymentId, providerPayment, signature} : null;
+}
 const place = (username: string) => 'aegis.checkout.' + username;
 export const savedQuery = (username: string) => queryOptions({
   queryKey: ['checkout', username], staleTime: Infinity, gcTime: Infinity,

@@ -70,6 +70,10 @@ For coaches who want to vet players (for example team scrims):
 
 ## Open before live payments
 
+- **Route eligibility.** Razorpay requires over ₹40 lakh domestic turnover, proven with GSTR-3B,
+  or over ₹5 lakh export turnover, in this or the last financial year
+  ([rules](https://razorpay.com/docs/payments/route/)). Checked 24 December 2026.
+  Aegis does not meet this yet. Cashfree Easy Split is the alternative to confirm.
 - Reconciliation matches by provider ID within five days either side of the
   checked date. Confirm with real test-mode reports that Razorpay's settlement
   dates stay inside that window.

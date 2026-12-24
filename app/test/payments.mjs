@@ -2,40 +2,11 @@
 // Start the lane with -Payments fake. Setting up payouts needs DATABASE_URL, so run it from PowerShell:
 //   . scripts\local-postgres.ps1 | Out-Null; node app\test\payments.mjs <lane> [screenshot folder]
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
-import {readFileSync, statSync} from 'node:fs';
-import {fileURLToPath} from 'node:url';
+import {makeStaff, staff} from './staff.mjs';
 import {account, origin, passwords, phone, press, see, shot, signIn, step, test} from './kit.mjs';
 
-const root = fileURLToPath(new URL('../..', import.meta.url));
 const pages = {history: '/payments', earnings: '/payments/earnings', checkout: '/payments/checkout', receipt: '/payments/receipt/none'};
 const button = (page, name) => page.getByRole('button', {name, exact: true}).filter({visible: true}).last();
-
-function makeStaff(username) {
-  const {database} = JSON.parse(readFileSync(`${root}.aegis/app-test-${process.argv[2]}.json`, 'utf8'));
-  assert.match(database, /^aegis_carbon_app_\d+$/);
-  assert.ok(URL.canParse(process.env.DATABASE_URL || ''), 'Set DATABASE_URL. See the top of this file.');
-  const url = new URL(process.env.DATABASE_URL);
-  assert.equal(url.host, '127.0.0.1:55483');
-  url.pathname = '/' + database;
-  const built = ['debug', 'app-test/debug'].map(d => `${root}target/${d}/aegis.exe`).filter(f => statSync(f, {throwIfNoEntry: false}))
-    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
-  try {execFileSync(built, ['staff-add', username], {stdio: 'pipe', cwd: root, env: {...process.env, DATABASE_URL: url.href, AEGIS_AUTO_MIGRATE: '0', AEGIS_PAYMENTS: 'fake'}});}
-  catch (error) {throw new Error('staff-add failed: ' + String(error.stderr).slice(0, 200));}
-}
-/** Staff tools refuse the app, so sign in like a browser. */
-async function staff(user) {
-  let cookie = '';
-  const send = async (action, input = {}) => {
-    const res = await fetch(origin + '/api/market', {method: 'POST', headers: {'content-type': 'application/json', origin, cookie}, body: JSON.stringify({...input, action})});
-    cookie = res.headers.get('set-cookie')?.split(';')[0] ?? cookie;
-    const data = await res.json();
-    if (!res.ok) throw new Error(`${action} ${res.status} ${data?.error}`);
-    return data;
-  };
-  await send('login', {username: user, password: passwords[user]});
-  return send;
-}
 
 await test(async () => {
   const demo = await account('DemoPlayer');
@@ -233,17 +204,30 @@ await test(async () => {
     await mira.goto(origin + '/payments/receipt/' + id);
     await see(mira, 'Couldn’t load this');
   });
-  await step('a real provider sends people to the website', async () => {
+  await step('a payment mode this app doesn’t know goes to the website', async () => {
     const starts = count('checkout_start');
+    let mode = 'live';
     await player.route('**/api/market', async route => {
       if (JSON.parse(route.request().postData() || '{}').action !== 'me') return route.continue();
       const reply = await route.fetch();
-      await route.fulfill({response: reply, json: {...await reply.json(), payments: 'test'}});
+      await route.fulfill({response: reply, json: {...await reply.json(), payments: mode}});
     });
-    await player.goto((await target('Dev')).url);
+    const {url} = await target('Dev');
+    await player.goto(url);
     await see(player, 'Finish on the website');
     await shot(player, '15-website');
     assert.equal(count('checkout_start'), starts);
+    // The real Razorpay window is covered by razorpay.mjs. Here the order has no Razorpay details, so it must not claim a payment.
+    mode = 'test';
+    const fakes = count('checkout_fake');
+    await player.goto(url);
+    await player.getByRole('checkbox').filter({visible: true}).last().click();
+    await press(player, 'Continue to payment');
+    await player.getByRole('button', {name: /^Pay ₹/}).filter({visible: true}).last().click();
+    await see(player, 'Could not open the payment window. Nothing was charged.');
+    assert.equal(await player.getByText('Make it fail').count(), 0);
+    assert.equal(count('checkout_fake'), fakes);
+    await shot(player, '16-razorpay');
   });
   await step('signed out', async () => {
     const guest = await phone();

@@ -9,7 +9,7 @@ import {isReview, picksTime, useNow, type Profile} from '@/lib/booking';
 import {fee, openSlots, when} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
 import {
-  LIMIT, TERMS, ending, expired, keep, lost, once, othersLine, receiptHref, refundTerms, rupees, sameTarget, savedQuery, statusQuery,
+  LIMIT, TERMS, ending, expired, keep, lost, once, openRazorpay, othersLine, receiptHref, refundTerms, rupees, sameTarget, savedQuery, statusQuery,
   type End, type Order, type Saved, type Status, type Target,
 } from '@/lib/payments';
 import {client, detailQuery} from '@/lib/queries';
@@ -67,7 +67,7 @@ function Review({username, target, mode}: {username: string; target: Target; mod
       if (!d || !offer) return;
       const order = await api<Order>('checkout_start', {offerId: offer.id, revision: target.revision, slot: target.slot ?? null, checkoutTerms: TERMS});
       client.setQueryData(statusQuery(order.paymentId).queryKey, {state: 'open', others: order.others});
-      await keep(username, {...target, paymentId: order.paymentId, tag: d.profile.tag, title: offer.title, kind: offer.kind, request: order.request, breakdown: order.breakdown, opened: Date.now()});
+      await keep(username, {...target, paymentId: order.paymentId, orderId: order.orderId, keyId: order.keyId, amount: order.amount, tag: d.profile.tag, title: offer.title, kind: offer.kind, request: order.request, breakdown: order.breakdown, opened: Date.now()});
     },
     onError: () => {
       haptic.error();
@@ -120,7 +120,8 @@ function Pay({username, saved, mode, onEnd}: {username: string; saved: Saved; mo
     mutationFn: async (fail: boolean) => {
       const tried = {...saved, tried: true};
       await keep(username, tried);
-      const reply = await api('checkout_fake', {paymentId, fail});
+      const reply = mode === 'fake' ? await api('checkout_fake', {paymentId, fail}) : await openRazorpay(saved);
+      if (!reply) return void q.refetch();
       if (fail) return settle(reply);
       // Remember the proof before sending it, so a crash can never lead to a second payment.
       await keep(username, {...tried, signed: reply});
@@ -152,11 +153,13 @@ function Pay({username, saved, mode, onEnd}: {username: string; saved: Saved; mo
       {stuck && <Button title="Check again" busy={q.isPending} onPress={() => void once(() => confirm.mutateAsync(signed))} />}
     </> : <>
       {!!saved.slot && !!status?.others && <T v="small" tint={color.yellow} accessibilityLiveRegion="polite">{othersLine(status.others)}</T>}
-      <T v="strong" accessibilityRole="header">Test payment</T>
-      <T v="small">Choose how the simulated payment ends.</T>
+      {mode === 'fake' && <>
+        <T v="strong" accessibilityRole="header">Test payment</T>
+        <T v="small">Choose how the simulated payment ends.</T>
+      </>}
       <Problem text={pay.error?.message ?? (q.error ? 'Unable to check payment status. Retrying…' : undefined)} />
       <Button title={`${label} ${rupees(saved.breakdown.total)}`} busy={pay.isPending && !pay.variables} disabled={!status || pay.isPending} onPress={() => void once(() => pay.mutateAsync(false))} />
-      <Button outline title="Make it fail" busy={pay.isPending && pay.variables} disabled={!status || pay.isPending} onPress={() => void once(() => pay.mutateAsync(true))} />
+      {mode === 'fake' && <Button outline title="Make it fail" busy={pay.isPending && pay.variables} disabled={!status || pay.isPending} onPress={() => void once(() => pay.mutateAsync(true))} />}
     </>}>
       <TestNote mode={mode} />
       <Item tag={saved.tag} title={saved.title} kind={saved.kind} slot={saved.slot} />
@@ -166,9 +169,11 @@ function Pay({username, saved, mode, onEnd}: {username: string; saved: Saved; mo
   );
 }
 
+/** Any other mode needs a newer app. */
+const PAYS = ['fake', 'test'];
 function Website() {
   return (
-    <Notice title="Finish on the website" text="Paying isn’t in this app yet. Sign in to Aegis in your browser with the same account and book there. Nothing was charged here."
+    <Notice title="Finish on the website" text="This version of the app can’t take payments yet. Sign in to Aegis in your browser with the same account and book there. Nothing was charged here."
       action="Open the website" onPress={() => {Linking.openURL(API_URL).catch(() => {});}}>
       <Button outline title="Go back" onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
     </Notice>
@@ -176,10 +181,10 @@ function Website() {
 }
 
 export function Checkout({username, mode, target}: {username: string; mode: string; target?: Target}) {
-  const q = useQuery({...savedQuery(username), enabled: mode === 'fake'});
+  const q = useQuery({...savedQuery(username), enabled: PAYS.includes(mode)});
   const [done, setDone] = useState<End & {paymentId: string; slot?: number | null}>();
   const saved = q.data;
-  if (mode !== 'fake') return <Website />;
+  if (!PAYS.includes(mode)) return <Website />;
   const finish = (s: Saved) => (end: End) => {
     if (end.next === 'bookings' && end !== lost) haptic.success();
     else haptic.error();

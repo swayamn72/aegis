@@ -208,19 +208,20 @@ async fn serve_asset(path: &str) -> io::Result<Response<Body>> {
     };
     let mime = match name {
         "index.html" | "terms.html" | "privacy.html" | "rules.html" | "refunds.html"
-        | "grievance.html" => "text/html; charset=utf-8",
+        | "pay.html" | "grievance.html" => "text/html; charset=utf-8",
         "app.js" | "explore.js" | "signin.js" | "account.js" | "player-profile.js"
         | "pro-profile.js" | "booking.js" | "my-bookings.js" | "storage.js" | "dashboard.js"
         | "home.js" | "planner.js" | "assistant.js" | "training.js" | "homework.js"
         | "reminders.js" | "chat.js" | "coaches.js" | "checkout.js" | "offers.js"
         | "coach-tools.js" | "session-chat.js" | "market.js" | "staff.js" | "receipt.js"
-        | "teammates.js" | "motion.js" | "haptics.js" | "push.js" | "alerts.js" | "sw.js" => {
-            "text/javascript; charset=utf-8"
-        }
+        | "pay.js" | "teammates.js" | "motion.js" | "haptics.js" | "push.js" | "alerts.js"
+        | "sw.js" => "text/javascript; charset=utf-8",
         "tokens.css" | "explore.css" | "signin.css" | "player-profile.css" | "pro-profile.css"
         | "booking.css" | "my-bookings.css" | "account.css" | "style.css" | "dashboard.css"
         | "home.css" | "coaches.css" | "checkout.css" | "coach-tools.css" | "session-chat.css"
-        | "teammates.css" | "staff.css" | "receipt.css" | "legal.css" => "text/css; charset=utf-8",
+        | "teammates.css" | "staff.css" | "receipt.css" | "legal.css" | "pay.css" => {
+            "text/css; charset=utf-8"
+        }
         "sky.webp"
         | "logo.webp"
         | "aegi.webp"
@@ -584,6 +585,9 @@ mod tests {
         for (path, mime) in [
             ("/checkout.js", "text/javascript; charset=utf-8"),
             ("/checkout.css", "text/css; charset=utf-8"),
+            ("/pay.html", "text/html; charset=utf-8"),
+            ("/pay.js", "text/javascript; charset=utf-8"),
+            ("/pay.css", "text/css; charset=utf-8"),
             ("/receipt.js", "text/javascript; charset=utf-8"),
             ("/receipt.css", "text/css; charset=utf-8"),
             ("/staff.js", "text/javascript; charset=utf-8"),
