@@ -92,6 +92,11 @@ const routes: Record<string, ComponentProps<typeof Stack.Screen>['options']> = {
   'training/week': {title: 'My week'},
 };
 
+/** Android draws a sheet flat on the dimmed page, so it needs its own colour and corners. */
+const sheet = {sheetCornerRadius: 24, contentStyle: {backgroundColor: color.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24}};
+const styled = (options: (typeof routes)[string]) =>
+  Platform.OS === 'android' && typeof options === 'object' && options.presentation === 'formSheet' ? {...options, ...sheet} : options;
+
 export const unstable_settings = {initialRouteName: '(tabs)'};
 
 export default function Layout() {
@@ -125,7 +130,7 @@ export default function Layout() {
               <Stack.Screen name="book" options={{title: 'Book'}} />
               <Stack.Screen name="chat/[id]" options={{title: 'Chat'}} />
               <Stack.Screen name="google" options={{headerShown: false, animation: 'none'}} />
-              {Object.entries(routes).map(([name, options]) => <Stack.Screen key={name} name={name} options={options} />)}
+              {Object.entries(routes).map(([name, options]) => <Stack.Screen key={name} name={name} options={styled(options)} />)}
             </Stack>
             <OnboardingGate />
           </ThemeProvider>

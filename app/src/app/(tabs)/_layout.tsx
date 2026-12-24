@@ -4,7 +4,8 @@ import {useMe} from '@/lib/queries';
 import {color, font} from '@/ui/theme';
 
 // iOS draws its own glass bar. Material would otherwise pick colours from the wallpaper.
-const material = Platform.OS === 'android' && {backgroundColor: color.ink, indicatorColor: color.surface, rippleColor: color.line, labelVisibilityMode: 'labeled' as const, iconColor: {default: color.muted, selected: color.yellow}};
+const material = Platform.OS === 'android' && {backgroundColor: color.ink, indicatorColor: color.surface, rippleColor: color.line, labelVisibilityMode: 'labeled' as const, iconColor: {default: color.muted, selected: color.yellow},
+  labelStyle: {default: {fontFamily: font.semi, color: color.muted}, selected: {fontFamily: font.semi, color: color.yellow}}};
 
 export default function Tabs() {
   const me = useMe().data;
