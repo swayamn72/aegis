@@ -56,3 +56,10 @@ return and fee behaviour. Verify Route hold limits, reversal visibility,
 refund idempotency, event names, and whether the combined report groups
 by event day or settlement day and includes held transfers. Keep live mode
 disabled throughout.
+
+## Cashfree sandbox
+
+Set `AEGIS_PAYMENTS=test`, `AEGIS_PAYMENT_PROVIDER=cashfree`, `AEGIS_CASHFREE_APP_ID`,
+`AEGIS_CASHFREE_SECRET` and `AEGIS_PUBLIC_URL`. Only test keys are accepted. Webhooks go to
+`/webhooks/cashfree` and are signed with the same secret. Refunds need the server's address on
+Cashfree's whitelist. See `app/test/cashfree.mjs` for a full run.

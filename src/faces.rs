@@ -66,7 +66,7 @@ fn clean(data: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-fn decode(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn decode(text: &str) -> Option<Vec<u8>> {
     let url: String = text
         .trim_end_matches('=')
         .chars()

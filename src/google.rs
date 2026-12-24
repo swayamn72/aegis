@@ -47,7 +47,7 @@ struct Config {
 
 static CONFIG: OnceLock<Config> = OnceLock::new();
 
-fn origin_ok(url: &str, local: bool) -> bool {
+pub(crate) fn origin_ok(url: &str, local: bool) -> bool {
     let rest = if let Some(rest) = url.strip_prefix("https://") {
         rest
     } else if local {

@@ -9,13 +9,13 @@ import {isReview, picksTime, useNow, type Profile} from '@/lib/booking';
 import {fee, openSlots, when} from '@/lib/format';
 import {haptic} from '@/lib/haptics';
 import {
-  LIMIT, TERMS, ending, expired, keep, lost, once, openRazorpay, othersLine, receiptHref, refundTerms, rupees, sameTarget, savedQuery, statusQuery,
+  LIMIT, TERMS, checkPayment, ending, expired, keep, lost, once, openPayment, othersLine, receiptHref, refundTerms, rupees, sameTarget, savedQuery, statusQuery,
   type End, type Order, type Saved, type Status, type Target,
 } from '@/lib/payments';
 import {client, detailQuery} from '@/lib/queries';
 import type {Booking, Kind} from '@/lib/types';
 import {Face} from '@/ui/Face';
-import {Bone, Button, Icon, Notice, Problem, T, Tap} from '@/ui/kit';
+import {Bone, Button, Field, Icon, Notice, Problem, T, Tap} from '@/ui/kit';
 import {Bill, TestNote} from './parts';
 import {color, edge, font} from '@/ui/theme';
 
@@ -56,18 +56,20 @@ function Terms({tag, kind, slot, request}: {tag: string; kind: Kind; slot?: numb
 }
 
 /** Before any order exists: check the offer again, then ask for consent. */
-function Review({username, target, mode}: {username: string; target: Target; mode: string}) {
+function Review({username, target, mode, phoned}: {username: string; target: Target; mode: string; phoned: boolean}) {
   const q = useQuery({...detailQuery(target.coachId), staleTime: 5000});
   const [agreed, setAgreed] = useState(false);
+  const [phone, setPhone] = useState('');
+  const ready = agreed && (!phoned || /^[6-9]\d{9}$/.test(phone));
   const d = q.data as (Profile & {bookingMode?: string}) | undefined;
   const offer = d?.offers.find(o => o.id === target.offerId);
   const request = d?.bookingMode === 'approve_first';
   const start = useMutation({
     mutationFn: async () => {
       if (!d || !offer) return;
-      const order = await api<Order>('checkout_start', {offerId: offer.id, revision: target.revision, slot: target.slot ?? null, checkoutTerms: TERMS});
+      const order = await api<Order>('checkout_start', {offerId: offer.id, revision: target.revision, slot: target.slot ?? null, checkoutTerms: TERMS, ...(phoned && {phone})});
       client.setQueryData(statusQuery(order.paymentId).queryKey, {state: 'open', others: order.others});
-      await keep(username, {...target, paymentId: order.paymentId, orderId: order.orderId, keyId: order.keyId, amount: order.amount, tag: d.profile.tag, title: offer.title, kind: offer.kind, request: order.request, breakdown: order.breakdown, opened: Date.now()});
+      await keep(username, {...target, paymentId: order.paymentId, orderId: order.orderId, keyId: order.keyId, session: order.session, amount: order.amount, tag: d.profile.tag, title: offer.title, kind: offer.kind, request: order.request, breakdown: order.breakdown, opened: Date.now()});
     },
     onError: () => {
       haptic.error();
@@ -92,11 +94,15 @@ function Review({username, target, mode}: {username: string; target: Target; mod
         <T v="small" style={{flex: 1}}>I agree to the payment and refund terms for this test booking. No real money moves.</T>
       </Tap>
       <Problem text={start.error?.message} />
-      <Button title="Continue to payment" icon="arrow" disabled={!agreed} busy={start.isPending} onPress={() => void once(() => start.mutateAsync())} />
+      <Button title="Continue to payment" icon="arrow" disabled={!ready} busy={start.isPending} onPress={() => void once(() => start.mutateAsync())} />
     </>}>
       <TestNote mode={mode} />
       <Item tag={d.profile.tag} title={offer.title} kind={offer.kind} slot={target.slot} />
       <Bill price={price} playerFee={playerFee} total={price + playerFee} />
+      {phoned && <View style={{gap: 6}}>
+        <Field label="Mobile number" value={phone} onChangeText={v => setPhone(v.replace(/\D/g, '').slice(-10))} keyboardType="phone-pad" textContentType="telephoneNumber" autoComplete="tel" placeholder="10 digits" />
+        <T v="small">Only our payment partner, Cashfree, gets this. Aegis doesn’t keep it.</T>
+      </View>}
       <Terms tag={d.profile.tag} kind={offer.kind} slot={target.slot} request={request} />
     </Frame>
   );
@@ -106,7 +112,7 @@ function Review({username, target, mode}: {username: string; target: Target; mod
 function Pay({username, saved, mode, onEnd}: {username: string; saved: Saved; mode: string; onEnd: (end: End) => void}) {
   const {paymentId, signed} = saved;
   const now = useNow() * 1000;
-  const q = useQuery({...statusQuery(paymentId), refetchInterval: 3000});
+  const q = useQuery({...statusQuery(paymentId), queryFn: () => checkPayment(saved), refetchInterval: saved.session && saved.tried ? 5000 : 3000});
   const settle = async (r: Status) => {
     // A slower check that started earlier must not replace this answer.
     await client.cancelQueries({queryKey: statusQuery(paymentId).queryKey});
@@ -120,7 +126,7 @@ function Pay({username, saved, mode, onEnd}: {username: string; saved: Saved; mo
     mutationFn: async (fail: boolean) => {
       const tried = {...saved, tried: true};
       await keep(username, tried);
-      const reply = mode === 'fake' ? await api('checkout_fake', {paymentId, fail}) : await openRazorpay(saved);
+      const reply = mode === 'fake' ? await api('checkout_fake', {paymentId, fail}) : await openPayment(saved);
       if (!reply) return void q.refetch();
       if (fail) return settle(reply);
       // Remember the proof before sending it, so a crash can never lead to a second payment.
@@ -157,6 +163,7 @@ function Pay({username, saved, mode, onEnd}: {username: string; saved: Saved; mo
         <T v="strong" accessibilityRole="header">Test payment</T>
         <T v="small">Choose how the simulated payment ends.</T>
       </>}
+      {!!saved.session && !!saved.tried && !pay.isPending && <T v="small">Just paid? It can take a minute to show here. Please don’t pay twice.</T>}
       <Problem text={pay.error?.message ?? (q.error ? 'Unable to check payment status. Retrying…' : undefined)} />
       <Button title={`${label} ${rupees(saved.breakdown.total)}`} busy={pay.isPending && !pay.variables} disabled={!status || pay.isPending} onPress={() => void once(() => pay.mutateAsync(false))} />
       {mode === 'fake' && <Button outline title="Make it fail" busy={pay.isPending && pay.variables} disabled={!status || pay.isPending} onPress={() => void once(() => pay.mutateAsync(true))} />}
@@ -180,7 +187,7 @@ function Website() {
   );
 }
 
-export function Checkout({username, mode, target}: {username: string; mode: string; target?: Target}) {
+export function Checkout({username, mode, provider, target}: {username: string; mode: string; provider?: string; target?: Target}) {
   const q = useQuery({...savedQuery(username), enabled: PAYS.includes(mode)});
   const [done, setDone] = useState<End & {paymentId: string; slot?: number | null}>();
   const saved = q.data;
@@ -216,6 +223,6 @@ export function Checkout({username, mode, target}: {username: string; mode: stri
   if (saved && (saved.signed || !target || sameTarget(saved, target))) {
     return <Pay key={saved.paymentId} username={username} saved={saved} mode={mode} onEnd={finish(saved)} />;
   }
-  return target ? <Review username={username} target={target} mode={mode} />
+  return target ? <Review username={username} target={target} mode={mode} phoned={provider === 'cashfree'} />
     : <Notice title="No open checkout" text="Choose an offer to book a session." action="Explore coaches" onPress={() => router.dismissTo('/')} />;
 }

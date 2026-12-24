@@ -1,5 +1,7 @@
 use super::rules;
-use super::{Backend, Mode, PROVIDER, fake, money, payments_mode, provider::*, razorpay};
+use super::{
+    Backend, Mode, PROVIDER, fake, money, payments_mode, provider::*, provider_name, razorpay,
+};
 use hyper::{Body, Method, Request, Response, StatusCode, body::HttpBody};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
@@ -130,8 +132,8 @@ pub async fn decorate(
 }
 
 pub async fn payable(db: &PgPool, coach: &str) -> Result<bool> {
-    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM payout_accounts WHERE account_id=$1 AND checkout_env=$2 AND kyc='active' AND provider='razorpay')")
-        .bind(coach).bind(mode()).fetch_one(db).await.map_err(db_error)
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM payout_accounts WHERE account_id=$1 AND checkout_env=$2 AND kyc='active' AND provider=$3)")
+        .bind(coach).bind(mode()).bind(provider_name()).fetch_one(db).await.map_err(db_error)
 }
 
 #[derive(sqlx::FromRow)]
@@ -190,10 +192,11 @@ async fn quote(
     }
     let destination: String = sqlx::query_scalar(
         "SELECT provider_account FROM payout_accounts
-        WHERE account_id=$1 AND provider='razorpay' AND kyc='active' AND checkout_env=$2 FOR SHARE",
+        WHERE account_id=$1 AND provider=$3 AND kyc='active' AND checkout_env=$2 FOR SHARE",
     )
     .bind(&coach)
     .bind(mode())
+    .bind(provider_name())
     .fetch_optional(&mut *conn)
     .await
     .map_err(db_error)?
@@ -259,6 +262,21 @@ async fn start(db: &PgPool, player: &str, v: &Value, at: i64) -> Result<Value> {
     } else {
         Some(v["slot"].as_i64().ok_or(TAKEN)?)
     };
+    let cfg = config()?;
+    let phone = if matches!(cfg.backend, Backend::Cashfree(_)) {
+        if v["phone"].is_null() {
+            return Err((
+                409,
+                "Paid bookings are only in the latest Aegis app for now. Nothing was charged.",
+            ));
+        }
+        Some(
+            super::cashfree::phone(&v["phone"])
+                .ok_or((400, "Enter your 10-digit mobile number."))?,
+        )
+    } else {
+        None
+    };
     let mut tx = db.begin().await.map_err(db_error)?;
     let q = quote(&mut tx, player, offer, slot, at).await?;
     if v["checkoutTerms"] != CHECKOUT_TERMS {
@@ -284,10 +302,15 @@ async fn start(db: &PgPool, player: &str, v: &Value, at: i64) -> Result<Value> {
         amount: split.total,
         manual_capture: true,
     };
-    let cfg = config()?;
-    let order = match &cfg.backend {
-        Backend::Fake(p) => p.create_order(req).await,
-        Backend::Test(p) => p.create_order(req).await,
+    let mut session = None;
+    let order = match (&cfg.backend, phone) {
+        (Backend::Cashfree(p), Some(phone)) => {
+            p.open_order(req, player, phone).await.map(|(order, id)| {
+                session = Some(id);
+                order
+            })
+        }
+        _ => with_provider!(&cfg.backend, p => p.create_order(req).await),
     }
     .map_err(|_| (502, "Could not create a payment. Please try again."))?;
     // Recheck both identities after network I/O so a concurrent closure
@@ -298,18 +321,21 @@ async fn start(db: &PgPool, player: &str, v: &Value, at: i64) -> Result<Value> {
     sqlx::query("INSERT INTO payments(id,player,coach,title,game,slot,units_total,provider,provider_order,mode,
         total,price,player_fee,seller_fee,coach_share,aegis_fee,gst_in_fee,status,created,updated,
         checkout_env,offer_id,offer_revision,destination,capture_minutes,checkout_terms,invoice_issuer)
-        VALUES($1,$2,$3,$4,$5,$6,$7,'razorpay',$8,$22,$9,$10,$11,$12,$13,$14,$15,'created',$16,$16,$17,$18,$19,$20,$21,$23,$24)")
+        VALUES($1,$2,$3,$4,$5,$6,$7,$25,$8,$22,$9,$10,$11,$12,$13,$14,$15,'created',$16,$16,$17,$18,$19,$20,$21,$23,$24)")
         .bind(&id).bind(player).bind(&q.seller).bind(q.title).bind(q.game).bind(slot).bind(q.units).bind(&order.order_id)
         .bind(split.total).bind(split.price).bind(split.player_fee).bind(split.seller_fee).bind(split.coach_share)
         .bind(split.aegis_fee).bind(split.gst_in_fee).bind(at).bind(mode()).bind(offer).bind(q.revision)
         .bind(q.destination).bind(cfg.expiry as i32).bind(&q.booking_mode)
-        .bind(CHECKOUT_TERMS).bind(super::records::issuer()).execute(&mut *tx).await.map_err(db_error)?;
+        .bind(CHECKOUT_TERMS).bind(super::records::issuer()).bind(provider_name()).execute(&mut *tx).await.map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
     let mut result = json!({"paymentId":id,"orderId":order.order_id,"amount":split.total,"mode":q.booking_mode,"request":q.booking_mode=="approve_first",
         "breakdown":{"price":split.price,"playerFee":split.player_fee,"total":split.total},
         "others":others(db,&q.seller,slot,player,at).await?});
     if let Backend::Test(p) = &cfg.backend {
         result["keyId"] = json!(p.key_id);
+    }
+    if let Some(session) = session {
+        result["session"] = json!(session);
     }
     Ok(result)
 }
@@ -495,27 +521,27 @@ pub(crate) async fn drain_voids(db: &PgPool) -> Result<()> {
     }
     let at = now();
     let rows:Vec<(String,String)>=sqlx::query_as("UPDATE payments SET retry_at=$2+60::bigint WHERE id IN (
-        SELECT id FROM payments WHERE status='voided' AND mode='approve_first' AND checkout_env=$1
+        SELECT id FROM payments WHERE provider_payment IS NOT NULL AND checkout_env=$1
+        AND (slot_lost OR (status='voided' AND mode='approve_first'))
         AND retry_at<=$2 AND NOT capture_review ORDER BY retry_at,id LIMIT 100 FOR UPDATE SKIP LOCKED)
         RETURNING id,provider_payment")
         .bind(mode()).bind(at).fetch_all(db).await.map_err(db_error)?;
     let mut done = Vec::new();
     for (id, payment_id) in rows {
         let req = Void { payment_id };
-        let result = match &config()?.backend {
-            Backend::Fake(p) => p.void(req).await,
-            Backend::Test(p) => p.void(req).await,
-        };
+        let result = with_provider!(&config()?.backend, p => p.void(req).await);
         if result.is_ok() {
             done.push(id);
         }
     }
     if !done.is_empty() {
-        sqlx::query("UPDATE payments SET retry_at=NULL WHERE id=ANY($1) AND status='voided'")
-            .bind(done)
-            .execute(db)
-            .await
-            .map_err(db_error)?;
+        sqlx::query(
+            "UPDATE payments SET retry_at=NULL WHERE id=ANY($1) AND status IN ('voided','failed')",
+        )
+        .bind(done)
+        .execute(db)
+        .await
+        .map_err(db_error)?;
     }
     Ok(())
 }
@@ -602,8 +628,8 @@ async fn process(db: &PgPool, event: Event<'_>) -> Result<()> {
                 Ok(()) => save.commit().await.map_err(db_error)?,
                 Err((400 | 409, msg)) => {
                     save.rollback().await.map_err(db_error)?;
-                    sqlx::query("UPDATE payments SET status='voided',slot_lost=true,capacity_loss=$2,retry_at=NULL WHERE id=$1")
-                        .bind(&c.id).bind(rules::loss(msg))
+                    sqlx::query("UPDATE payments SET status='voided',slot_lost=true,capacity_loss=$2,retry_at=$3 WHERE id=$1")
+                        .bind(&c.id).bind(rules::loss(msg)).bind(at)
                         .execute(&mut *tx)
                         .await
                         .map_err(db_error)?;
@@ -621,6 +647,17 @@ async fn process(db: &PgPool, event: Event<'_>) -> Result<()> {
             if event.kind == "payment.captured"
                 && matches!(c.status.as_str(), "voided" | "failed") =>
         {
+            lost = true;
+        }
+        Decision::Ignore
+            if c.status == "failed"
+                && event.kind == "payment.authorized"
+                && c.provider_payment.is_none()
+                && provider_name() == "cashfree" =>
+        {
+            // Paid after we gave up on the order. Cashfree has already collected, so give it back.
+            sqlx::query("UPDATE payments SET provider_payment=$2,authorised_at=$3,updated=$3,slot_lost=true,retry_at=$3 WHERE id=$1")
+                .bind(&c.id).bind(event.payment).bind(at).execute(&mut *tx).await.map_err(db_error)?;
             lost = true;
         }
         Decision::Ignore => return tx.commit().await.map_err(db_error),
@@ -653,14 +690,8 @@ async fn process(db: &PgPool, event: Event<'_>) -> Result<()> {
     }
     if lost {
         tx.commit().await.map_err(db_error)?;
-        let req = Void {
-            payment_id: event.payment.into(),
-        };
-        let _ = match &config()?.backend {
-            Backend::Fake(p) => p.void(req).await,
-            Backend::Test(p) => p.void(req).await,
-        };
-        return Ok(());
+        // The debt is recorded first, so a crash or a refusal here is retried by the sweep.
+        return drain_voids(db).await;
     }
     if waiting {
         return tx.commit().await.map_err(db_error);
@@ -691,10 +722,7 @@ async fn capture_now(db: &PgPool, id: &str) -> Result<()> {
         payment_id: payment.into(),
         amount: c.total,
     };
-    let response = match &config()?.backend {
-        Backend::Fake(p) => p.capture(req).await,
-        Backend::Test(p) => p.capture(req).await,
-    };
+    let response = with_provider!(&config()?.backend, p => p.capture(req).await);
     let mut tx = db.begin().await.map_err(db_error)?;
     if sqlx::query("SELECT id FROM payments WHERE id=$1 AND status='authorised' FOR UPDATE")
         .bind(id)
@@ -761,10 +789,7 @@ async fn complete(
         payment_id: payment.into(),
         release_after,
     };
-    let transfer = match &config()?.backend {
-        Backend::Fake(p) => p.create_held_transfer(req).await,
-        Backend::Test(p) => p.create_held_transfer(req).await,
-    };
+    let transfer = with_provider!(&config()?.backend, p => p.create_held_transfer(req).await);
     let mut tx = db.begin().await.map_err(db_error)?;
     sqlx::query("UPDATE payments SET lease_until=NULL WHERE id=$1 AND lease_until=$2")
         .bind(&c.id)
@@ -796,8 +821,8 @@ pub async fn handle(db: &PgPool, op: &str, me: &str, v: &Value, at: i64) -> Resu
     }
     if op == "payout_request" {
         sqlx::query("INSERT INTO payout_accounts(account_id,provider,kyc,updated,checkout_env)
-            SELECT account_id,'razorpay','created',$2,$3 FROM coach_profiles WHERE account_id=$1 AND status='approved'
-            ON CONFLICT DO NOTHING").bind(me).bind(at).bind(mode()).execute(db).await.map_err(db_error)?;
+            SELECT account_id,$4,'created',$2,$3 FROM coach_profiles WHERE account_id=$1 AND status='approved'
+            ON CONFLICT DO NOTHING").bind(me).bind(at).bind(mode()).bind(provider_name()).execute(db).await.map_err(db_error)?;
         let kyc: String = sqlx::query_scalar(
             "SELECT kyc FROM payout_accounts WHERE account_id=$1 AND checkout_env=$2",
         )
@@ -845,13 +870,14 @@ pub async fn handle(db: &PgPool, op: &str, me: &str, v: &Value, at: i64) -> Resu
     if op != "checkout_confirm" {
         return Err(NOT_FOUND);
     }
+    if let Backend::Cashfree(p) = &cfg.backend {
+        settle(db, p, &order).await?;
+        return outcome(db, id, me).await;
+    }
     let payment = field(v, "providerPayment")?;
     let sig = v["signature"].as_str().ok_or(SIGNATURE)?;
-    match &cfg.backend {
-        Backend::Fake(p) => p.verify_checkout_signature(&order, payment, sig),
-        Backend::Test(p) => p.verify_checkout_signature(&order, payment, sig),
-    }
-    .map_err(|_| SIGNATURE)?;
+    with_provider!(&cfg.backend, p => p.verify_checkout_signature(&order, payment, sig))
+        .map_err(|_| SIGNATURE)?;
     let (pool, payment) = (db.clone(), payment.to_owned());
     detached(async move {
         let event = Event {
@@ -866,10 +892,31 @@ pub async fn handle(db: &PgPool, op: &str, me: &str, v: &Value, at: i64) -> Resu
     outcome(db, id, me).await
 }
 
-async fn verified_event(
-    mut req: Request<Body>,
-    provider: &impl PaymentProvider,
-) -> Result<(String, Value)> {
+/// Ask Cashfree whether an order was paid, and book it if so. Safe to repeat.
+async fn settle(db: &PgPool, p: &super::cashfree::CashfreeProvider, order: &str) -> Result<()> {
+    let paid = p.paid(order).await.map_err(|_| {
+        (
+            502,
+            "Could not check your payment. Please try again in a moment.",
+        )
+    })?;
+    let Some(payment) = paid else {
+        return Ok(());
+    };
+    let (db, order) = (db.clone(), order.to_owned());
+    detached(async move {
+        let event = Event {
+            order: &order,
+            payment: &payment,
+            kind: "payment.authorized",
+            webhook: None,
+        };
+        process(&db, event).await
+    })
+    .await
+}
+
+async fn raw_event(mut req: Request<Body>) -> Result<(hyper::HeaderMap, Vec<u8>)> {
     if req.method() != Method::POST {
         return Err((405, "Method not allowed."));
     }
@@ -882,7 +929,16 @@ async fn verified_event(
         }
         bytes.extend_from_slice(&chunk);
     }
-    let header = |key: &str| req.headers().get(key).and_then(|s| s.to_str().ok());
+    Ok((std::mem::take(req.headers_mut()), bytes))
+}
+
+async fn verified_event(
+    req: Request<Body>,
+    provider: &impl PaymentProvider,
+) -> Result<(String, Value)> {
+    let bad = (400, "Invalid event.");
+    let (headers, bytes) = raw_event(req).await?;
+    let header = |key: &str| headers.get(key).and_then(|s| s.to_str().ok());
     provider
         .verify_webhook_signature(&bytes, header("x-razorpay-signature").ok_or(SIGNATURE)?)
         .map_err(|_| SIGNATURE)?;
@@ -895,9 +951,39 @@ async fn verified_event(
 
 async fn receive(req: Request<Body>) -> Result<()> {
     let bad = (400, "Invalid event.");
+    let provider = match req.uri().path() {
+        "/webhooks/cashfree" => "cashfree",
+        _ => "razorpay",
+    };
+    if provider != provider_name() {
+        return Err((404, "Not found."));
+    }
+    if let Backend::Cashfree(p) = &config()?.backend {
+        let (headers, bytes) = raw_event(req).await?;
+        let header = |key: &str| {
+            headers
+                .get(key)
+                .and_then(|s| s.to_str().ok())
+                .ok_or(SIGNATURE)
+        };
+        p.verify_webhook(
+            &bytes,
+            header("x-webhook-timestamp")?,
+            header("x-webhook-signature")?,
+        )
+        .map_err(|_| SIGNATURE)?;
+        let data: Value = serde_json::from_slice(&bytes).map_err(|_| bad)?;
+        // The event only says where to look. What was paid always comes from Cashfree itself.
+        if data["type"] == "PAYMENT_SUCCESS_WEBHOOK" {
+            let db = crate::market::pool().ok_or(DB)?;
+            settle(db, p, field(&data["data"]["order"], "order_id")?).await?;
+        }
+        return Ok(());
+    }
     let (event_id, data) = match &config()?.backend {
         Backend::Test(p) => verified_event(req, p.as_ref()).await?,
         Backend::Fake(p) => verified_event(req, p).await?,
+        Backend::Cashfree(_) => return Err(bad),
     };
     // Simulator IDs must never consume a test provider event.
     let event_id = if mode() == "fake" {
@@ -958,6 +1044,23 @@ async fn sweep(db: &PgPool) -> Result<()> {
           WHERE p.checkout_env=$1 AND t.status='pending' AND NOT p.needs_recovery
             AND p.lease_until<=$2 ORDER BY p.lease_until,p.id LIMIT 100 FOR UPDATE OF p SKIP LOCKED)"
     ).bind(mode()).bind(at).execute(db).await.map_err(db_error)?;
+    if let Backend::Cashfree(p) = &config()?.backend {
+        // The app may have closed before telling us. Ask before giving up on an order.
+        let orders: Vec<String> = sqlx::query_scalar(
+            "SELECT provider_order FROM payments WHERE checkout_env=$1 AND status='created'
+            AND provider='cashfree' AND created<$2 ORDER BY created,id LIMIT 20",
+        )
+        .bind(mode())
+        .bind(at - 1080)
+        .fetch_all(db)
+        .await
+        .map_err(db_error)?;
+        for order in orders {
+            if settle(db, p, &order).await.is_err() {
+                eprintln!("Cashfree order check failed");
+            }
+        }
+    }
     sqlx::query(
         "UPDATE payments SET status='failed',updated=$2 WHERE id IN
         (SELECT id FROM payments WHERE checkout_env=$1 AND status='created' AND created<$3

@@ -116,6 +116,12 @@ fn content_policy(mode: payments::Mode) -> &'static str {
         payments::Mode::Off | payments::Mode::Fake => {
             "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
         }
+        payments::Mode::Test if payments::provider_name() == "cashfree" => concat!(
+            "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; ",
+            "script-src 'self' https://sdk.cashfree.com; ",
+            "connect-src 'self' https://sandbox.cashfree.com https://sdk.cashfree.com; ",
+            "frame-src 'self' https://sandbox.cashfree.com https://sdk.cashfree.com"
+        ),
         payments::Mode::Test => concat!(
             "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; ",
             "script-src 'self' https://checkout.razorpay.com; ",
@@ -153,8 +159,10 @@ async fn serve(req: Request<Body>, peer: IpAddr) -> Result<Response<Body>, Infal
             .insert(hyper::header::RETRY_AFTER, seconds.into());
         return Ok(res);
     }
-    let result = if req.uri().path() == "/webhooks/razorpay"
-        && payments::payments_mode() != payments::Mode::Off
+    let result = if matches!(
+        req.uri().path(),
+        "/webhooks/razorpay" | "/webhooks/cashfree"
+    ) && payments::payments_mode() != payments::Mode::Off
     {
         Ok(payments::webhook(req).await)
     } else if req.uri().path() == "/auth/google/callback" && req.method() == Method::GET {

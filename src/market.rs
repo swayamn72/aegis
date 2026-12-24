@@ -347,6 +347,7 @@ async fn action(
         }
         if user.adult && payments::payments_mode() != payments::Mode::Off {
             me["payments"] = payments::mode().into();
+            me["paymentProvider"] = payments::provider_name().into();
         }
         return Ok(me);
     }

@@ -1,6 +1,6 @@
 use super::checkout::{config, db_error, mode, now};
+use super::provider::*;
 use super::records::{BAD, DAY, IST, Result, audit, india_day};
-use super::{Backend, provider::*};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::{
@@ -235,10 +235,7 @@ async fn examine(
     // One deadline covers every report read by this check.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(45);
     let report = tokio::time::timeout_at(deadline, async {
-        match backend {
-            Backend::Fake(p) => p.settlements(date).await,
-            Backend::Test(p) => p.settlements(date).await,
-        }
+        with_provider!(backend, p => p.settlements(date).await)
     })
     .await
     .unwrap_or(Err(ProviderError::Unavailable))
@@ -266,10 +263,7 @@ async fn examine(
     if needs_reports(&keys, &theirs, &nearby.ledger) {
         let days = nearby_days(db, label, stamp).await?;
         let found = tokio::time::timeout_at(deadline, async {
-            match backend {
-                Backend::Fake(p) => reports(p, days, &keys).await,
-                Backend::Test(p) => reports(&**p, days, &keys).await,
-            }
+            with_provider!(backend, p => reports(p, days, &keys).await)
         })
         .await
         .unwrap_or(Err(ProviderError::Unavailable));

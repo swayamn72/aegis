@@ -9,6 +9,6 @@ export default function CheckoutScreen() {
   const target: Target | undefined = p.coachId && p.offerId && p.revision ? {coachId: p.coachId, offerId: p.offerId, revision: Number(p.revision), slot: p.slot ? Number(p.slot) : null} : undefined;
   return <PayGate title="Checkout">{(me, mode) => <View style={{flex: 1}}>
     <Stack.Screen options={{title: 'Checkout'}} />
-    <Checkout username={me.username} mode={mode} target={target} />
+    <Checkout username={me.username} mode={mode} provider={me.paymentProvider} target={target} />
   </View>}</PayGate>;
 }

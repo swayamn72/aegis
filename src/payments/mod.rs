@@ -1,6 +1,24 @@
 use razorpay::RazorpayProvider;
 use std::{env, ffi::OsString, sync::OnceLock};
 
+/// Run the same call on whichever provider is configured.
+macro_rules! with_provider {
+    ($backend:expr, $p:ident => $call:expr) => {
+        match $backend {
+            crate::payments::Backend::Fake($p) => $call,
+            crate::payments::Backend::Test($p) => {
+                let $p = &**$p;
+                $call
+            }
+            crate::payments::Backend::Cashfree($p) => {
+                let $p = &**$p;
+                $call
+            }
+        }
+    };
+}
+
+mod cashfree;
 mod checkout;
 mod events;
 pub(crate) mod export;
@@ -31,6 +49,7 @@ impl Mode {
         match self {
             Self::Fake => "Payments fake",
             Self::Off => "Payments off",
+            Self::Test if provider_name() == "cashfree" => "Payments test (Cashfree sandbox)",
             Self::Test => "Payments test (rzp_test_…)",
         }
     }
@@ -39,6 +58,7 @@ impl Mode {
 enum Backend {
     Fake(fake::FakeProvider),
     Test(Box<RazorpayProvider>),
+    Cashfree(Box<cashfree::CashfreeProvider>),
 }
 
 struct Config {
@@ -82,6 +102,31 @@ fn configure(get: impl Fn(&str) -> Option<OsString>) -> Result<Option<Config>, &
                     .filter(|v| !v.trim().is_empty())
                     .ok_or(name)
             };
+            match get("AEGIS_PAYMENT_PROVIDER").unwrap_or_default().to_str() {
+                Some("" | "razorpay") => {}
+                Some("cashfree") => {
+                    let id = required("AEGIS_CASHFREE_APP_ID")
+                        .map_err(|_| "AEGIS_CASHFREE_APP_ID is required in test mode.")?;
+                    let secret = required("AEGIS_CASHFREE_SECRET")
+                        .map_err(|_| "AEGIS_CASHFREE_SECRET is required in test mode.")?;
+                    if !id.starts_with("TEST") || !secret.starts_with("cfsk_ma_test_") {
+                        return Err("Use Cashfree test keys. Live keys are not enabled.");
+                    }
+                    let local =
+                        get("AEGIS_LOCAL_HTTP").as_deref() == Some(std::ffi::OsStr::new("1"));
+                    let site = required("AEGIS_PUBLIC_URL")
+                        .ok()
+                        .filter(|v| crate::google::origin_ok(v, local))
+                        .ok_or("AEGIS_PUBLIC_URL must be the site's https origin.")?;
+                    let provider = cashfree::CashfreeProvider::new(&id, &secret, site)
+                        .ok_or("The Cashfree keys are not valid.")?;
+                    return Ok(Some(Config {
+                        backend: Backend::Cashfree(Box::new(provider)),
+                        expiry: expiry()?,
+                    }));
+                }
+                _ => return Err("AEGIS_PAYMENT_PROVIDER must be razorpay or cashfree."),
+            }
             let id = required("AEGIS_RAZORPAY_KEY_ID")
                 .map_err(|_| "AEGIS_RAZORPAY_KEY_ID is required in test mode.")?;
             if !id.starts_with("rzp_test_") {
@@ -114,7 +159,15 @@ pub fn payments_mode() -> Mode {
     match PROVIDER.get().and_then(Option::as_ref).map(|c| &c.backend) {
         None => Mode::Off,
         Some(Backend::Fake(_)) => Mode::Fake,
-        Some(Backend::Test(_)) => Mode::Test,
+        Some(Backend::Test(_) | Backend::Cashfree(_)) => Mode::Test,
+    }
+}
+
+/// The name in the ledger. The simulator stands in for Razorpay.
+pub fn provider_name() -> &'static str {
+    match PROVIDER.get().and_then(Option::as_ref).map(|c| &c.backend) {
+        Some(Backend::Cashfree(_)) => "cashfree",
+        _ => "razorpay",
     }
 }
 

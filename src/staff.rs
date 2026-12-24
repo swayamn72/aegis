@@ -834,12 +834,25 @@ async fn payout(db: &PgPool, me: &str, v: &Value) -> Res {
         .as_str()
         .filter(|s| matches!(*s, "pending" | "active" | "rejected" | "suspended"))
         .ok_or((400, "Choose a payout status."))?;
-    let invalid = (400, "Enter a valid Razorpay account ID.");
+    let cashfree = crate::payments::provider_name() == "cashfree";
+    let invalid = if cashfree {
+        (400, "Enter a valid Cashfree vendor ID.")
+    } else {
+        (400, "Enter a valid Razorpay account ID.")
+    };
     let account = match &v["providerAccount"] {
         Value::Null => None,
         Value::String(s) if s.is_empty() => None,
         Value::String(s)
-            if s.len() == 18
+            if cashfree
+                && (3..=50).contains(&s.len())
+                && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') =>
+        {
+            Some(s.as_str())
+        }
+        Value::String(s)
+            if !cashfree
+                && s.len() == 18
                 && s.starts_with("acc_")
                 && s[4..].bytes().all(|b| b.is_ascii_alphanumeric()) =>
         {
@@ -870,7 +883,7 @@ async fn payout(db: &PgPool, me: &str, v: &Value) -> Res {
     ), changed AS (
         UPDATE payout_accounts SET provider_account=coalesce($3,provider_account),kyc=$4,
             updated=greatest(updated+1,floor(extract(epoch FROM statement_timestamp()))::bigint)
-        WHERE account_id=$2 AND checkout_env=$5 AND provider='razorpay'
+        WHERE account_id=$2 AND checkout_env=$5 AND provider=$8
         AND ($6::bigint IS NULL OR updated=$6) AND EXISTS(SELECT 1 FROM actor)
         RETURNING account_id,updated
     ) INSERT INTO staff_actions(staff_id,staff_name,action,target_id,target_name,detail,at)
@@ -881,9 +894,10 @@ async fn payout(db: &PgPool, me: &str, v: &Value) -> Res {
             floor(extract(epoch FROM statement_timestamp()))
         FROM actor a CROSS JOIN previous p CROSS JOIN changed c JOIN account_users u ON u.id=c.account_id")
         .bind(me).bind(id).bind(account).bind(status).bind(crate::payments::mode()).bind(seen).bind(evidence)
+        .bind(crate::payments::provider_name())
         .execute(db).await.map_err(|e|{
             if e.as_database_error().is_some_and(|e|e.is_unique_violation()){
-                (409,"This Razorpay account is already linked.")
+                (409,"This payout account is already linked.")
             }else{DB_ERROR}
         })?;
     if result.rows_affected() == 0 {

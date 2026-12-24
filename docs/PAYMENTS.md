@@ -74,6 +74,9 @@ For coaches who want to vet players (for example team scrims):
   or over ₹5 lakh export turnover, in this or the last financial year
   ([rules](https://razorpay.com/docs/payments/route/)). Checked 24 December 2026.
   Aegis does not meet this yet. Cashfree Easy Split is the alternative to confirm.
+- **Cashfree.** Taking payments works in its sandbox. Coach shares wait for Easy Split, and refunds for
+  an approved server address. It has no separate capture, so a player who pays but loses the time is
+  refunded in full, and Aegis may bear the gateway fee. Name Cashfree on the privacy page before launch.
 - Reconciliation matches by provider ID within five days either side of the
   checked date. Confirm with real test-mode reports that Razorpay's settlement
   dates stay inside that window.

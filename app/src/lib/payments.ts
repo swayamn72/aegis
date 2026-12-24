@@ -22,17 +22,24 @@ export const person = (name: string) => name === 'deleted user' ? name : '@' + n
 export const testText = (mode?: string) => (mode === 'fake' ? 'Simulated payment.' : 'Test payment.') + ' No real money moves.';
 
 type Signed = {paymentId: string; providerPayment: string; signature: string};
-export type Order = {paymentId: string; orderId?: string; keyId?: string; amount: number; request: boolean; breakdown: {price: number; playerFee: number; total: number}; others: number};
+export type Order = {paymentId: string; orderId?: string; keyId?: string; session?: string; amount: number; request: boolean; breakdown: {price: number; playerFee: number; total: number}; others: number};
 export type Status = {
   state: 'open' | 'pending' | 'booked' | 'slot_taken' | 'voided' | 'failed'; processing?: boolean; review?: boolean; taken?: boolean;
   others?: number; message?: string; returnBy?: number; invoice?: string;
 };
 /** The one checkout this account has open. It survives leaving the screen or closing the app, so nobody pays twice to find out what happened. */
 export type Saved = Target & {
-  paymentId: string; orderId?: string; keyId?: string; amount?: number; tag: string; title: string; kind: Kind; request: boolean; breakdown: Order['breakdown']; opened: number; tried?: boolean; signed?: Signed;
+  paymentId: string; orderId?: string; keyId?: string; session?: string; amount?: number; tag: string; title: string; kind: Kind; request: boolean; breakdown: Order['breakdown']; opened: number; tried?: boolean; signed?: Signed;
 };
-/** Razorpay opens in a secure window over the app. Null when it was closed, though the payment may still have gone through. */
-export async function openRazorpay({paymentId, orderId, keyId, amount}: Saved): Promise<Signed | null> {
+/**
+ * The payment window opens over the app. Null when it was closed, though the payment may still have gone through.
+ * Razorpay hands back a signed proof. Cashfree doesn't, so the server asks Cashfree itself.
+ */
+export async function openPayment({paymentId, orderId, keyId, session, amount}: Saved): Promise<Signed | null> {
+  if (session) {
+    await WebBrowser.openAuthSessionAsync(`${API_URL}/pay.html#${new URLSearchParams({session})}`, 'app.aegis.play://pay');
+    return null;
+  }
   if (!orderId || !keyId || !amount) throw new Error('Could not open the payment window. Nothing was charged.');
   const result = await WebBrowser.openAuthSessionAsync(`${API_URL}/pay.html#${new URLSearchParams({order: orderId, key: keyId, amount: String(amount)})}`, 'app.aegis.play://pay');
   const value = (name: string) => decodeURIComponent((result.type === 'success' && new RegExp(`[?&]${name}=([^&#]+)`).exec(result.url)?.[1]) || '');
@@ -50,6 +57,8 @@ export async function keep(username: string, saved: Saved | null) {
 }
 export const sameTarget = (a: Target, b: Target) =>
   a.coachId === b.coachId && a.offerId === b.offerId && a.revision === b.revision && (a.slot ?? null) === (b.slot ?? null);
+/** With Cashfree, asking also settles a payment that just went through. */
+export const checkPayment = (saved: Saved) => api<Status>(saved.session && saved.tried ? 'checkout_confirm' : 'checkout_status', {paymentId: saved.paymentId});
 export const statusQuery = (paymentId: string) => queryOptions({
   queryKey: ['checkout-status', paymentId], queryFn: () => api<Status>('checkout_status', {paymentId}), staleTime: 0, retry: false,
 });

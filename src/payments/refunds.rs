@@ -2,7 +2,7 @@
 //! refund and a cumulative reversal target. Each lease covers one provider call.
 use super::checkout::{DB, config, db_error, mode, now};
 use super::money::{self, Booking, Event, refund_for};
-use super::{Backend, provider::*};
+use super::provider::*;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 type Result<T> = std::result::Result<T, (u16, &'static str)>;
@@ -571,10 +571,7 @@ async fn drain_now(db: &PgPool, id: &str) -> Result<()> {
         let Some(step) = claim(db, id, at).await? else {
             break;
         };
-        let result = match &config()?.backend {
-            Backend::Fake(p) => step.execute(p).await,
-            Backend::Test(p) => step.execute(p.as_ref()).await,
-        };
+        let result = with_provider!(&config()?.backend, p => step.execute(p).await);
         if !finish(db, id, at + 90, step, result).await? {
             break;
         }

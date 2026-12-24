@@ -48,7 +48,13 @@ const offer={game:'moba',kind:'session',format:'solo',title:'Aim practice',units
 const offerId=(await seller.api('offer',offer)).id;
 await seller.api('payout_request');
 sql(`UPDATE payout_accounts SET kyc='active',provider_account='acc_${run}ABC123' WHERE account_id='${coachId}'`);
-const settings=input=>seller.api('booking_settings',input);
+const settings=async input=>{
+  if (input.booking_mode) sql(`UPDATE coach_profiles SET booking_mode='instant' WHERE account_id='${coachId}'`);
+  return seller.api('booking_settings',input);
+};
+// No listing can use this now, but requests sent before the change must still be answered. Lift the rule here to make some.
+const approveFirst=()=>sql(`ALTER TABLE coach_profiles DROP CONSTRAINT IF EXISTS coach_profiles_booking_mode_check;
+  UPDATE coach_profiles SET booking_mode='approve_first' WHERE account_id='${coachId}'`);
 const start=(who,i,code)=>who.api('checkout_start',{checkoutTerms:'2026-12-23',offerId,slot:slots[i]},code);
 const sign=(who,{paymentId})=>who.api('checkout_fake',{paymentId});
 const pay=async(who,i)=>who.api('checkout_confirm',await sign(who,await start(who,i)));
@@ -70,7 +76,8 @@ await seller.api('booking_settings',{booking_mode:'x'},400);
 await seller.api('booking_settings',{max_per_day:21},400);
 await seller.api('booking_settings',{max_per_week:0},400);
 await seller.api('booking_settings',{max_active_orders:51},400);
-await settings({booking_mode:'approve_first'});
+await seller.api('booking_settings',{booking_mode:'approve_first'},400);
+approveFirst();
 assert.equal((await detail(a)).bookingMode,'approve_first');
 await a.api('waitlist_join',coach,409);
 await seller.api('waitlist_join',coach,400);
@@ -248,7 +255,7 @@ for (const [table,key] of [['waitlist','player'],['notices','account']]) {
   assert.equal(sql(`SELECT count(*) FROM ${table} WHERE ${key}='${deleted}'`),'0');
 }
 // A paid pending request takes the last place for both the day and the week.
-await settings({booking_mode:'approve_first'});
+approveFirst();
 const waiting=await pay(e,5);
 await settings({booking_mode:'instant'});
 assert.equal((await detail(g)).fullyBooked,true);
@@ -262,7 +269,7 @@ assert.equal((await f.api('notices')).unseen,0);
 await respond(waiting,'declined');
 assert.equal(holds(waiting.requestId),'0');
 assert.equal((await f.api('notices')).unseen,1);
-await settings({booking_mode:'approve_first'});
+approveFirst();
 const approved=await pay(e,5);
 assert.equal((await detail(e)).waitlisted,true);
 // Its own place must not block acceptance at a limit of one.
@@ -281,7 +288,8 @@ assert.equal((await pay(g,6)).state,'booked');
 const review=(await seller.api('offer',{...offer,kind:'gameplay_review',turnaround_days:2})).id;
 // Paid cancellations end the order instead of leaving an unscheduled unit.
 assert.equal(sql(`SELECT count(*) FROM coach_requests WHERE coach_id='${coachId}' AND slot IS NULL AND status='accepted'`),'0');
-await settings({booking_mode:'approve_first',max_active_orders:1});
+await settings({max_active_orders:1});
+approveFirst();
 const reviewOrder=async who=>who.api('checkout_confirm',await sign(who,await who.api('checkout_start',{checkoutTerms:'2026-12-23',offerId:review})));
 // Orders without a time hold nothing and count only once accepted.
 const unslotted=await reviewOrder(f);

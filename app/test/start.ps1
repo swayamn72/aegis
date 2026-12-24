@@ -2,7 +2,7 @@
 # Start: powershell -ExecutionPolicy Bypass -File app\test\start.ps1
 # Stop:  powershell -ExecutionPolicy Bypass -File app\test\start.ps1 -Stop
 [CmdletBinding()]
-param([switch]$Stop, [ValidateRange(0,9)][int]$Lane = 0, [ValidateSet('off','fake','test')][string]$Payments = 'off')
+param([switch]$Stop, [ValidateRange(0,9)][int]$Lane = 0, [ValidateSet('off','fake','test','cashfree')][string]$Payments = 'off')
 $ErrorActionPreference = 'Stop'
 # The dot-sourced script has its own -Stop, which would replace this value.
 $stopRun = [bool]$Stop
