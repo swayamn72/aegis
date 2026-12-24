@@ -12,6 +12,9 @@ on:
         description: Public HTTPS origin of the Aegis server (built into the app)
         required: true
         default: https://16-179-232-219.sslip.io
+      apk_run:
+        description: Run id of an earlier build, to test its .apk again without rebuilding
+        required: false
 
 permissions:
   contents: read
@@ -28,6 +31,7 @@ defaults:
 
 jobs:
   apk:
+    if: ${{ !inputs.apk_run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -99,8 +103,15 @@ jobs:
 
   emulator:
     needs: apk
+    if: ${{ !cancelled() && needs.apk.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    env:
+      # avdmanager and the emulator otherwise look in different folders on this runner.
+      ANDROID_AVD_HOME: /home/runner/.android/avd
     steps:
       - uses: actions/checkout@v6
         with:
@@ -115,6 +126,8 @@ jobs:
         with:
           name: Aegis-android-apk
           path: ${{ runner.temp }}/apk
+          run-id: ${{ inputs.apk_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       # The checksum is the one published with the release as checksums_sha256.txt.
       - name: Install Maestro
@@ -138,13 +151,19 @@ jobs:
           image="system-images;android-36;google_apis;x86_64"
           yes | "$sdk/sdkmanager" --licenses > /dev/null || true
           "$sdk/sdkmanager" emulator platform-tools "$image" > /dev/null
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$sdk/avdmanager" create avd -n ci -k "$image" -d pixel_7
           mkdir -p "$RUNNER_TEMP/screens"
           nohup "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim \
             -no-snapshot -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/screens/emulator.log" 2>&1 &
           adb="$ANDROID_HOME/platform-tools/adb"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          timeout 300 "$adb" wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done'
+          for i in $(seq 100); do
+            [ "$(timeout 5 "$adb" shell getprop sys.boot_completed 2>/dev/null)" = 1 ] && booted=1 && break
+            pgrep -f "emulator.*-avd ci" > /dev/null || break
+            sleep 3
+          done
+          [ -n "${booted:-}" ] || { echo "::error::The emulator did not start"; cat "$RUNNER_TEMP/screens/emulator.log"; exit 1; }
           for scale in window_animation_scale transition_animation_scale; do "$adb" shell settings put global $scale 0.5; done
 
       - name: Launch
@@ -173,6 +192,7 @@ jobs:
 
       - name: Collect logs
         if: always()
+        timeout-minutes: 2
         run: |
           adb logcat -d -b crash > "$RUNNER_TEMP/screens/crash.log" || true
           adb logcat -d ReactNative:V ReactNativeJS:V AndroidRuntime:E '*:S' > "$RUNNER_TEMP/screens/app.log" || true
