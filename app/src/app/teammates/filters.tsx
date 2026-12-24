@@ -14,7 +14,7 @@ export default function FilterSheet() {
   const n = filterMatches(useQuery({...matchesQuery, enabled: false}).data ?? [], f).length;
   return (
     <ScrollView contentContainerStyle={{padding: edge, paddingTop: 24, paddingBottom: Math.max(bottom, 16), gap: 20}}>
-      <Stack.Screen options={{presentation: 'formSheet', sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true, headerShown: false, contentStyle: {backgroundColor: color.surface}}} />
+      <Stack.Screen options={{presentation: 'formSheet', sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true, headerShown: false}} />
       <View style={{flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'}}>
         <T v="slant" accessibilityRole="header">Filters</T>
         <Tap disabled={!countFilters(f)} onPress={() => setFilters({})} style={{minHeight: 44, justifyContent: 'center'}}><T tint={color.yellow} style={{fontFamily: font.semi}}>Clear</T></Tap>

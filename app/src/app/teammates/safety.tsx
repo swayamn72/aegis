@@ -43,7 +43,7 @@ export default function Safety() {
   const busy = report.isPending || block.isPending;
   return (
     <KeyboardAwareScrollView bottomOffset={90} keyboardShouldPersistTaps="handled" contentContainerStyle={{padding: edge, paddingTop: 24, paddingBottom: Math.max(bottom, 16), gap: 16}}>
-      <Stack.Screen options={{presentation: 'formSheet', sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true, headerShown: false, contentStyle: {backgroundColor: color.surface}}} />
+      <Stack.Screen options={{presentation: 'formSheet', sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true, headerShown: false}} />
       <T v="slant" accessibilityRole="header" style={{fontSize: 30, lineHeight: 34}}>Report or block</T>
       {report.data ? <>
         <T accessibilityLiveRegion="polite">{report.data.duplicate ? 'You already have an open report for this.' : 'Report sent. Our team will review it privately.'}</T>

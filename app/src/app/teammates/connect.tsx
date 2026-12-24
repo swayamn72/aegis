@@ -35,7 +35,7 @@ export default function Connect() {
   const valid = oneLine(note, 140);
   return (
     <KeyboardAwareScrollView bottomOffset={90} keyboardShouldPersistTaps="handled" contentContainerStyle={{padding: edge, paddingTop: 24, paddingBottom: Math.max(bottom, 16), gap: 16}}>
-      <Stack.Screen options={{presentation: 'formSheet', sheetAllowedDetents: [0.68, 1], sheetGrabberVisible: true, headerShown: false, contentStyle: {backgroundColor: color.surface}}} />
+      <Stack.Screen options={{presentation: 'formSheet', sheetAllowedDetents: [0.68, 1], sheetGrabberVisible: true, headerShown: false}} />
       <View style={{flexDirection: 'row', alignItems: 'center', gap: 14}}>
         <Avatar who={mascotFor(tag)} size={64} />
         <View style={{flex: 1}}>

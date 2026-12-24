@@ -8,7 +8,7 @@ import {Gate, type Ready} from './parts';
 
 /** A short form in a sheet that is only as tall as it needs to be. */
 export const SheetScreen = ({of}: {of: ComponentType<Ready>}) => <>
-  <Stack.Screen options={{presentation: 'formSheet', sheetAllowedDetents: 'fitToContents', sheetGrabberVisible: true, headerShown: false, contentStyle: {backgroundColor: color.ink}}} />
+  <Stack.Screen options={{presentation: 'formSheet', sheetAllowedDetents: 'fitToContents', sheetGrabberVisible: true, headerShown: false}} />
   <Gate of={of} />
 </>;
 export function SheetBody({title, children}: {title: string; children: ReactNode}) {
